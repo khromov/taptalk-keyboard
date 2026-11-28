@@ -1,0 +1,26 @@
+# Waveshare's esp32_s3_touch_amoled_1_8 BSP 2.0.3, changed to drive both
+# board revisions; see README.md. These are 2.0.3's dependencies plus the V1
+# panel driver that 1.1.4 used.
+description: Waveshare ESP32-S3-Touch-AMOLED-1.8 BSP for both V1 and V2 boards
+dependencies:
+  idf: ">=5.3"
+  espressif/esp_codec_dev:
+    version: "~1.5"
+    public: true
+  espressif/esp_io_expander_tca9554:
+    version: "^2"
+    public: true
+  espressif/esp_lcd_panel_io_additions: "^1"
+  espressif/esp_lcd_co5300: "^2.2.0"     # V2 panel
+  waveshare/esp_lcd_sh8601: "^2.0.0"     # V1 panel
+  espressif/esp_lcd_touch_cst816s: "^1.1.2"  # V2 touch
+  espressif/esp_lcd_touch_ft5x06: "^1.1.1"   # V1 touch (FT3168)
+  espressif/esp_lvgl_port:
+    version: "^2"
+    public: true
+  lvgl/lvgl: ">=8,<10"
+  usb:
+    version: "^1.0.0"
+    public: true
+    rules:
+      - if: "idf_version >=6.0"

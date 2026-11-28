@@ -5,11 +5,6 @@
 #   tools/idf.sh size
 #   tools/idf.sh menuconfig
 #
-# Board revision comes from TAPTALK_BOARD (default v1). Each revision builds in
-# its own directory: build/ for v1, build-v2/ for v2.
-#
-#   TAPTALK_BOARD=v2 tools/idf.sh build
-#
 # Flashing is NOT possible through this script: Docker Desktop on macOS cannot
 # pass a USB serial device into the container. Build here, flash with
 # tools/flash.sh on the host.
@@ -23,13 +18,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # can write. We run as the calling user so build output stays theirs, so give
 # it a writable scratch directory there.
 ROOT_COMPONENTS=(--tmpfs "/opt/esp/root_managed_components:rw,uid=$(id -u),gid=$(id -g),mode=0755")
-
-BOARD="${TAPTALK_BOARD:-v1}"
-case "${BOARD}" in
-  v1) BUILD_DIR="build" ;;
-  v2) BUILD_DIR="build-v2" ;;
-  *)  echo "error: TAPTALK_BOARD='${BOARD}'; expected v1 or v2" >&2; exit 2 ;;
-esac
 
 case "${1:-}" in
   flash|monitor|erase-flash|erase_flash)
@@ -46,4 +34,4 @@ exec docker run --rm -t \
   -e HOME=/tmp \
   "${ROOT_COMPONENTS[@]}" \
   "${IMAGE}" \
-  idf.py -B "${BUILD_DIR}" -DTAPTALK_BOARD="${BOARD}" "$@"
+  idf.py "$@"

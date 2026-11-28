@@ -34,7 +34,6 @@
 #include "net_wifi.h"
 #include "orient.h"
 #include "pmic.h"
-#include "taptalk_board.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -52,30 +51,56 @@ static const char *TAG = "main";
  * that the setup screen never drew. An internal DMA buffer removes the bounce. */
 #define LVGL_BUF_ROWS 40
 
-/* The touch controller (BOARD_TOUCH_I2C_ADDR, from taptalk_board.h) NACKs if
- * it has not finished waking, and the BSP gives up on the first NACK. */
+/* The two board revisions, which one image drives. The BSP tells them apart
+ * by touch controller (bsp_board_revision()); this is what else differs. */
+typedef struct {
+    const char *desc;
+    const char *touch_name;
+    uint8_t touch_addr;
+    /* The raw band a full-surface drag actually reaches; touch_scale()
+     * stretches it to the whole panel. */
+    int raw_x_min, raw_x_max, raw_y_min, raw_y_max;
+} board_info_t;
+
+static const board_info_t BOARD_V1 = {
+    .desc = "V1 (SH8601 + FT3168)", .touch_name = "FT3168", .touch_addr = 0x38,
+    /* The FT3168 under-reports: X 27..339, Y 41..411 of a nominal 0..367 and
+     * 0..447, so without the stretch the corner controls were untappable. */
+    .raw_x_min = 27, .raw_x_max = 339, .raw_y_min = 41, .raw_y_max = 411,
+};
+
+static const board_info_t BOARD_V2 = {
+    .desc = "V2 (CO5300 + CST816)", .touch_name = "CST816", .touch_addr = 0x15,
+    /* Dragging along all four edges reached X 9..361, Y 1..441. Pressing into
+     * a corner returns the clamped maximum (367, 447), so corners are left out
+     * of the band. Measured with CONFIG_TAPTALK_LOG_TOUCH_RAW. */
+    .raw_x_min = 9, .raw_x_max = 361, .raw_y_min = 1, .raw_y_max = 441,
+};
+
+static const board_info_t *s_board = &BOARD_V2;
+
+/* A touch controller NACKs if it has not finished waking, and the BSP gives
+ * up on the first NACK. */
 #define TOUCH_WAIT_STEP_MS 25
 #define TOUCH_WAIT_TOTAL_MS 1500
 
-/* TCA9554 P2 = TP_RESET, per the board schematic. P0 is LCD_RESET and P1 is
- * DSI_PWR_EN; we never touch those, because getting them wrong blanks the panel
- * and we only reach that code when something is already wrong. */
-#define TP_RESET_PIN IO_EXPANDER_PIN_NUM_2
-
-#if BOARD_PANEL_POWER_VIA_EXPANDER
-/* The rest of the expander's outputs, per the schematic. SD_CS only has to
- * stay high (deselected) while we drive the others. */
+/* The IO expander's outputs: a TCA9554 on V1, a TCAL9534 on V2, the same pins
+ * on both per the schematics and the two BSPs. SD_CS only has to stay high
+ * (deselected) while the others are driven. */
 #define LCD_RESET_PIN IO_EXPANDER_PIN_NUM_0
 #define DSI_PWR_PIN   IO_EXPANDER_PIN_NUM_1
+#define TP_RESET_PIN  IO_EXPANDER_PIN_NUM_2
 #define SD_CS_PIN     IO_EXPANDER_PIN_NUM_7
 
 /* Power the panel and release both resets, in the factory firmware's order.
  *
  * Without this, a V2 board was fine from power-off but stayed black after a
  * warm reset: the panel kept whatever state the previous firmware left it in,
- * since a chip reset does not reset anything on the I2C bus. Cycling its power
- * here makes every boot start the panel from off, as a cold boot does, and
- * gives the touch controller a clean reset before the BSP probes it.
+ * since a chip reset does not reset anything on the I2C bus. V1 came up
+ * either way, and is wired the same, so both boards get the same sequence:
+ * every boot starts the panel from off, as a cold boot does, and the touch
+ * controller gets a clean reset before anything probes it -- the board
+ * detection included.
  *
  * Creating the expander handle resets the chip's direction register, so this
  * runs before anything else creates it. Later bsp_io_expander_init() calls --
@@ -117,32 +142,21 @@ static void panel_power_up(void)
         ESP_LOGI(TAG, "panel powered and out of reset through the expander");
     }
 }
-#endif
 
+/* Either revision's controller: which one it is, is the BSP's call. */
 static bool touch_answers(i2c_master_bus_handle_t bus)
 {
-    return i2c_master_probe(bus, BOARD_TOUCH_I2C_ADDR, TOUCH_WAIT_STEP_MS) == ESP_OK;
-}
-
-/* The one cheap, early signal that this image is on the wrong board revision:
- * the screen will stay black, so the log is the only place to say so. */
-static void check_board_revision(i2c_master_bus_handle_t bus)
-{
-    if (i2c_master_probe(bus, BOARD_OTHER_TOUCH_I2C_ADDR, TOUCH_WAIT_STEP_MS) == ESP_OK) {
-        ESP_LOGE(TAG, "found a touch controller at 0x%02X, which is the %s board's, not "
-                      "this image's %s at 0x%02X. This looks like a %s board running %s "
-                      "firmware: the display will stay black. Flash the %s image.",
-                 BOARD_OTHER_TOUCH_I2C_ADDR, BOARD_OTHER_REV, BOARD_TOUCH_NAME,
-                 BOARD_TOUCH_I2C_ADDR, BOARD_OTHER_REV, BOARD_REV, BOARD_OTHER_REV);
-    }
+    return i2c_master_probe(bus, BOARD_V2.touch_addr, TOUCH_WAIT_STEP_MS) == ESP_OK ||
+           i2c_master_probe(bus, BOARD_V1.touch_addr, TOUCH_WAIT_STEP_MS) == ESP_OK;
 }
 
 /* Wait for the touch controller to answer before the BSP tries to talk to it.
  *
  * BSP_LCD_TOUCH_RST is GPIO_NUM_NC on this board -- the reset line hangs off
- * the TCA9554 -- so the BSP neither resets the chip nor waits for it. On a cold
- * boot it NACKs, and bsp_display_indev_init() turns that into abort(), so the
- * board reboots forever. Probing first turns a crash loop into a short wait. */
+ * the IO expander -- so the BSP neither resets the chip nor waits for it. If
+ * it NACKs, bsp_display_indev_init() turns that into abort(), so the board
+ * reboots forever. Probing first turns a crash loop into a short wait, and is
+ * also what lets bsp_board_revision() see the controller at all. */
 static void wait_for_touch(void)
 {
     i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
@@ -161,10 +175,7 @@ static void wait_for_touch(void)
         vTaskDelay(pdMS_TO_TICKS(TOUCH_WAIT_STEP_MS));
     }
 
-    /* Still silent. Release its reset through the expander -- the one thing the
-     * BSP will never do for us. Only attempted once the chip has already failed
-     * to answer, so a wrong guess about the pin cannot make a working board
-     * worse. */
+    /* Still silent. Pulse its reset through the expander once more. */
     ESP_LOGW(TAG, "touch silent after %d ms; pulsing TP_RESET via the expander",
              TOUCH_WAIT_TOTAL_MS);
     esp_io_expander_handle_t exp = bsp_io_expander_init();
@@ -181,7 +192,6 @@ static void wait_for_touch(void)
         }
     }
 
-    check_board_revision(bus);
     esp_log_level_set("i2c.master", ESP_LOG_INFO);
     /* We cannot save it from here. bsp_display_indev_init() will call abort().
      *
@@ -190,22 +200,19 @@ static void wait_for_touch(void)
      * returns an esp_err_t from a function declared to return a pointer. So the
      * best we can do is say plainly what is about to happen, in the line just
      * above the panic, rather than leave a reboot loop to be guessed at. */
-    ESP_LOGE(TAG, "%s touch controller never answered at 0x%02X -- the BSP is about "
-                  "to abort. The board will reboot.", BOARD_TOUCH_NAME, BOARD_TOUCH_I2C_ADDR);
+    ESP_LOGE(TAG, "no touch controller answered (%s at 0x%02X, %s at 0x%02X) -- the BSP is "
+                  "about to abort. The board will reboot.",
+             BOARD_V1.touch_name, BOARD_V1.touch_addr, BOARD_V2.touch_name, BOARD_V2.touch_addr);
 }
 
 /* A touch panel can under-report its coordinate range -- the V1 FT3168 never
  * reaches the display edges, which left the corner controls -- Wi-Fi, Send,
- * Undo -- untappable. taptalk_board.h records the band a full-surface drag
+ * Undo -- untappable. board_info_t records the band a full-surface drag
  * actually reaches. esp_lcd_touch calls this with the RAW panel coordinates
  * before swap/mirror; stretch that band to the full native range so the whole
  * screen becomes reachable. Clamped to the panel bounds: out-of-band samples
  * were landing as negative coordinates and getting dropped, which is what made
  * the top edge dead. */
-#define TOUCH_RAW_X_MIN BOARD_TOUCH_RAW_X_MIN
-#define TOUCH_RAW_X_MAX BOARD_TOUCH_RAW_X_MAX
-#define TOUCH_RAW_Y_MIN BOARD_TOUCH_RAW_Y_MIN
-#define TOUCH_RAW_Y_MAX BOARD_TOUCH_RAW_Y_MAX
 static void touch_scale(esp_lcd_touch_handle_t tp, uint16_t *x, uint16_t *y,
                         uint16_t *strength, uint8_t *point_num, uint8_t max_point_num)
 {
@@ -230,10 +237,10 @@ static void touch_scale(esp_lcd_touch_handle_t tp, uint16_t *x, uint16_t *y,
     }
 #endif
     for (uint8_t i = 0; i < *point_num; i++) {
-        int sx = ((int)x[i] - TOUCH_RAW_X_MIN) * (BSP_LCD_H_RES - 1) /
-                 (TOUCH_RAW_X_MAX - TOUCH_RAW_X_MIN);
-        int sy = ((int)y[i] - TOUCH_RAW_Y_MIN) * (BSP_LCD_V_RES - 1) /
-                 (TOUCH_RAW_Y_MAX - TOUCH_RAW_Y_MIN);
+        int sx = ((int)x[i] - s_board->raw_x_min) * (BSP_LCD_H_RES - 1) /
+                 (s_board->raw_x_max - s_board->raw_x_min);
+        int sy = ((int)y[i] - s_board->raw_y_min) * (BSP_LCD_V_RES - 1) /
+                 (s_board->raw_y_max - s_board->raw_y_min);
         x[i] = (uint16_t)(sx < 0 ? 0 : (sx > BSP_LCD_H_RES - 1 ? BSP_LCD_H_RES - 1 : sx));
         y[i] = (uint16_t)(sy < 0 ? 0 : (sy > BSP_LCD_V_RES - 1 ? BSP_LCD_V_RES - 1 : sy));
     }
@@ -311,7 +318,7 @@ void app_main(void)
     }
 
     const esp_app_desc_t *app = esp_app_get_description();
-    ESP_LOGI(TAG, "TapTalk %s (idf %s) for board %s", app->version, app->idf_ver, BOARD_DESC);
+    ESP_LOGI(TAG, "TapTalk %s (idf %s)", app->version, app->idf_ver);
     ESP_LOGI(TAG, "PSRAM free: %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
     vTaskDelay(pdMS_TO_TICKS(POWER_SETTLE_MS));
@@ -324,10 +331,10 @@ void app_main(void)
         ESP_LOGE(TAG, "PMIC not found; continuing, but the microphone may be silent");
     }
 
-#if BOARD_PANEL_POWER_VIA_EXPANDER
     panel_power_up();
-#endif
     wait_for_touch();
+    s_board = bsp_board_revision() == BSP_BOARD_V1 ? &BOARD_V1 : &BOARD_V2;
+    ESP_LOGI(TAG, "running on board %s", s_board->desc);
 
     display_start();
     ESP_LOGI(TAG, "internal heap after display: %u KB",

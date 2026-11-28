@@ -1,9 +1,9 @@
 dependencies:
   idf: ">=5.3"
 
-  # The board support package is NOT listed here: V1 and V2 boards need
-  # different, incompatible major versions of it. boards/<rev>/taptalk_board
-  # pulls in the right one; see boards/README.md.
+  # The board support package is not from the registry: Waveshare's V1 and V2
+  # boards need incompatible major versions of it. components/waveshare_amoled_1_8
+  # is its 2.0.3, changed to detect the board at runtime and drive either.
 
   # The BSP accepts LVGL 8 or 9; this keeps it on 9, which the UI is written
   # for.

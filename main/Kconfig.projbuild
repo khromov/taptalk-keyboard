@@ -70,9 +70,8 @@ menu "TapTalk"
         help
             Logs the smallest and largest RAW X/Y the touch controller has
             reported since boot, each time that range grows. Drag a finger
-            slowly along all four edges, then copy the final range into
-            BOARD_TOUCH_RAW_* in boards/<rev>/taptalk_board/include/
-            taptalk_board.h.
+            slowly along all four edges, then copy the final range into the
+            board's raw_* band in board_info_t (main/app_main.c).
 
     config TAPTALK_WATCH_LVGL
         bool "Subscribe the LVGL task to the task watchdog (debug)"

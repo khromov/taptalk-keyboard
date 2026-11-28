@@ -4,6 +4,10 @@ TapTalk Keyboard
 The original source in this repository is dedicated to the public domain under
 CC0 1.0 Universal. See LICENSE.
 
+The exception is components/waveshare_amoled_1_8/: a modified copy of
+Waveshare's ESP32-S3-Touch-AMOLED-1.8 BSP 2.0.3, which stays under the Apache
+License 2.0 (see its LICENSE). Its README.md says what was changed.
+
 Firmware binaries built from this repository statically link third-party
 components under the Apache License 2.0. Redistributing a binary requires
 retaining the following attributions.
@@ -13,15 +17,22 @@ retaining the following attributions.
     Apache License 2.0
     https://github.com/espressif/esp-idf
 
-  Waveshare ESP32-S3-Touch-AMOLED-1.8 BSP, esp_lcd_sh8601
+  Waveshare ESP32-S3-Touch-AMOLED-1.8 BSP (modified, see above),
+  esp_lcd_sh8601, qmi8658
     Copyright (c) Waveshare
     Apache License 2.0
     https://github.com/waveshareteam/Waveshare-ESP32-components
 
-  esp_lcd_touch_ft5x06, esp_codec_dev, esp_lvgl_port,
+  esp_lcd_co5300, esp_lcd_touch, esp_lcd_touch_ft5x06,
+  esp_lcd_touch_cst816s, esp_codec_dev, esp_lvgl_port, esp_tinyusb,
   esp_io_expander_tca9554, esp_lcd_panel_io_additions
     Copyright (c) Espressif Systems (Shanghai) CO LTD
     Apache License 2.0
+
+  TinyUSB (bundled in esp_tinyusb)
+    Copyright (c) Ha Thach (tinyusb.org)
+    MIT License
+    https://github.com/hathach/tinyusb
 
   LVGL
     Copyright (c) 2021 LVGL Kft

@@ -18,25 +18,19 @@ keyboard and it types there. Configure Wi-Fi and your own transcription endpoint
 Firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.8** — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
-> [!IMPORTANT]
-> **Two incompatible boards ship under this one name.** Check the sticker on the
-> back before you buy or flash:
->
-> | | Display | Touch | This firmware |
-> |---|---|---|---|
-> | **V1** | **SH8601** | **FT3168** | ✅ supported, browser installer |
-> | **V2** | **CO5300** | **CST816** | ✅ supported, build from source |
->
-> Each revision needs its own image, and the wrong one boots to a black screen.
-> The browser installer ships the V1 image only. For a V2 board, build with
-> `TAPTALK_BOARD=v2` (see [Develop](#develop) and
-> [boards/README.md](boards/README.md)).
-> Read [docs/hardware-v1.md](docs/hardware-v1.md) before doing anything else.
+Waveshare ships **two different boards under this one name**. One firmware
+image runs on both: it tells them apart at boot by their touch controller and
+brings each display up the way Waveshare's own BSP for that revision does.
 
-[**Buy the V1 on AliExpress**](https://s.click.aliexpress.com/e/_c349By9V) —
+| | Display | Touch | This firmware |
+|---|---|---|---|
+| **V1** | SH8601 | FT3168 | ✅ supported (display path from Waveshare's BSP 1.1.4) |
+| **V2** | CO5300 | CST816 | ✅ supported, confirmed on hardware |
+
+[docs/hardware.md](docs/hardware.md) has the details, and the quirks of each.
+
+[**Buy the board on AliExpress**](https://s.click.aliexpress.com/e/_c349By9V) —
 affiliate link. It costs you nothing extra and sends a small commission my way.
-Confirm the listing says `SH8601` / `FT3168`; sellers relist V2 under the same
-title.
 
 ## How it works
 
@@ -75,10 +69,33 @@ it raises its own Wi-Fi network and shows a QR code.
 2. A setup page opens by itself. Enter your Wi-Fi, transcription endpoint,
    model, the keyboard layout your computer is set to, and (if required) an
    API key.
-3. The device saves the settings and restarts.
+3. The device saves the settings and joins your network. It does not reboot:
+   on this board a software reset powers it off.
 
-Tap the **Wi-Fi icon** (top-right of the main screen) to reopen this page later,
-to change your details, or to erase them.
+Once it is on your network, the same settings page is served at the device's
+address. Tap the **Wi-Fi icon** (top-right) to see that address and the
+six-digit **PIN** that saving needs. The PIN stays the same across restarts,
+so your browser can remember it, and the sheet's **New PIN** button replaces
+it. The sheet's **Setup hotspot** button brings back the setup network above.
+Erasing your details also erases the PIN and any Bluetooth pairings.
+
+## Using it
+
+- **Talk:** hold the on-screen button, or the **BOOT** button, and speak.
+  Release to transcribe and type. BOOT works with the screen dark and leaves it
+  dark; the tones confirm the press, the release, and any error.
+- **Send / Undo:** after a dictation has been typed, tap **PWR** to send it
+  (Enter, or the chord chosen in settings), or double-tap PWR to undo it.
+  There are on-screen buttons for both too.
+- **USB or Bluetooth:** it types over USB while a computer has it plugged in,
+  and over Bluetooth otherwise (on a charger, a power bank or a battery). Pair
+  "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
+  pair only while nothing is paired yet, or in the first three minutes after
+  power-on. The Bluetooth icon next to USB is blue while pairing is open and
+  green while a paired computer is connected.
+- **Orientation:** portrait by default, with both buttons under your right
+  thumb. Settings offers the other fixed orientations, and Auto-rotate using
+  the board's accelerometer.
 
 > [!WARNING]
 > The endpoint and API key are stored **unencrypted**. Sixty seconds with the
@@ -104,6 +121,11 @@ typed into the host.**
 | Browser installer | ✅ works |
 | Driver or companion software on the host | ✅ none required |
 | Confirmation beeps, diagnostics heartbeat | ⚠️ shipped, not yet re-tested on the board |
+| Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
+| BOOT hold-to-talk, PWR Send / double-tap Undo | ✅ on hardware |
+| Settings page on the LAN, PIN-protected | ✅ on hardware |
+| Fixed orientations and auto-rotate (QMI8658) | ✅ on hardware |
+| One image for V1 and V2, detected at boot | ✅ V2 on hardware; V1 path is BSP 1.1.4's, not yet run on a V1 |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
 
@@ -138,8 +160,7 @@ Needs Docker. There is no ESP-IDF on the host, and no credentials are compiled
 in.
 
 ```sh
-tools/idf.sh build                    # V1 board, into build/
-TAPTALK_BOARD=v2 tools/idf.sh build   # V2 board, into build-v2/
+tools/idf.sh build
 ```
 
 ### Test
@@ -162,8 +183,7 @@ macOS cannot see the USB port, so building and flashing are separate steps:
 
 ```sh
 python3 -m pip install --user esptool esp-idf-monitor   # once
-tools/flash.sh                    # V1
-TAPTALK_BOARD=v2 tools/flash.sh   # V2
+tools/flash.sh
 ```
 
 > [!NOTE]
@@ -175,9 +195,9 @@ TAPTALK_BOARD=v2 tools/flash.sh   # V2
 ## Layout
 
 ```
-boards/<rev>/      one per board revision: which BSP, touch address and
-                   calibration, and whether the panel needs powering up;
-                   see boards/README.md
+components/waveshare_amoled_1_8/
+                   Waveshare's BSP 2.0.3, changed to detect the board revision
+                   and drive either panel; see its README.md
 components/core/   pure C, no esp_* headers, host-testable
   sm.c             transition function: (state, event, guards) -> (next, actions)
   keymap*.c        codepoint -> HID keystroke sequence (dead keys need two);
@@ -207,7 +227,7 @@ web/               the installer page, published to GitHub Pages
 
 ## Docs
 
-- [docs/hardware-v1.md](docs/hardware-v1.md) — V1 vs V2, the pin map, the boot
+- [docs/hardware.md](docs/hardware.md) — V1 vs V2, the pin map, the boot
   order, and the two ways this board bites during bring-up
 - [docs/security.md](docs/security.md) — where the key lives, who can read it,
   and the threat model stated plainly

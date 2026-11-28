@@ -8,7 +8,7 @@
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "firmware/taptalk-v0.2.0-esp32s3-v1-merged.bin",
+          "path": "firmware/taptalk-v0.2.0-esp32s3-merged.bin",
           "offset": 0
         }
       ]

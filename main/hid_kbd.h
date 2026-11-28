@@ -4,7 +4,7 @@
  * the OTG controller, which kills the serial console. Rather than lose it, we
  * enumerate as CDC + HID and redirect the log to the CDC interface. The cost
  * is that esptool can no longer reset the board into the bootloader over USB:
- * reflashing means holding BOOT and tapping PWR. See docs/hardware-v1.md. */
+ * reflashing means holding BOOT and tapping PWR. See docs/hardware.md. */
 #pragma once
 
 #include <stdbool.h>

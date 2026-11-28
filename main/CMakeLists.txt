@@ -20,7 +20,7 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES
         core
-        taptalk_board
+        waveshare_amoled_1_8
         esp_wifi
         esp_netif
         esp_http_server
