@@ -32,6 +32,22 @@ static hid_seq_t resolve(const keymap_layout_t *l, uint32_t cp, keymap_result_t 
     return s;
 }
 
+/* Printable ASCII a layout genuinely cannot type. These must SKIP -- a
+ * visible hole, never a wrong character; a hole on any other layout, or a
+ * missing one here, is a table bug. */
+#define LATIN "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+static const char *missing_ascii(const char *name)
+{
+    if (strcmp(name, "it") == 0) return "`~"; /* Italians use Alt-codes */
+    /* macOS: < and > live only on the ISO key macOS swaps with the one left
+     * of 1, depending on how it classified the keyboard; never guessed at. */
+    if (strcmp(name, "se-mac") == 0) return "<>";
+    /* Cyrillic: no Latin letters, by definition, and on Windows no @#$&. */
+    if (strcmp(name, "ua") == 0) return "#$&<>@[]^`{|}~" LATIN;
+    if (strcmp(name, "ua-mac") == 0) return "/[\\]" LATIN;
+    return "";
+}
+
 TEST_MAIN("keymap", {
     keymap_result_t r;
     hid_seq_t s;
@@ -130,7 +146,7 @@ TEST_MAIN("keymap", {
     CHECK(keymap_by_name("qwerty") == NULL);
     CHECK(keymap_by_name("") == NULL);
     CHECK(keymap_by_name(NULL) == NULL);
-    CHECK_EQ_INT(keymap_layouts_count, 10);
+    CHECK_EQ_INT(keymap_layouts_count, 14);
 
     /* --- invariants every built-in layout must hold --- */
     for (size_t li = 0; li < keymap_layouts_count; li++) {
@@ -138,10 +154,8 @@ TEST_MAIN("keymap", {
         CHECK(keymap_by_name(l->name) == l);
 
         /* Every printable ASCII char is reachable, except the few a layout
-         * genuinely lacks (Italian has no ` or ~; Italians use Alt-codes).
-         * Those must SKIP — a visible hole, never a wrong character. A hole
-         * appearing on any other layout is a table bug. */
-        const char *missing = strcmp(l->name, "it") == 0 ? "`~" : "";
+         * genuinely lacks (missing_ascii). */
+        const char *missing = missing_ascii(l->name);
         for (uint32_t c = 0x20; c < 0x7F; c++) {
             s = resolve(l, c, &r);
             CHECK_EQ_INT(r, strchr(missing, (int)c) ? KEYMAP_SKIPPED : KEYMAP_EXACT);
@@ -444,4 +458,72 @@ TEST_MAIN("keymap", {
     CHECK_EQ_INT(r, KEYMAP_SKIPPED);
     s = resolve(&keymap_it, '~', &r);
     CHECK_EQ_INT(r, KEYMAP_SKIPPED);
+
+    /* Swedish: å ä ö are direct keys; ? is Shift on the key right of 0, which
+     * is exactly where US puts '-' -- the bug that typed '_' for '?'. */
+    CHECK(keymap_by_name("se") == &keymap_se);
+    s = resolve(&keymap_se, 0x00E5, &r); /* å */
+    CHECK_EQ_INT(s.n, 1);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_LBRACKET);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_NONE);
+    s = resolve(&keymap_se, 0x00E4, &r); /* ä */
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_APOSTROPHE);
+    s = resolve(&keymap_se, 0x00F6, &r); /* ö */
+    CHECK_EQ_INT(s.steps[0].key, 0x33);
+    s = resolve(&keymap_se, '?', &r);
+    CHECK_EQ_INT(s.n, 1);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_MINUS);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_LSHIFT);
+    s = resolve(&keymap_se, '@', &r);
+    CHECK_EQ_INT(s.steps[0].key, 0x1F); /* the 2 key */
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_RALT);
+
+    /* Swedish - Pro on macOS: same letters, its own Option layer. */
+    CHECK(keymap_by_name("se-mac") == &keymap_semac);
+    s = resolve(&keymap_semac, '?', &r);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_MINUS);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_LSHIFT);
+    s = resolve(&keymap_semac, '@', &r); /* Option-2, as AltGr-2 on Windows */
+    CHECK_EQ_INT(s.steps[0].key, 0x1F);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_RALT);
+    s = resolve(&keymap_semac, '{', &r); /* Shift-Option-8; AltGr-7 on Windows */
+    CHECK_EQ_INT(s.steps[0].key, 0x25);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_LSHIFT | HID_MOD_RALT);
+    s = resolve(&keymap_semac, 0x20AC, &r); /* €: Shift-4; AltGr-E on Windows */
+    CHECK_EQ_INT(s.steps[0].key, 0x21);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_LSHIFT);
+    s = resolve(&keymap_semac, 0x00E5, &r); /* å */
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_LBRACKET);
+    /* The ISO keys are never used on macOS tables. */
+    for (uint32_t c = 0x20; c <= 0x2100; c++) {
+        s = resolve(&keymap_semac, c, &r);
+        for (uint8_t i = 0; i < s.n; i++) {
+            CHECK(s.steps[i].key != 0x35 && s.steps[i].key != 0x64);
+        }
+    }
+
+    /* Ukrainian (Enhanced): the apostrophe inside words (м'ясо) is a key of
+     * its own, left of 1; and a modifier-letter apostrophe falls back to it. */
+    CHECK(keymap_by_name("ua") == &keymap_ua);
+    s = resolve(&keymap_ua, 0x0457, &r); /* ї */
+    CHECK_EQ_INT(r, KEYMAP_EXACT);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_RBRACKET);
+    s = resolve(&keymap_ua, 0x0491, &r); /* ґ */
+    CHECK_EQ_INT(r, KEYMAP_EXACT);
+    s = resolve(&keymap_ua, '\'', &r);
+    CHECK_EQ_INT(r, KEYMAP_EXACT);
+    CHECK_EQ_INT(s.steps[0].key, 0x35);
+    s = resolve(&keymap_ua, 0x02BC, &r); /* ʼ */
+    CHECK_EQ_INT(r, KEYMAP_DEACCENTED);
+    CHECK_EQ_INT(s.steps[0].key, 0x35);
+    s = resolve(&keymap_ua, 'a', &r); /* no Latin on a Cyrillic layout */
+    CHECK_EQ_INT(r, KEYMAP_SKIPPED);
+
+    /* Ukrainian on macOS types the modifier-letter apostrophe directly. */
+    CHECK(keymap_by_name("ua-mac") == &keymap_uamac);
+    s = resolve(&keymap_uamac, 0x02BC, &r);
+    CHECK_EQ_INT(r, KEYMAP_EXACT);
+    s = resolve(&keymap_uamac, 0x0454, &r); /* є */
+    CHECK_EQ_INT(r, KEYMAP_EXACT);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_APOSTROPHE);
 })

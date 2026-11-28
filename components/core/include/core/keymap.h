@@ -39,10 +39,12 @@ typedef struct {
 bool keymap_table_lookup(const keymap_entry_t *entries, size_t count, uint32_t cp,
                          hid_seq_t *out);
 
-/* keymap_us, keymap_abnt2 and keymap_pt are maintained by hand; the rest are
- * generated from Microsoft's layout tables by tools/gen_keymap.py. A new
- * layout is one generator run, an entry in keymap_layouts[], and an <option>
- * in the setup portal (main/provisioning.c). */
+/* keymap_us, keymap_abnt2 and keymap_pt are maintained by hand. The
+ * Windows/Linux tables are generated from Microsoft's layout tables by
+ * tools/gen_keymap.py; the macOS ones (*_mac) from macOS's own installed
+ * layouts by tools/gen_keymap_mac.py, because macOS puts its Option layer
+ * elsewhere. A new layout is one generator run, an entry in keymap_layouts[],
+ * and an <option> in the setup portal (main/provisioning.c). */
 extern const keymap_layout_t keymap_us;     /* US ANSI */
 extern const keymap_layout_t keymap_uk;     /* United Kingdom */
 extern const keymap_layout_t keymap_usintl; /* US International (dead keys) */
@@ -53,6 +55,10 @@ extern const keymap_layout_t keymap_esla;   /* Spanish (Latin America) */
 extern const keymap_layout_t keymap_fr;     /* French (AZERTY) */
 extern const keymap_layout_t keymap_de;     /* German (QWERTZ) */
 extern const keymap_layout_t keymap_it;     /* Italian */
+extern const keymap_layout_t keymap_se;     /* Swedish */
+extern const keymap_layout_t keymap_semac;  /* Swedish - Pro, on macOS */
+extern const keymap_layout_t keymap_ua;     /* Ukrainian (Enhanced) */
+extern const keymap_layout_t keymap_uamac;  /* Ukrainian, on macOS */
 
 /* Every built-in layout, for tests and UIs that enumerate them. */
 extern const keymap_layout_t *const keymap_layouts[];
