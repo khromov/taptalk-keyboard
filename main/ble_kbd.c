@@ -67,7 +67,7 @@ static bool s_started;
 /* Connection state. Written from the NimBLE host task; read from others as
  * plain flags, which is all they need. */
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
-static volatile bool s_encrypted, s_subscribed;
+static volatile bool s_encrypted;
 
 static int64_t s_pair_until_us; /* the post-boot pairing window */
 static esp_timer_handle_t s_encrypt_timer, s_window_timer;
@@ -75,6 +75,18 @@ static esp_timer_handle_t s_encrypt_timer, s_window_timer;
 void ble_store_config_init(void); /* NimBLE's NVS store; no public header */
 
 static int gap_event(struct ble_gap_event *event, void *arg);
+
+/* Encrypted with a bonded key: the only link we type into. Asked of the stack
+ * rather than tracked from events, because event order is not guaranteed: a
+ * paired Mac reconnects with its stored key so fast that ENC_CHANGE can be
+ * handled before CONNECT. Resetting the flag in CONNECT then made a secure
+ * link look unencrypted, and the deadline dropped it every 30 seconds. */
+static bool link_secure(uint16_t conn)
+{
+    struct ble_gap_conn_desc desc;
+    return conn != BLE_HS_CONN_HANDLE_NONE && ble_gap_conn_find(conn, &desc) == 0 &&
+           desc.sec_state.encrypted && desc.sec_state.bonded;
+}
 
 static int bond_count(void)
 {
@@ -148,7 +160,7 @@ static void encrypt_deadline(void *arg)
 {
     (void)arg;
     const uint16_t conn = s_conn;
-    if (conn != BLE_HS_CONN_HANDLE_NONE && !s_encrypted) {
+    if (conn != BLE_HS_CONN_HANDLE_NONE && !link_secure(conn)) {
         ESP_LOGW(TAG, "host never encrypted; dropping it");
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
@@ -167,11 +179,16 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             return 0;
         }
         s_conn = event->connect.conn_handle;
-        s_encrypted = false;
-        s_subscribed = false;
         ESP_LOGI(TAG, "host connected");
-        /* Ask for encryption up front. A paired host answers with its stored
-         * key; a new one starts pairing (if the window allows bonding). */
+        /* The flags are cleared on DISCONNECT, not here: ENC_CHANGE and
+         * SUBSCRIBE for this link may already have been handled. */
+        if (link_secure(s_conn)) {
+            s_encrypted = true;
+            return 0;
+        }
+        /* Ask for encryption. A paired host answers with its stored key; a new
+         * one starts pairing (if the window allows bonding). Asking on a link
+         * that is already encrypted would only time out. */
         ble_gap_security_initiate(s_conn);
         esp_timer_start_once(s_encrypt_timer, ENCRYPT_DEADLINE_US);
         return 0;
@@ -180,7 +197,6 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "host disconnected (reason 0x%x)", event->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_encrypted = false;
-        s_subscribed = false;
         esp_timer_stop(s_encrypt_timer);
         advertise();
         return 0;
@@ -206,9 +222,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
-        if (event->subscribe.cur_notify) {
-            s_subscribed = true;
-        }
+        ESP_LOGD(TAG, "host %s attribute %u", event->subscribe.cur_notify ? "subscribed to" : "left",
+                 event->subscribe.attr_handle);
         return 0;
 
     case BLE_GAP_EVENT_REPEAT_PAIRING:
@@ -297,9 +312,12 @@ esp_err_t ble_kbd_start(void)
     return ESP_OK;
 }
 
+/* Not gated on the host having subscribed as well: a paired host's
+ * subscriptions are restored from the bond, and whether that surfaces as an
+ * event before the first dictation is not something to bet typing on. */
 bool ble_kbd_ready(void)
 {
-    return s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted && s_subscribed;
+    return s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted;
 }
 
 ble_kbd_status_t ble_kbd_status(void)

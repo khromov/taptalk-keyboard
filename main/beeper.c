@@ -33,7 +33,10 @@ typedef struct {
 static const tone_spec_t TONES[] = {
     [BEEP_PRESS]   = {.freq_a = 1320, .freq_b = 0, .ms = BEEP_PRESS_MS},
     [BEEP_RELEASE] = {.freq_a = 880, .freq_b = 0, .ms = 40},
-    [BEEP_ERROR]   = {.freq_a = 440, .freq_b = 330, .ms = 55},
+    /* Falling, like the release, but two notes and longer. 440/330 Hz for 55 ms
+     * was inaudible on this board's speaker, which barely reproduces anything
+     * that low -- and with the screen dark, this tone is the only error report. */
+    [BEEP_ERROR]   = {.freq_a = 880, .freq_b = 622, .ms = 70},
 };
 #define TONE_COUNT (sizeof(TONES) / sizeof(TONES[0]))
 

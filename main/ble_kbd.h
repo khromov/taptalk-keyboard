@@ -30,7 +30,7 @@ typedef enum {
  * advertising. Call after nvs_flash_init(): bonds live in NVS. */
 esp_err_t ble_kbd_start(void);
 
-/* A paired, encrypted host has subscribed to our input reports. */
+/* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);
 
 ble_kbd_status_t ble_kbd_status(void);
