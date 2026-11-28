@@ -10,16 +10,19 @@ sticker on the back:
 | **V1** | **SH8601** | **FT3168** | `waveshare/esp32_s3_touch_amoled_1_8: "^1.1.4"` |
 | V2 | CO5300 | CST816 | `"^2.0.3"` |
 
-This repo targets **V1**. `main/idf_component.yml` pins the `1.x` line on
-purpose. BSP `2.x` depends on `esp_lcd_co5300` and drops `esp_lcd_sh8601`
-entirely, so an unpinned dependency resolves to `2.x` and a V1 board boots to
-a **black screen with no error in the log**.
+This document covers **V1**, the default build. V2 is supported as a separate
+build (`TAPTALK_BOARD=v2`); see [boards/README.md](../boards/README.md) and the
+V2 notes at the end. `boards/v1/taptalk_board/idf_component.yml` pins the
+`1.x` line on purpose. BSP `2.x` depends on `esp_lcd_co5300` and drops
+`esp_lcd_sh8601` entirely, so a V1 board running a `2.x` build boots to a
+**black screen with no error in the log**.
 
 Verify after any dependency change:
 
 ```sh
-grep -A2 'esp_lcd_sh8601' dependencies.lock   # must be present
-grep    'esp_lcd_co5300'  dependencies.lock   # must be absent
+grep -A2 'esp_lcd_sh8601' dependencies.lock      # V1: must be present
+grep    'esp_lcd_co5300'  dependencies.lock      # V1: must be absent
+grep    'esp_lcd_co5300'  dependencies.v2.lock   # V2: must be present
 ```
 
 Waveshare's own examples in `waveshareteam/ESP32-S3-Touch-AMOLED-1.8` now pin
@@ -189,3 +192,23 @@ To skip all of this during bring-up, build with HID off:
 
 The USB-Serial-JTAG console then survives, and transcripts are logged instead
 of typed.
+
+## V2 notes (CO5300 + CST816)
+
+Same pins, same PMIC, same codec, same expander pinout. What differs, all
+confirmed on a V2 board:
+
+- **The panel needs powering up.** From power-off, a V2 panel comes up
+  without help. After a warm reset (the one esptool does after flashing) it
+  stays black, because a chip reset leaves the panel and its TCAL9534 expander
+  in whatever state the previous firmware left them. The BSP never touches
+  the expander. `panel_power_up()` in `main/app_main.c` drives P0 (LCD_RESET),
+  P1 (DSI_PWR_EN) and P2 (TP_RESET) the way Waveshare's factory firmware does:
+  all low, then power, then touch reset, then LCD reset.
+- **Touch is a CST816 at `0x15`.** BSP 2.x probes for it and, when it finds
+  it, applies a 16 px X gap to the panel. Its raw range is nearly the full
+  panel (X 9..361, Y 1..441 along the edges), unlike the FT3168's.
+- **One BSP build cannot drive both panels.** An image for the wrong revision
+  boots to a black screen. If the other revision's touch controller answers
+  and this image's does not, `app_main` says so in the log.
+

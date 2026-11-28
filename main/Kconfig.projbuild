@@ -12,6 +12,16 @@ menu "TapTalk"
             the console moves to the composite CDC interface. With it off, the
             transcript is only logged.
 
+    config TAPTALK_ENABLE_BLE
+        bool "Also be a Bluetooth LE keyboard"
+        default y
+        depends on BT_NIMBLE_HID_SERVICE
+        help
+            Types over Bluetooth whenever no USB host has enumerated the
+            board, so it works on a charger, a battery, or a power bank.
+            A new host can pair only while nothing is paired yet, or in the
+            first three minutes after power-on; see main/ble_kbd.h.
+
     config TAPTALK_TRAILING_SPACE
         bool "Type a space after each transcript"
         default y
@@ -53,6 +63,16 @@ menu "TapTalk"
             Set this to e.g. 20000 to keep the boot console alive long enough to
             watch what happens. Leave it at 0 for real builds: it delays the
             keyboard becoming usable by exactly this much.
+
+    config TAPTALK_LOG_TOUCH_RAW
+        bool "Log the raw touch range, for calibration (debug)"
+        default n
+        help
+            Logs the smallest and largest RAW X/Y the touch controller has
+            reported since boot, each time that range grows. Drag a finger
+            slowly along all four edges, then copy the final range into
+            BOARD_TOUCH_RAW_* in boards/<rev>/taptalk_board/include/
+            taptalk_board.h.
 
     config TAPTALK_WATCH_LVGL
         bool "Subscribe the LVGL task to the task watchdog (debug)"

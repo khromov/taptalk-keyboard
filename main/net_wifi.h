@@ -5,6 +5,8 @@
  * fails with a confusing cert error until the time is right. */
 #pragma once
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "config_store.h"
@@ -30,6 +32,14 @@ void net_wifi_limit_tx_power(void);
 /* Associates using stored credentials. Posts EV_WIFI_UP on success; a
  * disconnect posts EV_WIFI_DOWN and the state machine owns the retry policy. */
 esp_err_t net_wifi_sta_connect(const app_config_t *cfg);
+
+/* Stops the station so the next net_wifi_sta_connect() joins with new
+ * credentials. The disconnect this causes is deliberate and posts nothing. */
+void net_wifi_sta_stop(void);
+
+/* The network we are on and our address on it, for the Wi-Fi sheet. False
+ * while not associated with an address. */
+bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);
 
 /* Blocks on its own short-lived task until the clock looks sane, then posts
  * EV_TIME_OK, or EV_TIME_FAIL on timeout. */

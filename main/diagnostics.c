@@ -8,6 +8,7 @@
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "ble_kbd.h"
 #include "hid_kbd.h"
 
 static const char *TAG = "diag";
@@ -44,15 +45,16 @@ static void report_task(void *arg)
         /* The SPI driver allocates its transaction buffers from here. When this
          * runs dry, esp_lcd_panel_draw_bitmap() fails, lv_display_flush_ready()
          * is never called, and the LVGL task waits forever holding the lock. */
+        static const char *const ble_name[] = {"off", "pairable", "connected"};
         const size_t dma_free  = heap_caps_get_free_size(MALLOC_CAP_DMA);
         const size_t dma_block = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
 
         ESP_LOGI(TAG, "%s | ui %" PRIu32 "/5s audio %" PRIu32 "/5s sm %" PRIu32
-                      " | heap %uK (blk %uK) dma %uK (blk %uK) psram %uK | usb %s",
+                      " | heap %uK (blk %uK) dma %uK (blk %uK) psram %uK | host %s, ble %s",
                  sm_state_name(app_sm_state()), d_ui, d_audio, d_sm, (unsigned)(in_free / 1024),
                  (unsigned)(in_block / 1024), (unsigned)(dma_free / 1024),
                  (unsigned)(dma_block / 1024), (unsigned)(ps_free / 1024),
-                 hid_kbd_mounted() ? "up" : "down");
+                 hid_kbd_mounted() ? "up" : "down", ble_name[ble_kbd_status()]);
 
         /* Name the wedged task rather than leaving it to be inferred from
          * timestamps thirty minutes later. */

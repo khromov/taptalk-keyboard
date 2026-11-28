@@ -7,7 +7,6 @@
 #include "audio_capture.h"
 #include "assets/bg_main.h"
 #include "assets/btn_mic.h"
-#include "assets/ic_halo.h"
 #include "assets/ic_mic.h"
 #include "beeper.h"
 #include "diagnostics.h"
@@ -17,6 +16,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "net_wifi.h"
 
 static const char *TAG = "ui";
 
@@ -37,25 +37,13 @@ static const char *TAG = "ui";
 /* Panel is 368x448. */
 #define BTN_D 228
 /* The cap ring: a thin progress arc circling the button while recording, one
- * full turn = AUDIO_MAX_SECONDS. Sized to sit in the halo's glow band (the
- * halo image is 320 px, the disc 228), just clear of the disc's edge. */
+ * full turn = AUDIO_MAX_SECONDS. Sized to sit just clear of the disc's edge
+ * (the disc is 228 px). */
 #define RING_D 268
 #define RING_W 8
 /* The last stretch before the cap turns the ring amber: enough warning to
  * finish a sentence before the clip uploads itself. */
 #define RING_WARN_S 15
-/* The spectrum analyser: full-width bars rising from the bottom edge, low
- * opacity, behind the button -- the sound "coming up from the floor" of the
- * screen. One bar per FFT band. Sized for the 448 px landscape width. */
-#define SPEC_BARS  AUDIO_SPECTRUM_BANDS
-#define SPEC_BAR_W 10
-#define SPEC_STEP  16   /* bar pitch; SPEC_BARS * SPEC_STEP ~ screen width */
-#define SPEC_H     230  /* max bar height -- tall, so speech is unmistakable */
-#define SPEC_MIN   0    /* zero at silence */
-/* Push the whole bar field a few px below the screen edge, so a short (or zero)
- * bar is clipped off-screen entirely -- no stub or shadow lingering along the
- * bottom when the room is quiet. A bar has to be taller than this to show. */
-#define SPEC_SINK  14
 #define ICON_HIT 72   /* transparent touch target; the glyph is smaller than the tap */
 #define ACTION_HIT 96 /* Send/Undo: a larger target and glyph than the corner icons */
 #define EDGE 16       /* inset from the rounded corners of the panel */
@@ -81,16 +69,17 @@ static const char *TAG = "ui";
 #define C_INK      0x04150E
 #define C_ON       0x3DDC97
 #define C_OFF      0x39434D
+#define C_PAIR     0x4C9DFF /* Bluetooth pairing open */
 #define C_MSG      0xF5B638
 #define C_STATUS   0x8A97A3
 
 typedef struct {
     app_state_t state;
     int level;
-    uint8_t spectrum[SPEC_BARS];
     uint32_t clip_ms;
     bool wifi;
     bool usb;
+    int ble; /* ble_kbd_status_t */
     char msg[80];
     bool msg_is_error;
     bool pending; /* a dictation is typed and can be sent or undone */
@@ -100,15 +89,11 @@ static ui_model_t s_model;
 static SemaphoreHandle_t s_lock;
 
 static lv_obj_t *s_main, *s_setup;
-static lv_obj_t *s_btn, *s_mic, *s_timer, *s_spinner, *s_status, *s_halo, *s_ring;
-static lv_obj_t *s_ico_usb, *s_ico_wifi, *s_badge, *s_badge_hit;
+static lv_obj_t *s_btn, *s_mic, *s_timer, *s_spinner, *s_status, *s_ring;
+static lv_obj_t *s_ico_usb, *s_ico_ble, *s_ico_wifi, *s_badge, *s_badge_hit;
 static lv_obj_t *s_send_hit, *s_undo_hit; /* bottom-corner Send / Undo actions */
 static lv_obj_t *s_sheet, *s_sheet_text;
-static lv_obj_t *s_spec[SPEC_BARS];
-
-/* Smoothed on-screen bar heights (fast attack, slow decay). Touched only in the
- * LVGL tick, so no lock; the raw FFT targets live in the model. */
-static uint8_t s_spec_shown[SPEC_BARS];
+static lv_obj_t *s_wsheet, *s_wsheet_net, *s_wsheet_url, *s_wsheet_pin; /* the Wi-Fi sheet */
 
 static void model_lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void model_unlock(void) { xSemaphoreGive(s_lock); }
@@ -123,14 +108,9 @@ static void model_unlock(void) { xSemaphoreGive(s_lock); }
 void ui_set_state(app_state_t state) { MODEL_SET(state, state); }
 void ui_set_level(int percent) { MODEL_SET(level, percent < 0 ? 0 : (percent > 100 ? 100 : percent)); }
 
-void ui_set_spectrum(const uint8_t *bands)
-{
-    model_lock();
-    memcpy(s_model.spectrum, bands, SPEC_BARS);
-    model_unlock();
-}
 void ui_set_wifi(bool connected) { MODEL_SET(wifi, connected); }
 void ui_set_usb(bool connected) { MODEL_SET(usb, connected); }
+void ui_set_ble(int status) { MODEL_SET(ble, status); }
 void ui_set_pending(bool pending) { MODEL_SET(pending, pending); }
 
 void ui_set_clip(uint32_t ms, int peak)
@@ -169,10 +149,21 @@ static int     s_bright_tgt = 100;
 static bool    s_asleep;         /* dimming or dark: the next tap only wakes */
 static bool    s_swallow_release;
 
+/* The BOOT button (hw_button.c) runs on its own task, so it only raises a flag;
+ * screen_power_tick turns it into one of two things. On a lit screen, it counts
+ * as activity, like a touch. On a dark one, it sets s_stay_dark: the dictation
+ * runs with the panel off, because the whole point of the button is using the
+ * device without looking at it. Any touch clears that. */
+static volatile bool s_hw_pressed;
+static bool          s_stay_dark;
+
+void ui_note_hw_button(void) { s_hw_pressed = true; }
+
 /* Returns true if this touch was consumed purely to wake the screen. */
 static bool woke_from_touch(void)
 {
     s_last_touch_us = esp_timer_get_time();
+    s_stay_dark = false;
     if (s_asleep) {
         s_bright_tgt = 100;
         s_asleep = false;
@@ -185,8 +176,19 @@ static bool woke_from_touch(void)
  * and, once idle long enough, sets that target to black. */
 static void screen_power_tick(app_state_t state)
 {
+    if (s_hw_pressed) {
+        s_hw_pressed = false;
+        if (s_asleep) {
+            s_stay_dark = true;
+        } else {
+            s_last_touch_us = esp_timer_get_time();
+        }
+    }
+
     const bool active = (state == ST_RECORDING || state == ST_UPLOADING || state == ST_TYPING);
-    if (active) {
+    if (active && s_stay_dark) {
+        /* Dictating with the screen off: leave it off. */
+    } else if (active) {
         s_last_touch_us = esp_timer_get_time(); /* work in progress keeps it lit */
         s_bright_tgt = 100;
         s_asleep = false;
@@ -241,7 +243,7 @@ static void ui_tick(lv_timer_t *timer)
     }
 
     static int last_rec = -1; /* neither true nor false, so the first tick paints */
-    static int last_wifi = -1, last_usb = -1;
+    static int last_wifi = -1, last_usb = -1, last_ble = -1;
     static uint32_t last_timer_tenths = UINT32_MAX;
     static uint32_t last_ring_deg;
     static bool last_ring_warn;
@@ -344,35 +346,6 @@ static void ui_tick(lv_timer_t *timer)
         }
     }
 
-    /* Halo: a slow triangle-wave breath in opacity. Brighter and quicker while
-     * recording so the glow swells with the red button. The halo sits behind the
-     * opaque button, so only the ring spilling past its edge is redrawn. */
-    static int halo_v = 60, halo_dir = 1;
-    const int halo_hi = rec ? 210 : 150; /* peak opacity, of 255 */
-    const int halo_lo = rec ? 90 : 55;
-    const int halo_step = rec ? 8 : 4;
-    halo_v += halo_dir * halo_step;
-    if (halo_v >= halo_hi) { halo_v = halo_hi; halo_dir = -1; }
-    if (halo_v <= halo_lo) { halo_v = halo_lo; halo_dir = 1; }
-    lv_obj_set_style_opa(s_halo, (lv_opa_t)halo_v, LV_PART_MAIN);
-    lv_obj_set_style_image_recolor(s_halo, lv_color_hex(rec ? C_REC_TOP : C_ON), LV_PART_MAIN);
-
-    /* Spectrum: each bar chases its FFT band. Fast attack, slow decay -- it
-     * snaps up to a transient and eases back down, which is what makes an
-     * analyser read as one. m.spectrum holds the latest FFT frame. */
-    for (int i = 0; i < SPEC_BARS; i++) {
-        const uint8_t tgt = m.spectrum[i];
-        if (tgt >= s_spec_shown[i]) {
-            s_spec_shown[i] = tgt;                       /* attack: jump up */
-        } else {
-            s_spec_shown[i] -= (s_spec_shown[i] - tgt) / 3 + 1; /* decay: ease down */
-        }
-        const int h = SPEC_MIN + (s_spec_shown[i] * (SPEC_H - SPEC_MIN)) / 100;
-        if (lv_obj_get_height(s_spec[i]) != h) {
-            lv_obj_set_height(s_spec[i], h);
-        }
-    }
-
     /* Send and Undo only mean anything on a dictation that has landed and not
      * yet been acted on: they appear when a transcript finishes typing and
      * vanish the moment it is sent, undone, or a new recording starts. Fully
@@ -401,6 +374,13 @@ static void ui_tick(lv_timer_t *timer)
     if ((int)m.usb != last_usb) {
         last_usb = m.usb;
         lv_obj_set_style_text_color(s_ico_usb, lv_color_hex(m.usb ? C_ON : C_OFF), LV_PART_MAIN);
+    }
+    if (m.ble != last_ble) {
+        last_ble = m.ble;
+        /* Green: a paired host is listening. Blue: pairing is open, so a new
+         * computer can pair now. Grey: neither. */
+        const uint32_t c = m.ble == 2 ? C_ON : m.ble == 1 ? C_PAIR : C_OFF;
+        lv_obj_set_style_text_color(s_ico_ble, lv_color_hex(c), LV_PART_MAIN);
     }
 
     static bool last_was_error = false;
@@ -488,7 +468,50 @@ static void on_press_lost(lv_event_t *e)
  * does) meant a setup tap on a dozing screen just lit it up and did nothing, so
  * setup "never opened". Waking and opening on the same tap is fine here -- the
  * portal has a Back button. */
-static void on_setup(lv_event_t *e) { (void)e; woke_from_touch(); app_sm_post(EV_ENTER_SETUP); }
+/* On the network, the Wi-Fi icon opens a sheet with the address of the settings
+ * page and a fresh PIN for it; the setup hotspot is one button further. Off the
+ * network (a wrong password, a router that moved) it goes straight to the
+ * hotspot, which is the only way back. */
+static bool wsheet_open(void)
+{
+    char ssid[33], ip[20], pin[8], url[32];
+    if (!net_wifi_sta_info(ssid, sizeof(ssid), ip, sizeof(ip))) {
+        return false;
+    }
+    provisioning_new_pin(pin, sizeof(pin));
+    snprintf(url, sizeof(url), "http://%s", ip);
+    lv_label_set_text(s_wsheet_net, ssid[0] ? ssid : "Wi-Fi");
+    lv_label_set_text(s_wsheet_url, url);
+    lv_label_set_text(s_wsheet_pin, pin);
+    lv_obj_remove_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    return true;
+}
+
+static void wsheet_close(lv_event_t *e)
+{
+    (void)e;
+    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void wsheet_hotspot(lv_event_t *e)
+{
+    (void)e;
+    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    app_sm_post(EV_ENTER_SETUP);
+}
+
+static void on_setup(lv_event_t *e)
+{
+    (void)e;
+    woke_from_touch();
+    model_lock();
+    const bool online = s_model.wifi && s_model.state != ST_PROVISIONING;
+    model_unlock();
+    if (online && wsheet_open()) {
+        return;
+    }
+    app_sm_post(EV_ENTER_SETUP);
+}
 static void on_setup_exit(lv_event_t *e) { (void)e; if (woke_from_touch()) return; app_sm_post(EV_SETUP_EXIT); }
 
 /* A tap that hits no control must still wake a sleeping screen. The button and
@@ -514,6 +537,69 @@ static void on_undo(lv_event_t *e) { (void)e; if (woke_from_touch()) return; bee
 
 /* Tapping the badge raises this. It is the only place the device tells you,
  * in words, that the key was rejected or the account is out of credit. */
+static lv_obj_t *wsheet_label(lv_obj_t *card, const char *text, uint32_t color, int y)
+{
+    lv_obj_t *l = lv_label_create(card);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), LV_PART_MAIN);
+    lv_obj_align(l, LV_ALIGN_TOP_LEFT, 0, y);
+    return l;
+}
+
+static lv_obj_t *wsheet_button(lv_obj_t *card, const char *text, lv_align_t align,
+                               lv_event_cb_t cb)
+{
+    lv_obj_t *b = lv_button_create(card);
+    lv_obj_set_size(b, 140, 42);
+    lv_obj_align(b, align, 0, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x2B3540), LV_PART_MAIN);
+    lv_obj_set_style_radius(b, 10, LV_PART_MAIN);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_center(l);
+    return b;
+}
+
+static void build_wsheet(void)
+{
+    s_wsheet = lv_obj_create(s_main);
+    lv_obj_remove_style_all(s_wsheet);
+    lv_obj_set_size(s_wsheet, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_wsheet, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_wsheet, LV_OPA_70, LV_PART_MAIN);
+    lv_obj_remove_flag(s_wsheet, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_CLICKABLE); /* tap outside the card to close */
+    lv_obj_add_event_cb(s_wsheet, wsheet_close, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t *card = lv_obj_create(s_wsheet);
+    lv_obj_set_size(card, 340, 270);
+    lv_obj_center(card);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_radius(card, 18, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x16202A), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, lv_color_hex(C_ON), LV_PART_MAIN);
+    lv_obj_set_style_pad_all(card, 18, LV_PART_MAIN);
+
+    s_wsheet_net = wsheet_label(card, "", C_ON, 0);
+    lv_label_set_long_mode(s_wsheet_net, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_wsheet_net, 300);
+
+    wsheet_label(card, "Settings page", C_STATUS, 34);
+    s_wsheet_url = wsheet_label(card, "", 0xE8EDF2, 54);
+
+    wsheet_label(card, "PIN for saving changes", C_STATUS, 88);
+    s_wsheet_pin = wsheet_label(card, "", 0xFFFFFF, 108);
+    lv_obj_set_style_text_font(s_wsheet_pin, FONT_BIG, LV_PART_MAIN);
+    lv_obj_set_style_text_letter_space(s_wsheet_pin, 6, LV_PART_MAIN);
+
+    wsheet_button(card, "Setup hotspot", LV_ALIGN_BOTTOM_LEFT, wsheet_hotspot);
+    wsheet_button(card, "Close", LV_ALIGN_BOTTOM_RIGHT, wsheet_close);
+}
+
 static void build_sheet(void)
 {
     s_sheet = lv_obj_create(s_main);
@@ -617,17 +703,6 @@ static void build_main(void)
     lv_obj_set_style_bg_image_src(s_main, &bg_main, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_main, LV_OPA_COVER, LV_PART_MAIN);
 
-    /* A breathing halo behind the button: a soft mint glow, recoloured from an
-     * A8 mask and pulsed in opacity by ui_tick. The button is created next and
-     * therefore sits on top, so only the glow spilling past the button's edge
-     * shows -- a halo ringing it. */
-    s_halo = lv_image_create(s_main);
-    lv_image_set_src(s_halo, &ic_halo);
-    lv_obj_set_style_image_recolor(s_halo, lv_color_hex(C_ON), LV_PART_MAIN);
-    lv_obj_set_style_image_recolor_opa(s_halo, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_align(s_halo, LV_ALIGN_CENTER, 0, -8);   /* on the button centre */
-    lv_obj_remove_flag(s_halo, LV_OBJ_FLAG_CLICKABLE);
-
     /* ---- the button owns the middle ---- */
     s_btn = lv_button_create(s_main);
     lv_obj_set_size(s_btn, BTN_D, BTN_D);
@@ -697,7 +772,7 @@ static void build_main(void)
 
     /* The cap ring: how much of the two-minute clip buffer this recording has
      * used. Zero at 12 o'clock, filling clockwise, one full turn = the cap.
-     * It circles the outside of the disc, in the halo's glow, and is white
+     * It circles just outside the disc, and is white
      * like the timer and spinner -- the "something is happening" colour. The
      * faint full-circle track is deliberate: it shows there IS a budget, not
      * just an arc of unknown reach. Hidden except while recording. */
@@ -730,6 +805,13 @@ static void build_main(void)
     lv_obj_set_style_text_font(s_ico_usb, FONT_BIG, LV_PART_MAIN);
     lv_obj_align(s_ico_usb, LV_ALIGN_TOP_LEFT, EDGE + 20, EDGE + 12);
 
+    /* Bluetooth sits just right of USB: the two ways to reach a computer. */
+    s_ico_ble = lv_label_create(s_main);
+    lv_label_set_text(s_ico_ble, LV_SYMBOL_BLUETOOTH);
+    lv_obj_set_style_text_font(s_ico_ble, FONT_BIG, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_ico_ble, lv_color_hex(C_OFF), LV_PART_MAIN);
+    lv_obj_align_to(s_ico_ble, s_ico_usb, LV_ALIGN_OUT_RIGHT_MID, 14, 0);
+
     /* Top-right: the Wi-Fi status glyph doubles as the door to setup. Its colour
      * reports the connection (green up, grey down); tapping it opens the portal.
      *
@@ -756,32 +838,6 @@ static void build_main(void)
     lv_label_set_text(s_ico_wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_font(s_ico_wifi, FONT_BIG, LV_PART_MAIN);
     lv_obj_align(s_ico_wifi, LV_ALIGN_TOP_RIGHT, -(EDGE + 20), EDGE + 12);
-
-    /* The spectrum analyser: one bar per FFT band, spanning the full width and
-     * anchored to the bottom edge so the bars rise from the floor of the screen.
-     * Low opacity, and moved behind the button so it reads as ambient rather
-     * than a widget competing with the mic. */
-    const int total = SPEC_BARS * SPEC_STEP;
-    lv_obj_t *spec = lv_obj_create(s_main);
-    lv_obj_remove_style_all(spec);
-    lv_obj_set_size(spec, total, SPEC_H);
-    /* Offset down by SPEC_SINK so the baseline sits just off-screen. */
-    lv_obj_align(spec, LV_ALIGN_BOTTOM_MID, 0, SPEC_SINK);
-    lv_obj_remove_flag(spec, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_remove_flag(spec, LV_OBJ_FLAG_CLICKABLE);
-    for (int i = 0; i < SPEC_BARS; i++) {
-        lv_obj_t *b = lv_obj_create(spec);
-        lv_obj_remove_style_all(b);
-        lv_obj_set_size(b, SPEC_BAR_W, SPEC_MIN);
-        /* Anchored bottom so growing the height makes the bar climb upward. */
-        lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, i * SPEC_STEP, 0);
-        lv_obj_set_style_radius(b, 3, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(b, lv_color_hex(C_ON), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(b, LV_OPA_30, LV_PART_MAIN); /* ambient, not loud */
-        lv_obj_remove_flag(b, LV_OBJ_FLAG_CLICKABLE); /* never intercept the cog */
-        s_spec[i] = b;
-    }
-    lv_obj_move_background(spec); /* behind the button and every control */
 
     /* The bottom corners are the two things you do with a dictation once it has
      * landed: Undo it (backspace the whole sentence away) on the left, Send it
@@ -824,6 +880,7 @@ static void build_main(void)
     lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
 
     build_sheet();
+    build_wsheet();
 }
 
 void ui_show_setup(const prov_info_t *info, bool can_exit)

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "app_sm.h"
+#include "ble_kbd.h"
 #include "core/keymap.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
@@ -31,8 +32,22 @@ static volatile hid_op_t s_op;
 static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND strikes */
 static int s_last_typed_units;         /* cursor advances from the last OP_TYPE, for Undo */
 
+/* Which host an operation goes to. Chosen once at the start of each operation
+ * and held to the end, so a dictation never straddles two machines. USB wins
+ * while a host has enumerated us there; otherwise Bluetooth. */
+typedef enum { HOST_NONE, HOST_USB, HOST_BLE } host_t;
+static host_t s_host;
+static host_t s_last_typed_host; /* where the text Undo would delete landed */
+
+#define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
+/* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
+ * them any faster only queues them up in the stack. */
+#define BLE_KEY_MS 12
+
 /* Written once during boot, before the typing task exists; read-only after. */
 static const keymap_layout_t *s_layout = &keymap_us;
+
+static void type_task(void *arg);
 
 #if CONFIG_TAPTALK_ENABLE_HID
 
@@ -41,7 +56,6 @@ static const keymap_layout_t *s_layout = &keymap_us;
 #include "tinyusb_console.h"
 
 #define HID_RID_KBD 1
-#define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
 /* If the endpoint never frees up, the host is gone or wedged. */
 #define READY_TIMEOUT_MS 500
 
@@ -114,14 +128,14 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)bufsize;
 }
 
-bool hid_kbd_mounted(void) { return tud_mounted(); }
+static bool usb_up(void) { return tud_mounted(); }
 
 /* ---------------------------------------------------------------- sending */
 
 /* The typing task is the ONLY caller of tud_hid_*. Two tasks racing into the
  * HID endpoint is a documented crash (espressif/esp-idf#9691); one writer,
  * guarded by tud_hid_ready(), removes the race by construction. */
-static bool wait_ready(void)
+static bool usb_wait_ready(void)
 {
     for (int i = 0; i < READY_TIMEOUT_MS; i++) {
         if (!tud_mounted()) {
@@ -136,139 +150,14 @@ static bool wait_ready(void)
     return false;
 }
 
-static bool send_frame(const hid_step_t *f)
+static bool usb_send(uint8_t mod, uint8_t key)
 {
-    if (!wait_ready()) {
+    if (!usb_wait_ready()) {
         return false;
     }
-    uint8_t kc[6] = {f->key, 0, 0, 0, 0, 0};
-    tud_hid_keyboard_report(HID_RID_KBD, f->mod, kc);
-    vTaskDelay(pdMS_TO_TICKS(KEY_MS));
+    uint8_t kc[6] = {key, 0, 0, 0, 0, 0};
+    tud_hid_keyboard_report(HID_RID_KBD, mod, kc);
     return true;
-}
-
-/* core/typeplan.c decides which reports a character becomes, including the
- * release frame that keeps "aa" from arriving as "a". This function only puts
- * them on the wire. */
-static bool emit(uint32_t codepoint, size_t *skipped)
-{
-    hid_frames_t plan;
-    if (typeplan_char(s_layout, codepoint, &plan) == KEYMAP_SKIPPED) {
-        (*skipped)++;
-        return true; /* dropped, not fatal */
-    }
-    for (uint8_t i = 0; i < plan.n; i++) {
-        if (!send_frame(&plan.frames[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static void type_out(const char *s)
-{
-    const size_t len = strlen(s);
-    size_t i = 0, skipped = 0, chars = 0;
-
-    while (i < len) {
-        if (s_abort || !tud_mounted()) {
-            ESP_LOGW(TAG, "typing aborted at byte %u/%u", (unsigned)i, (unsigned)len);
-            app_sm_post(EV_TYPE_ABORT);
-            return;
-        }
-
-        uint32_t cp;
-        const size_t used = utf8_next(s + i, len - i, &cp);
-        if (used == 0) {
-            break;
-        }
-        i += used;
-        chars++;
-
-        if (!emit(cp, &skipped)) {
-            app_sm_post(EV_TYPE_ABORT);
-            return;
-        }
-    }
-
-    /* One backspace undoes one grapheme, so Undo counts characters that landed
-     * on screen, not bytes or keystrokes: a skipped codepoint typed nothing,
-     * and a dead-key accent is two strikes but a single character. */
-    size_t units = chars - skipped;
-
-#if CONFIG_TAPTALK_TRAILING_SPACE
-    /* Lets you dictate several phrases without them running together. Never
-     * Enter: that would submit whatever form the cursor is sitting in -- Send
-     * is the deliberate way to do that now. The space is part of what was
-     * typed, so Undo must delete it too. */
-    (void)emit(' ', &skipped);
-    units++;
-#endif
-
-    s_last_typed_units = (int)units;
-
-    if (skipped > 0) {
-        ESP_LOGW(TAG, "%u characters could not be typed on the %s layout", (unsigned)skipped,
-                 s_layout->name);
-    }
-    ESP_LOGI(TAG, "typed %u bytes (%u undoable characters)", (unsigned)len, (unsigned)units);
-    app_sm_post(EV_TYPE_DONE);
-}
-
-/* Send: one chord, held and released. Reports back with the typing events so
- * the state machine leaves ST_SENDING the same way it leaves ST_TYPING. */
-static void send_chord(uint8_t mod, uint8_t key)
-{
-    const hid_step_t press   = {.mod = mod, .key = key};
-    const hid_step_t release = {.mod = 0, .key = 0};
-    if (s_abort || !send_frame(&press) || !send_frame(&release)) {
-        ESP_LOGW(TAG, "send chord mod=0x%02x key=0x%02x aborted", mod, key);
-        app_sm_post(EV_TYPE_ABORT);
-        return;
-    }
-    ESP_LOGI(TAG, "sent chord mod=0x%02x key=0x%02x", mod, key);
-    app_sm_post(EV_TYPE_DONE);
-}
-
-/* Undo: one Backspace per character the last dictation put on screen. */
-static void undo_backspaces(void)
-{
-    const int n = s_last_typed_units;
-    const hid_step_t press   = {.mod = 0, .key = HID_KEY_BACKSPACE};
-    const hid_step_t release = {.mod = 0, .key = 0};
-
-    for (int k = 0; k < n; k++) {
-        if (s_abort || !tud_mounted()) {
-            ESP_LOGW(TAG, "undo aborted at %d/%d", k, n);
-            app_sm_post(EV_TYPE_ABORT);
-            return;
-        }
-        if (!send_frame(&press) || !send_frame(&release)) {
-            app_sm_post(EV_TYPE_ABORT);
-            return;
-        }
-    }
-
-    /* A dictation can be undone once. Clearing the count keeps a second Undo
-     * from eating into whatever the user typed by hand afterwards. */
-    s_last_typed_units = 0;
-    ESP_LOGI(TAG, "undid %d characters", n);
-    app_sm_post(EV_TYPE_DONE);
-}
-
-static void type_task(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        s_abort = false;
-        switch (s_op) {
-        case OP_SEND: send_chord(s_send_mod, s_send_key); break;
-        case OP_UNDO: undo_backspaces(); break;
-        case OP_TYPE:
-        default:      type_out(s_text); break;
-        }
-    }
 }
 
 esp_err_t hid_kbd_start(void)
@@ -307,41 +196,220 @@ esp_err_t hid_kbd_start(void)
 
 #else /* !CONFIG_TAPTALK_ENABLE_HID */
 
-/* Bring-up build: no TinyUSB, so the USB-Serial-JTAG console survives. */
-bool hid_kbd_mounted(void) { return true; }
-
-static void type_task(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        switch (s_op) {
-        case OP_SEND:
-            ESP_LOGW(TAG, "HID disabled; would have sent chord mod=0x%02x key=0x%02x", s_send_mod,
-                     s_send_key);
-            break;
-        case OP_UNDO:
-            ESP_LOGW(TAG, "HID disabled; would have undone %d characters", s_last_typed_units);
-            s_last_typed_units = 0;
-            break;
-        case OP_TYPE:
-        default:
-            ESP_LOGW(TAG, "HID disabled; would have typed: \"%s\"", s_text);
-            break;
-        }
-        app_sm_post(EV_TYPE_DONE);
-    }
-}
+/* Bring-up build: no TinyUSB, so the USB-Serial-JTAG console survives. Only
+ * Bluetooth (if enabled) can type; with no host at all, transcripts are logged. */
+static bool usb_up(void) { return false; }
+static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
 
 esp_err_t hid_kbd_start(void)
 {
-    ESP_LOGW(TAG, "HID disabled (CONFIG_TAPTALK_ENABLE_HID=n); transcripts are logged only");
+    ESP_LOGW(TAG, "USB HID disabled (CONFIG_TAPTALK_ENABLE_HID=n); typing over Bluetooth only");
     return xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
                ? ESP_OK
                : ESP_FAIL;
 }
 
 #endif
+
+/* core/typeplan.c decides which reports a character becomes, including the
+ * release frame that keeps "aa" from arriving as "a". This function only puts
+ * them on the wire. */
+static bool host_up(host_t h)
+{
+    switch (h) {
+    case HOST_USB: return usb_up();
+    case HOST_BLE: return ble_kbd_ready();
+    default:       return false;
+    }
+}
+
+static host_t pick_host(void)
+{
+    if (usb_up()) return HOST_USB;
+    if (ble_kbd_ready()) return HOST_BLE;
+    return HOST_NONE;
+}
+
+static const char *host_name(host_t h)
+{
+    return h == HOST_USB ? "USB" : h == HOST_BLE ? "Bluetooth" : "no host";
+}
+
+/* One keyboard report to the operation's host, then the inter-key gap. A BLE
+ * report rides a connection event, so it gets a longer gap than USB. */
+static bool send_frame(const hid_step_t *f)
+{
+    bool ok;
+    int gap_ms = KEY_MS;
+    switch (s_host) {
+    case HOST_USB: ok = usb_send(f->mod, f->key); break;
+    case HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
+    default:       ok = false; break;
+    }
+    if (ok) {
+        vTaskDelay(pdMS_TO_TICKS(gap_ms));
+    }
+    return ok;
+}
+
+static bool emit(uint32_t codepoint, size_t *skipped)
+{
+    hid_frames_t plan;
+    if (typeplan_char(s_layout, codepoint, &plan) == KEYMAP_SKIPPED) {
+        (*skipped)++;
+        return true; /* dropped, not fatal */
+    }
+    for (uint8_t i = 0; i < plan.n; i++) {
+        if (!send_frame(&plan.frames[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void type_out(const char *s)
+{
+    const size_t len = strlen(s);
+    size_t i = 0, skipped = 0, chars = 0;
+
+    while (i < len) {
+        if (s_abort || !host_up(s_host)) {
+            ESP_LOGW(TAG, "typing aborted at byte %u/%u", (unsigned)i, (unsigned)len);
+            app_sm_post(EV_TYPE_ABORT);
+            return;
+        }
+
+        uint32_t cp;
+        const size_t used = utf8_next(s + i, len - i, &cp);
+        if (used == 0) {
+            break;
+        }
+        i += used;
+        chars++;
+
+        if (!emit(cp, &skipped)) {
+            app_sm_post(EV_TYPE_ABORT);
+            return;
+        }
+    }
+
+    /* One backspace undoes one grapheme, so Undo counts characters that landed
+     * on screen, not bytes or keystrokes: a skipped codepoint typed nothing,
+     * and a dead-key accent is two strikes but a single character. */
+    size_t units = chars - skipped;
+
+#if CONFIG_TAPTALK_TRAILING_SPACE
+    /* Lets you dictate several phrases without them running together. Never
+     * Enter: that would submit whatever form the cursor is sitting in -- Send
+     * is the deliberate way to do that now. The space is part of what was
+     * typed, so Undo must delete it too. */
+    (void)emit(' ', &skipped);
+    units++;
+#endif
+
+    s_last_typed_units = (int)units;
+    s_last_typed_host  = s_host;
+
+    if (skipped > 0) {
+        ESP_LOGW(TAG, "%u characters could not be typed on the %s layout", (unsigned)skipped,
+                 s_layout->name);
+    }
+    ESP_LOGI(TAG, "typed %u bytes (%u undoable characters) over %s", (unsigned)len,
+             (unsigned)units, host_name(s_host));
+    app_sm_post(EV_TYPE_DONE);
+}
+
+/* Send: one chord, held and released. Reports back with the typing events so
+ * the state machine leaves ST_SENDING the same way it leaves ST_TYPING. */
+static void send_chord(uint8_t mod, uint8_t key)
+{
+    const hid_step_t press   = {.mod = mod, .key = key};
+    const hid_step_t release = {.mod = 0, .key = 0};
+    if (s_abort || !send_frame(&press) || !send_frame(&release)) {
+        ESP_LOGW(TAG, "send chord mod=0x%02x key=0x%02x aborted", mod, key);
+        app_sm_post(EV_TYPE_ABORT);
+        return;
+    }
+    ESP_LOGI(TAG, "sent chord mod=0x%02x key=0x%02x", mod, key);
+    app_sm_post(EV_TYPE_DONE);
+}
+
+/* Undo: one Backspace per character the last dictation put on screen. */
+static void undo_backspaces(void)
+{
+    const int n = s_last_typed_units;
+    const hid_step_t press   = {.mod = 0, .key = HID_KEY_BACKSPACE};
+    const hid_step_t release = {.mod = 0, .key = 0};
+
+    for (int k = 0; k < n; k++) {
+        if (s_abort || !host_up(s_host)) {
+            ESP_LOGW(TAG, "undo aborted at %d/%d", k, n);
+            app_sm_post(EV_TYPE_ABORT);
+            return;
+        }
+        if (!send_frame(&press) || !send_frame(&release)) {
+            app_sm_post(EV_TYPE_ABORT);
+            return;
+        }
+    }
+
+    /* A dictation can be undone once. Clearing the count keeps a second Undo
+     * from eating into whatever the user typed by hand afterwards. */
+    s_last_typed_units = 0;
+    ESP_LOGI(TAG, "undid %d characters", n);
+    app_sm_post(EV_TYPE_DONE);
+}
+
+static void type_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        s_abort = false;
+        s_host  = pick_host();
+
+        if (s_host == HOST_NONE) {
+#if !CONFIG_TAPTALK_ENABLE_HID
+            /* Bring-up build with nobody paired: say what would have happened. */
+            if (s_op == OP_TYPE) {
+                ESP_LOGW(TAG, "no host; would have typed: \"%s\"", s_text);
+                app_sm_post(EV_TYPE_DONE);
+                continue;
+            }
+#endif
+            ESP_LOGW(TAG, "no host to type into");
+            app_sm_post(EV_TYPE_ABORT);
+            continue;
+        }
+
+        /* Send and Undo act on the dictation just typed. If it went to a
+         * different machine, Enter or a run of backspaces here would land
+         * somewhere the user never dictated into. Do nothing instead. */
+        if ((s_op == OP_SEND || s_op == OP_UNDO) && s_host != s_last_typed_host) {
+            ESP_LOGW(TAG, "last dictation went over %s, now on %s; ignoring %s",
+                     host_name(s_last_typed_host), host_name(s_host),
+                     s_op == OP_SEND ? "Send" : "Undo");
+            app_sm_post(EV_TYPE_DONE);
+            continue;
+        }
+
+        switch (s_op) {
+        case OP_SEND: send_chord(s_send_mod, s_send_key); break;
+        case OP_UNDO: undo_backspaces(); break;
+        case OP_TYPE:
+        default:      type_out(s_text); break;
+        }
+    }
+}
+
+bool hid_kbd_mounted(void)
+{
+#if CONFIG_TAPTALK_ENABLE_HID
+    return usb_up() || ble_kbd_ready();
+#else
+    return true; /* bring-up: record anyway; type_task logs what it would type */
+#endif
+}
 
 void hid_kbd_set_layout(const char *name)
 {

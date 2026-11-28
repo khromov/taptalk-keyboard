@@ -6,6 +6,8 @@
  * on-screen keyboard on a 368x448 panel is not. */
 #pragma once
 
+#include <stddef.h>
+
 #include "esp_err.h"
 
 #define PROV_AP_SSID_CAP 24
@@ -30,3 +32,12 @@ void provisioning_scan(void);
  * switch back to station mode in place, without a reboot (esp_restart() powers
  * this board off). Safe to call when nothing is running. */
 void provisioning_stop(void);
+
+/* The settings page on the home network, once the device has joined it: the
+ * same form as setup, minus the network scan, with every change gated on the
+ * PIN below. Idempotent, and a no-op while setup's own portal is up. */
+void provisioning_lan_start(void);
+
+/* Draws a fresh PIN for the LAN settings page, retiring the previous one, and
+ * copies it out for the device's screen. */
+void provisioning_new_pin(char *out, size_t cap);

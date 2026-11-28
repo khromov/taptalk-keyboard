@@ -44,11 +44,26 @@ jobs:
             exit 1
           fi
 
+      # tools/cm-hook only matters if a lock file is stale and the component
+      # manager has to re-solve; see tools/cm-hook/sitecustomize.py.
       - name: Build
         shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tools/cm-hook
         run: |
           . "$IDF_PATH/export.sh"
           idf.py build
+
+      # The V2 board (CO5300 + CST816) needs its own image; see
+      # boards/README.md. Built on every push so it cannot rot. Not in the
+      # installer manifest yet.
+      - name: Build (V2 board)
+        shell: bash
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tools/cm-hook
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -B build-v2 -DTAPTALK_BOARD=v2 build
 
       # esptool in the v5.5 image is 4.9.0, which spells this merge_bin with an
       # underscore and takes --flash_mode / --flash_freq / --flash_size.
@@ -65,6 +80,13 @@ jobs:
             0x8000  build/partition_table/partition-table.bin \
             0xf000  build/ota_data_initial.bin \
             0x20000 build/taptalk-keyboard.bin
+          esptool.py --chip esp32s3 merge_bin \
+            -o web/firmware/taptalk-v0.2.0-esp32s3-v2-merged.bin \
+            --flash_mode dio --flash_freq 80m --flash_size 16MB \
+            0x0     build-v2/bootloader/bootloader.bin \
+            0x8000  build-v2/partition_table/partition-table.bin \
+            0xf000  build-v2/ota_data_initial.bin \
+            0x20000 build-v2/taptalk-keyboard.bin
 
       - name: Check the merged image is what the manifest promises
         shell: bash

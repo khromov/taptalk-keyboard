@@ -9,16 +9,18 @@ idf_component_register(
         "assets/bg_main.c"
         "assets/btn_mic.c"
         "assets/ic_mic.c"
-        "assets/ic_halo.c"
         "audio_capture.c"
         "beeper.c"
         "diagnostics.c"
         "net_wifi.c"
         "stt_client.c"
         "hid_kbd.c"
+        "hw_button.c"
+        "ble_kbd.c"
     INCLUDE_DIRS "."
     REQUIRES
         core
+        taptalk_board
         esp_wifi
         esp_netif
         esp_http_server
@@ -30,4 +32,6 @@ idf_component_register(
         lwip
         driver
         esp_lcd_touch
+        bt
+        esp_hid
 )

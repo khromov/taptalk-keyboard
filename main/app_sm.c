@@ -2,6 +2,7 @@
 
 #include "audio_capture.h"
 #include "beeper.h"
+#include "ble_kbd.h"
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
@@ -34,6 +35,10 @@ static bool s_wifi_up, s_time_ok, s_usb;
 /* True from the moment a dictation finishes typing until it is sent, undone, or
  * superseded by the next recording. Gates the Send and Undo buttons. */
 static bool s_has_pending;
+
+/* A LAN settings save that arrived mid-dictation, held until the machine is
+ * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
+static app_event_t s_deferred = EV_NONE;
 
 app_state_t app_sm_state(void) { return s_state; }
 
@@ -118,6 +123,24 @@ static void run_actions(uint32_t actions)
         provisioning_stop();
         (void)config_load(&s_cfg);
     }
+    if (actions & ACT_CONFIG_RELOAD) {
+        /* Saved from the LAN settings page. Everything that reads s_cfg reads it
+         * fresh per use (the STT request, the Send chord, the TLS guard), and the
+         * typing task is idle -- the state machine only gets here when quiet. */
+        (void)config_load(&s_cfg);
+        hid_kbd_set_layout(config_kbd_layout(&s_cfg));
+        ESP_LOGI(TAG, "settings reloaded");
+    }
+    if (actions & ACT_WIFI_RESTART) {
+        /* A new network: drop the old association cleanly, then join the new
+         * one below. The latches go down with it; EV_WIFI_UP restores them. */
+        net_wifi_sta_stop();
+        s_wifi_up = false;
+        s_time_ok = false;
+        if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
+            app_sm_post(EV_WIFI_DOWN);
+        }
+    }
     if (actions & (ACT_WIFI_START | ACT_WIFI_RETRY)) {
         if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
             app_sm_post(EV_WIFI_DOWN);
@@ -178,7 +201,7 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_HINT_NOT_READY) {
         beeper_play(BEEP_ERROR);
-        ui_set_error(!s_usb                      ? "Not plugged into a computer"
+        ui_set_error(!s_usb                      ? "No computer connected"
                    : !s_wifi_up                  ? "Wi-Fi not connected"
                    : config_stt_uses_tls(&s_cfg) && !s_time_ok ? "Clock not synced"
                                                                : "Not ready");
@@ -217,6 +240,7 @@ static void sm_task(void *arg)
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
             ui_set_usb(pmic_vbus_present());
+            ui_set_ble((int)ble_kbd_status());
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
@@ -232,9 +256,21 @@ static void sm_task(void *arg)
             error_ticks = 0;
         }
 
+        /* A LAN save never lands mid-dictation: park it until we are quiet. */
+        if ((ev == EV_SETTINGS_CHANGED || ev == EV_NET_CHANGED) && !sm_is_quiet(s_state)) {
+            if (s_deferred != EV_NET_CHANGED) {
+                s_deferred = ev;
+            }
+            ESP_LOGI(TAG, "holding %s until the current dictation finishes", sm_event_name(ev));
+            continue;
+        }
+
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
+            /* The settings page on the LAN. Idempotent; and setup's own server
+             * replaces it while the hotspot is up. */
+            provisioning_lan_start();
         } else if (ev == EV_WIFI_DOWN) {
             s_wifi_up = false;
             s_time_ok = false; /* the clock will drift; resync on reconnect */
@@ -280,6 +316,11 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+
+        if (s_deferred != EV_NONE && sm_is_quiet(s_state)) {
+            app_sm_post(s_deferred);
+            s_deferred = EV_NONE;
+        }
     }
 }
 

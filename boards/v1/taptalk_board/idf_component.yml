@@ -1,0 +1,15 @@
+dependencies:
+  # V1 -> SH8601 display + FT3168 touch.
+  #
+  # PINNED TO THE 1.x LINE ON PURPOSE. BSP 2.x depends on esp_lcd_co5300 and
+  # drops esp_lcd_sh8601 entirely, so an unpinned dependency resolves to 2.x
+  # and a V1 board boots to a black screen with no error. V2 boards build from
+  # boards/v2 instead; see boards/README.md.
+  #
+  # public: main includes bsp/esp-bsp.h through this component.
+  waveshare/esp32_s3_touch_amoled_1_8:
+    version: "^1.1.4"
+    public: true
+
+  # The V1 BSP asks for any version. Held at the one V1 was verified with.
+  espressif/esp_lcd_touch_ft5x06: "==1.1.0~1"

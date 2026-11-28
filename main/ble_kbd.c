@@ -1,0 +1,354 @@
+#include "ble_kbd.h"
+
+#include "sdkconfig.h"
+
+#if CONFIG_TAPTALK_ENABLE_BLE
+
+#include <string.h>
+
+#include "esp_check.h"
+#include "esp_hidd.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "host/ble_hs.h"
+#include "host/util/util.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "os/os_mbuf.h"
+#include "services/gap/ble_svc_gap.h"
+
+static const char *TAG = "ble";
+
+#define DEVICE_NAME "TapTalk Keyboard"
+#define APPEARANCE_KEYBOARD 0x03C1
+#define UUID16_HID 0x1812
+#define REPORT_ID_KBD 1
+
+/* A host that connects but never encrypts is either not paired with us or not
+ * allowed to pair now. With one connection slot, it must not squat on it. */
+#define ENCRYPT_DEADLINE_US (30 * 1000 * 1000)
+
+/* nimble_hidd asserts if it cannot get an mbuf for a report, so never let the
+ * pool run dry: wait for the link to drain below this many free blocks. */
+#define MIN_FREE_MBUFS  6
+#define DRAIN_WAIT_MS   500
+
+/* The same keyboard as the USB descriptor: modifiers, reserved, six keys, and
+ * the LED output report the host writes Caps Lock into. Report ID 1. */
+static const uint8_t s_report_map[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, REPORT_ID_KBD,
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x03,
+    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x91, 0x03,
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+    0xC0,
+};
+
+static esp_hid_raw_report_map_t s_maps[] = {{.data = s_report_map, .len = sizeof(s_report_map)}};
+
+static esp_hid_device_config_t s_hid_cfg = {
+    .vendor_id         = 0x303A, /* Espressif, as on USB */
+    .product_id        = 0x4004,
+    .version           = 0x0100,
+    .device_name       = DEVICE_NAME,
+    .manufacturer_name = "TapTalk",
+    .serial_number     = "000001",
+    .report_maps       = s_maps,
+    .report_maps_len   = 1,
+};
+
+static esp_hidd_dev_t *s_hid;
+static uint8_t s_own_addr_type;
+static bool s_started;
+
+/* Connection state. Written from the NimBLE host task; read from others as
+ * plain flags, which is all they need. */
+static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+static volatile bool s_encrypted, s_subscribed;
+
+static int64_t s_pair_until_us; /* the post-boot pairing window */
+static esp_timer_handle_t s_encrypt_timer, s_window_timer;
+
+void ble_store_config_init(void); /* NimBLE's NVS store; no public header */
+
+static int gap_event(struct ble_gap_event *event, void *arg);
+
+static int bond_count(void)
+{
+    int n = 0;
+    if (ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &n) != 0) {
+        return 0;
+    }
+    return n;
+}
+
+static bool pairable(void)
+{
+    return bond_count() == 0 || esp_timer_get_time() < s_pair_until_us;
+}
+
+/* Discoverable (shows up in the host's Bluetooth list) only while a new host
+ * may pair. Otherwise still connectable, so a paired host can reconnect. */
+static void advertise(void)
+{
+    if (s_conn != BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    if (ble_gap_adv_active()) {
+        ble_gap_adv_stop();
+    }
+
+    const bool open = pairable();
+    /* Read by the security manager when a pairing request arrives: outside the
+     * window a new host can only pair without bonding, and gap_event drops it. */
+    ble_hs_cfg.sm_bonding = open ? 1 : 0;
+
+    struct ble_hs_adv_fields f = {0};
+    f.flags = (open ? BLE_HS_ADV_F_DISC_GEN : 0) | BLE_HS_ADV_F_BREDR_UNSUP;
+    f.appearance = APPEARANCE_KEYBOARD;
+    f.appearance_is_present = 1;
+    f.name = (uint8_t *)DEVICE_NAME;
+    f.name_len = strlen(DEVICE_NAME);
+    f.name_is_complete = 1;
+    ble_uuid16_t hid = BLE_UUID16_INIT(UUID16_HID);
+    f.uuids16 = &hid;
+    f.num_uuids16 = 1;
+    f.uuids16_is_complete = 1;
+
+    int rc = ble_gap_adv_set_fields(&f);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "advertising data rejected: %d", rc);
+        return;
+    }
+
+    struct ble_gap_adv_params p = {0};
+    p.conn_mode = BLE_GAP_CONN_MODE_UND;
+    p.disc_mode = open ? BLE_GAP_DISC_MODE_GEN : BLE_GAP_DISC_MODE_NON;
+    p.itvl_min  = BLE_GAP_ADV_ITVL_MS(30);
+    p.itvl_max  = BLE_GAP_ADV_ITVL_MS(50);
+    rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &p, gap_event, NULL);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "advertising failed to start: %d", rc);
+        return;
+    }
+    ESP_LOGI(TAG, "advertising (%s)", open ? "pairable" : "paired hosts only");
+}
+
+static void window_closed(void *arg)
+{
+    (void)arg;
+    ESP_LOGI(TAG, "pairing window closed");
+    advertise(); /* re-advertise as not discoverable, if nobody is connected */
+}
+
+static void encrypt_deadline(void *arg)
+{
+    (void)arg;
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE && !s_encrypted) {
+        ESP_LOGW(TAG, "host never encrypted; dropping it");
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
+static int gap_event(struct ble_gap_event *event, void *arg)
+{
+    (void)arg;
+    struct ble_gap_conn_desc desc;
+
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        if (event->connect.status != 0) {
+            ESP_LOGW(TAG, "connection failed: %d", event->connect.status);
+            advertise();
+            return 0;
+        }
+        s_conn = event->connect.conn_handle;
+        s_encrypted = false;
+        s_subscribed = false;
+        ESP_LOGI(TAG, "host connected");
+        /* Ask for encryption up front. A paired host answers with its stored
+         * key; a new one starts pairing (if the window allows bonding). */
+        ble_gap_security_initiate(s_conn);
+        esp_timer_start_once(s_encrypt_timer, ENCRYPT_DEADLINE_US);
+        return 0;
+
+    case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "host disconnected (reason 0x%x)", event->disconnect.reason);
+        s_conn = BLE_HS_CONN_HANDLE_NONE;
+        s_encrypted = false;
+        s_subscribed = false;
+        esp_timer_stop(s_encrypt_timer);
+        advertise();
+        return 0;
+
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) != 0) {
+            return 0;
+        }
+        if (event->enc_change.status != 0) {
+            ESP_LOGW(TAG, "encryption failed: %d", event->enc_change.status);
+            return 0;
+        }
+        if (!desc.sec_state.bonded) {
+            /* Paired just now without bonding: the window is shut, so this is
+             * a host we did not agree to. */
+            ESP_LOGW(TAG, "unpaired host outside the pairing window; dropping it");
+            ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
+        s_encrypted = true;
+        esp_timer_stop(s_encrypt_timer);
+        ESP_LOGI(TAG, "link encrypted with a paired host");
+        return 0;
+
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        if (event->subscribe.cur_notify) {
+            s_subscribed = true;
+        }
+        return 0;
+
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+        /* A host we have a bond with is pairing again (it forgot us). It is
+         * the same identity, so replace the old bond rather than lock it out. */
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+        }
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+        /* We advertise no input or output, so this is numeric comparison at
+         * most (Just Works on our side). Accept only inside the window. */
+        struct ble_sm_io io = {.action = event->passkey.params.action};
+        if (io.action == BLE_SM_IOACT_NUMCMP) {
+            io.numcmp_accept = pairable() ? 1 : 0;
+            ble_sm_inject_io(event->passkey.conn_handle, &io);
+        }
+        return 0;
+    }
+
+    default:
+        return 0;
+    }
+}
+
+static void hidd_event(void *handler_args, esp_event_base_t base, int32_t id, void *event_data)
+{
+    (void)handler_args;
+    (void)base;
+    (void)event_data;
+    if ((esp_hidd_event_t)id == ESP_HIDD_START_EVENT) {
+        /* The host has synced: the first moment advertising can start. */
+        int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
+        if (rc != 0) {
+            ESP_LOGE(TAG, "no usable address: %d", rc);
+            return;
+        }
+        ESP_LOGI(TAG, "%d paired host(s); pairing %s", bond_count(),
+                 bond_count() == 0 ? "open until one pairs" : "open for 3 minutes");
+        advertise();
+    }
+}
+
+static void host_task(void *param)
+{
+    (void)param;
+    nimble_port_run(); /* returns only on nimble_port_stop() */
+    nimble_port_freertos_deinit();
+}
+
+esp_err_t ble_kbd_start(void)
+{
+    ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "nimble init");
+
+    ble_svc_gap_device_name_set(DEVICE_NAME);
+    ble_svc_gap_device_appearance_set(APPEARANCE_KEYBOARD);
+
+    /* Just Works, bonded, LE Secure Connections. The board has a screen but
+     * no way to enter a code, and a host shows nothing to compare against for
+     * a keyboard, so the pairing window is the protection, not a passkey. */
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr; /* evict the oldest bond when full */
+
+    /* Registers the HID, battery and device-information services, and takes
+     * over ble_hs_cfg.sync_cb to post ESP_HIDD_START_EVENT. */
+    ESP_RETURN_ON_ERROR(esp_hidd_dev_init(&s_hid_cfg, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid), TAG,
+                        "hid service");
+    ble_store_config_init();
+
+    const esp_timer_create_args_t enc = {.callback = encrypt_deadline, .name = "ble_enc"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&enc, &s_encrypt_timer), TAG, "timer");
+    const esp_timer_create_args_t win = {.callback = window_closed, .name = "ble_pair"};
+    ESP_RETURN_ON_ERROR(esp_timer_create(&win, &s_window_timer), TAG, "timer");
+
+    s_pair_until_us = esp_timer_get_time() + (int64_t)BLE_PAIR_WINDOW_S * 1000000;
+    esp_timer_start_once(s_window_timer, (uint64_t)BLE_PAIR_WINDOW_S * 1000000);
+
+    nimble_port_freertos_init(host_task);
+    s_started = true;
+    return ESP_OK;
+}
+
+bool ble_kbd_ready(void)
+{
+    return s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted && s_subscribed;
+}
+
+ble_kbd_status_t ble_kbd_status(void)
+{
+    if (!s_started) {
+        return BLE_KBD_OFF;
+    }
+    if (ble_kbd_ready()) {
+        return BLE_KBD_CONNECTED;
+    }
+    return pairable() ? BLE_KBD_PAIRABLE : BLE_KBD_OFF;
+}
+
+bool ble_kbd_send_report(uint8_t mod, uint8_t key)
+{
+    for (int waited = 0; os_msys_num_free() < MIN_FREE_MBUFS; waited++) {
+        if (!ble_kbd_ready() || waited >= DRAIN_WAIT_MS) {
+            ESP_LOGW(TAG, "report not sent: %s", ble_kbd_ready() ? "link congested" : "host gone");
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    if (!ble_kbd_ready()) {
+        return false;
+    }
+    uint8_t report[8] = {mod, 0, key, 0, 0, 0, 0, 0};
+    return esp_hidd_dev_input_set(s_hid, 0, REPORT_ID_KBD, report, sizeof(report)) == ESP_OK;
+}
+
+void ble_kbd_forget_all(void)
+{
+    if (!s_started) {
+        return;
+    }
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    ble_store_clear();
+    ESP_LOGW(TAG, "all Bluetooth pairings erased");
+    advertise(); /* no bonds now, so pairable again */
+}
+
+#else /* !CONFIG_TAPTALK_ENABLE_BLE */
+
+esp_err_t ble_kbd_start(void) { return ESP_OK; }
+bool ble_kbd_ready(void) { return false; }
+ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
+bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
+void ble_kbd_forget_all(void) {}
+
+#endif

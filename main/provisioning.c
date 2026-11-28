@@ -9,6 +9,7 @@
 #include "core/formdec.h"
 #include "core/jsonesc.h"
 #include "core/keymap.h"
+#include "ble_kbd.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_http_server.h"
@@ -37,6 +38,10 @@ static httpd_handle_t s_httpd;
 /* Portal lifecycle, shared between provisioning_start and provisioning_stop so
  * the AP->STA switch can happen in place (no reboot -- see provisioning_stop). */
 static bool          s_started;    /* the portal is up */
+/* The same server, run on the home network once the device has joined it: the
+ * settings page. Saving there needs the PIN shown on the device's Wi-Fi sheet,
+ * because anyone on the LAN can reach the page. */
+static bool          s_lan;
 static esp_netif_t  *s_ap_netif;   /* the SoftAP netif, destroyed on stop */
 static volatile bool s_dns_stop;   /* asks the dns task to close and exit */
 
@@ -72,7 +77,7 @@ static const char PAGE_FORM[] =
      * password manager offer to fill and to save. */
     "<form method=POST action=/save autocomplete=on>"
 
-    "<label for=netsel>Wi-Fi network</label>"
+    "<label for=netsel id=netl>Wi-Fi network</label>"
     "<select id=netsel><option value=''>Scanning\xe2\x80\xa6</option></select>"
 
     "<label for=ssid>Network name</label>"
@@ -104,16 +109,34 @@ static const char PAGE_FORM[] =
      * match the computer being typed into, not a preference. */
     "<label for=layout>Keyboard layout of the computer</label>"
     "<select id=layout name=layout>"
-    "<option value=us>English (US)</option>"
+    /* US has no AltGr layer, so one table is right on every OS. The rest are
+     * per OS: Windows and Linux share the national layouts these tables come
+     * from (tools/gen_keymap.py); macOS arranges its Option layer its own way,
+     * so its tables come from macOS itself (tools/gen_keymap_mac.py). */
+    "<option value=us>English (US) \xe2\x80\x94 any computer</option>"
+    "<optgroup label='Windows / Linux'>"
     "<option value=uk>English (UK)</option>"
     "<option value=us-intl>English (US International)</option>"
     "<option value=de>Deutsch</option>"
-    "<option value=es>Espa\xc3\xb1ol \xe2\x80\x94 Espa\xc3\xb1a</option>"
+    /* A \x escape swallows every hex digit after it, so "\xb1a" would be one
+     * out-of-range escape and "Espa\xc3\xb1a" invalid UTF-8 (a replacement
+     * glyph in the browser). Closing the literal right after the escape keeps
+     * a following a-f letter out of it. */
+    "<option value=es>Espa\xc3\xb1ol \xe2\x80\x94 Espa\xc3\xb1" "a</option>"
     "<option value=es-la>Espa\xc3\xb1ol \xe2\x80\x94 Latinoam\xc3\xa9rica</option>"
-    "<option value=fr>Fran\xc3\xa7ais (AZERTY)</option>"
+    "<option value=fr>Fran\xc3\xa7" "ais (AZERTY)</option>"
     "<option value=it>Italiano</option>"
     "<option value=abnt2>Portugu\xc3\xaas \xe2\x80\x94 Brasil (ABNT2)</option>"
     "<option value=pt>Portugu\xc3\xaas \xe2\x80\x94 Portugal</option>"
+    "<option value=se>Svenska</option>"
+    /* Українська */
+    "<option value=ua>\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0\xd1\x97\xd0\xbd\xd1\x81\xd1\x8c\xd0\xba\xd0\xb0 (Enhanced)</option>"
+    "</optgroup>"
+    "<optgroup label=macOS>"
+    "<option value=se-mac>Svenska (Swedish - Pro)</option>"
+    /* Українська */
+    "<option value=ua-mac>\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0\xd1\x97\xd0\xbd\xd1\x81\xd1\x8c\xd0\xba\xd0\xb0 (Ukrainian)</option>"
+    "</optgroup>"
     "</select>"
     "<p class=help>The layout the computer you type into is set to. Accents are "
     "typed with dead keys, so this must match or they come out wrong.</p>"
@@ -135,8 +158,15 @@ static const char PAGE_FORM[] =
     "<option value=3>Shift + Enter</option>"
     "</select>"
 
-    "<button type=submit>Save and restart</button></form>"
-    "<form method=POST action=/erase>"
+    /* Shown only on the LAN settings page (/config says "lan"). The setup
+     * hotspot is already protected by the password on the device's screen. */
+    "<div id=pinbox style='display:none'>"
+    "<label for=pin>Device PIN</label>"
+    "<input id=pin name=pin inputmode=numeric autocomplete=one-time-code maxlength=6>"
+    "<p class=help>Tap the Wi-Fi icon on the device to show it.</p></div>"
+
+    "<button type=submit id=sb>Save and restart</button></form>"
+    "<form method=POST action=/erase id=ef>"
     "<button type=submit class=danger>Erase stored credentials</button></form>"
     "<small>The API key and endpoint are stored unencrypted. Anyone with this board and a USB "
     "cable can read them. Erase them before lending the device.</small>"
@@ -187,8 +217,21 @@ static const char PAGE_FORM[] =
     "if(c.sendkey)document.getElementById('sendkey').value=c.sendkey;"
     "if(c.has_key){key.placeholder='Leave blank to keep the stored key';"
     "document.getElementById('ck').style.display='block';}"
+    /* On the LAN: no network scan (the radio is busy being on the network),
+     * and every change needs the PIN from the device. */
+    "if(c.lan){document.title='TapTalk settings';"
+    "document.querySelector('h1').textContent='TapTalk settings';"
+    "sel.style.display='none';document.getElementById('netl').style.display='none';"
+    "hint.style.display='none';document.getElementById('pinbox').style.display='block';"
+    "document.getElementById('pin').required=true;"
+    "document.getElementById('sb').textContent='Save';}"
     "ph();"
     "}).catch(function(){});"
+    /* Erase is a separate form; on the LAN it needs the PIN too. */
+    "document.getElementById('ef').onsubmit=function(){if(!sc||!sc.lan)return true;"
+    "var p=document.getElementById('pin');if(!p.value){p.focus();return false;}"
+    "var h=document.createElement('input');h.type='hidden';h.name='pin';h.value=p.value;"
+    "this.appendChild(h);return true;};"
     "</script>";
 
 static const char PAGE_SAVED[] =
@@ -199,6 +242,33 @@ static const char PAGE_SAVED[] =
     "color:#e8e8e8}</style>"
     "<h1>Saved</h1><p>The device is joining your network. "
     "This access point is going away.</p>";
+
+static const char PAGE_SAVED_LAN[] =
+    "<!doctype html><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Saved</title>"
+    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
+    "color:#e8e8e8}a{color:#3ddc97}</style>"
+    "<h1>Saved</h1><p>The device is using the new settings now.</p><p><a href=/>Back</a></p>";
+
+static const char PAGE_SAVED_LAN_NET[] =
+    "<!doctype html><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Saved</title>"
+    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
+    "color:#e8e8e8}</style>"
+    "<h1>Saved</h1><p>The device is joining the new Wi-Fi network, so this page will stop "
+    "responding. If it cannot join, tap the Wi-Fi icon on the device to open its setup "
+    "hotspot.</p>";
+
+static const char PAGE_ERASED_LAN[] =
+    "<!doctype html><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Erased</title>"
+    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
+    "color:#e8e8e8}</style>"
+    "<h1>Erased</h1><p>The stored Wi-Fi and API credentials and the Bluetooth pairings are "
+    "gone. The device is opening its setup hotspot; join it to set the device up again.</p>";
 
 static const char PAGE_ERASED[] =
     "<!doctype html><meta charset=utf-8>"
@@ -305,6 +375,11 @@ static esp_err_t get_any(httpd_req_t *req)
      * Answering all of them with our form gives the right verdict but the wrong
      * behaviour: iOS marks the network as captive and then waits to be
      * redirected. A 302 to the portal is what actually opens the sheet. */
+    if (s_lan) {
+        /* On the home network there is no captive portal to trigger. */
+        return send_html(req, PAGE_FORM, sizeof(PAGE_FORM) - 1);
+    }
+
     char host[64] = {0};
     httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host));
 
@@ -327,7 +402,7 @@ static esp_err_t get_scan(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
 
     httpd_resp_sendstr_chunk(req, "[");
-    for (size_t i = 0; i < s_ap_count; i++) {
+    for (size_t i = 0; !s_lan && i < s_ap_count; i++) {
         char esc[sizeof(s_aps[i].ssid) * 2 + 1];
         if (json_escape(s_aps[i].ssid, strlen(s_aps[i].ssid), esc, sizeof(esc)) < 0) {
             continue; /* unrepresentable; drop it rather than emit broken JSON */
@@ -384,10 +459,10 @@ static esp_err_t get_config(httpd_req_t *req)
     send_cfg_field(req, "model", s_stored.stt_model);
     send_cfg_field(req, "lang", s_stored.stt_language);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
-    char flags[48];
-    snprintf(flags, sizeof(flags), "\"sendkey\":%d,\"has_pass\":%d,\"has_key\":%d}",
+    char flags[64];
+    snprintf(flags, sizeof(flags), "\"sendkey\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d}",
              (int)s_stored.send_key, s_stored.wifi_pass[0] ? 1 : 0,
-             s_stored.api_key[0] ? 1 : 0);
+             s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
     httpd_resp_sendstr_chunk(req, NULL);
@@ -436,6 +511,81 @@ static bool valid_stt_url(const char *url)
            strchr(url, '@') == NULL;
 }
 
+/* ------------------------------------------------------------------- PIN
+ *
+ * Anyone on the home network can load the LAN settings page, so a save there
+ * needs the PIN shown on the device's Wi-Fi sheet: whoever changes the
+ * endpoint (and with it, where your audio goes) must be standing at the
+ * device. A fresh PIN is drawn each time the sheet opens; PIN_MAX_FAILS wrong
+ * guesses retire it until the sheet is opened again, which bounds guessing at
+ * five tries per look at the screen. */
+#define PIN_LEN       6
+#define PIN_MAX_FAILS 5
+
+static portMUX_TYPE s_pin_lock = portMUX_INITIALIZER_UNLOCKED;
+static char s_pin[PIN_LEN + 1]; /* "" until the sheet first opens: nothing can be saved */
+static int  s_pin_fails;
+
+void provisioning_new_pin(char *out, size_t cap)
+{
+    char pin[PIN_LEN + 1];
+    for (int i = 0; i < PIN_LEN; i++) {
+        pin[i] = (char)('0' + esp_random() % 10);
+    }
+    pin[PIN_LEN] = '\0';
+    taskENTER_CRITICAL(&s_pin_lock);
+    memcpy(s_pin, pin, sizeof(pin));
+    s_pin_fails = 0;
+    taskEXIT_CRITICAL(&s_pin_lock);
+    snprintf(out, cap, "%s", pin);
+}
+
+/* Constant time over the PIN's digits, so response timing says nothing. */
+static bool pin_matches(const char *given)
+{
+    char pin[PIN_LEN + 1];
+    taskENTER_CRITICAL(&s_pin_lock);
+    memcpy(pin, s_pin, sizeof(pin));
+    taskEXIT_CRITICAL(&s_pin_lock);
+
+    bool ok = pin[0] != '\0' && strlen(given) == PIN_LEN;
+    if (ok) {
+        unsigned diff = 0;
+        for (int i = 0; i < PIN_LEN; i++) {
+            diff |= (unsigned)(pin[i] ^ given[i]);
+        }
+        ok = diff == 0;
+    }
+
+    if (!ok) {
+        taskENTER_CRITICAL(&s_pin_lock);
+        if (++s_pin_fails >= PIN_MAX_FAILS) {
+            s_pin[0] = '\0';
+        }
+        taskEXIT_CRITICAL(&s_pin_lock);
+    }
+    return ok;
+}
+
+static bool pin_from_body(const char *body, size_t len)
+{
+    char given[PIN_LEN + 2] = {0};
+    if (form_get(body, len, "pin", given, sizeof(given)) <= 0) {
+        given[0] = '\0';
+    }
+    const bool ok = pin_matches(given);
+    if (!ok) {
+        ESP_LOGW(TAG, "settings change refused: wrong PIN");
+    }
+    return ok;
+}
+
+static void send_wrong_pin(httpd_req_t *req)
+{
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
+                        "Wrong PIN. Tap the Wi-Fi icon on the device to see the current one.");
+}
+
 static esp_err_t post_save(httpd_req_t *req)
 {
     /* static, not on the stack: 2300 bytes of body plus a ~700-byte config below
@@ -447,6 +597,12 @@ static esp_err_t post_save(httpd_req_t *req)
     size_t len = 0;
     if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body");
+        return ESP_OK;
+    }
+
+    if (s_lan && !pin_from_body(body, len)) {
+        memset(body, 0, sizeof(body));
+        send_wrong_pin(req);
         return ESP_OK;
     }
 
@@ -519,6 +675,9 @@ static esp_err_t post_save(httpd_req_t *req)
     if (nkey <= 0 && nclear <= 0) {
         memcpy(cfg.api_key, s_stored.api_key, sizeof(cfg.api_key));
     }
+    /* On the LAN, a new network means rejoining; anything else applies in place. */
+    const bool wifi_changed = strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) != 0 ||
+                              strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
     memset(&s_stored, 0, sizeof(s_stored));
 
     if (config_save(&cfg) != ESP_OK) {
@@ -527,6 +686,18 @@ static esp_err_t post_save(httpd_req_t *req)
         return ESP_OK;
     }
     memset(&cfg, 0, sizeof(cfg));
+
+    if (s_lan) {
+        if (wifi_changed) {
+            send_html(req, PAGE_SAVED_LAN_NET, sizeof(PAGE_SAVED_LAN_NET) - 1);
+        } else {
+            send_html(req, PAGE_SAVED_LAN, sizeof(PAGE_SAVED_LAN) - 1);
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+        app_sm_post(wifi_changed ? EV_NET_CHANGED : EV_SETTINGS_CHANGED);
+        ESP_LOGI(TAG, "settings saved from the LAN%s", wifi_changed ? " (new network)" : "");
+        return ESP_OK;
+    }
 
     send_html(req, PAGE_SAVED, sizeof(PAGE_SAVED) - 1);
 
@@ -538,7 +709,24 @@ static esp_err_t post_save(httpd_req_t *req)
 
 static esp_err_t post_erase(httpd_req_t *req)
 {
+    if (s_lan) {
+        static char body[64];
+        size_t len = 0;
+        if (read_body(req, body, sizeof(body), &len) != ESP_OK || !pin_from_body(body, len)) {
+            send_wrong_pin(req);
+            return ESP_OK;
+        }
+        config_erase();
+        ble_kbd_forget_all();
+        send_html(req, PAGE_ERASED_LAN, sizeof(PAGE_ERASED_LAN) - 1);
+        vTaskDelay(pdMS_TO_TICKS(500));
+        /* Unprovisioned now: the hotspot is the only way back. */
+        app_sm_post(EV_ENTER_SETUP);
+        return ESP_OK;
+    }
+
     config_erase();
+    ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
     send_html(req, PAGE_ERASED, sizeof(PAGE_ERASED) - 1);
     /* Stay in setup: an erased device is unprovisioned, which is exactly what
      * the portal is for. Posting EV_PROVISIONED here would try to associate
@@ -581,6 +769,33 @@ static esp_err_t start_http_server(void)
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &conf), TAG, "uri config");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &any), TAG, "uri any");
     return ESP_OK;
+}
+
+void provisioning_lan_start(void)
+{
+    if (s_started || s_httpd != NULL) {
+        return; /* setup's portal is up, or we already are */
+    }
+    s_lan = true;
+    if (start_http_server() != ESP_OK) {
+        ESP_LOGE(TAG, "LAN settings page failed to start");
+        if (s_httpd != NULL) {
+            httpd_stop(s_httpd);
+            s_httpd = NULL;
+        }
+        s_lan = false;
+        return;
+    }
+    ESP_LOGI(TAG, "settings page up on the LAN");
+}
+
+static void lan_stop(void)
+{
+    if (s_lan && s_httpd != NULL) {
+        httpd_stop(s_httpd);
+        s_httpd = NULL;
+    }
+    s_lan = false;
 }
 
 /* ------------------------------------------------------------------- dns */
@@ -670,6 +885,10 @@ esp_err_t provisioning_start(prov_info_t *info)
         ESP_LOGI(TAG, "setup already running");
         return ESP_OK;
     }
+
+    /* The LAN settings server holds the port; the portal's own server replaces
+     * it until the device is back on the network. */
+    lan_stop();
 
     make_identity(info);
 

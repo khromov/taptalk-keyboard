@@ -1,23 +1,27 @@
 dependencies:
   idf: ">=5.3"
 
-  # PINNED TO THE 1.x LINE ON PURPOSE.
-  #
-  # Waveshare ships two board revisions under one product name:
-  #   V1 -> SH8601 display + FT3168 touch   <- the board this repo targets
-  #   V2 -> CO5300 display + CST816 touch
-  #
-  # BSP 2.x depends on esp_lcd_co5300 and drops esp_lcd_sh8601 entirely, so an
-  # unpinned "add-dependency" resolves to 2.x and a V1 board boots to a black
-  # screen with no error. Check the sticker on the back of your board before
-  # touching this constraint; see docs/hardware-v1.md.
-  waveshare/esp32_s3_touch_amoled_1_8: "^1.1.4"
+  # The board support package is NOT listed here: V1 and V2 boards need
+  # different, incompatible major versions of it. boards/<rev>/taptalk_board
+  # pulls in the right one; see boards/README.md.
+
+  # Held below 9.6. LVGL 9.6.0 added Kconfig-conditional dependencies
+  # ($CONFIG{LV_USE_FREETYPE} and friends), and the component manager in the
+  # espressif/idf:v5.5 image (2.2.2) cannot evaluate them on a fresh solve: it
+  # dies with MissingKconfigError before sdkconfig exists. 9.5 is also what
+  # the UI was tuned and tested on.
+  lvgl/lvgl: ">=9.5,<9.6"
+
+  # Pulled in by the BSP, pinned here because app_main.c reaches into its
+  # private indev driver-data struct to find the touch handle. Held at the
+  # release that layout was verified against.
+  espressif/esp_lvgl_port: "~2.8.0"
 
   # Composite CDC + HID. Installing this takes the USB PHY from the
   # USB-Serial-JTAG controller, which is why the console moves to the CDC
   # interface and why reflashing then needs BOOT held while PWR is tapped.
-  espressif/esp_tinyusb: "^2.2"
-
-  # FFT for the on-screen spectrum analyser. dsps_fft2r_fc32 on a 256-point
-  # window per audio chunk, grouped into log-spaced bands.
-  espressif/esp-dsp: "^1.5"
+  #
+  # Held, with tinyusb, at the versions the HID path was tested on. A fresh
+  # solve would otherwise move to esp_tinyusb 2.4 and tinyusb 0.21.
+  espressif/esp_tinyusb: "~2.2.1"
+  espressif/tinyusb: "~0.19.0"

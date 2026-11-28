@@ -28,11 +28,6 @@
  * returns empty text from the backend rather than being dropped locally. */
 #define AUDIO_MIN_CLIP_MS   300
 
-/* The on-screen spectrum analyser: this many log-spaced frequency bands, each
- * 0..100, computed by a 256-point FFT of every audio chunk and pushed to the UI
- * via ui_set_spectrum(). */
-#define AUDIO_SPECTRUM_BANDS 28
-
 /* Allocates the PSRAM clip, brings up I2S at 16 kHz, opens the codec, and
  * spawns the capture task. Must run after pmic_init(). */
 esp_err_t audio_capture_start(void);

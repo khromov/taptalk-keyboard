@@ -3,8 +3,11 @@ main/secrets.h
 
 # ESP-IDF build output
 build/
+build-v2/
 sdkconfig
 sdkconfig.old
+sdkconfig.v2
+sdkconfig.v2.old
 managed_components/
 
 # Host test binaries and clang debug bundles
@@ -24,3 +27,6 @@ test/host/gen_fixtures
 
 # CI builds the merged image; it is never committed
 web/firmware/*.bin
+
+# Python bytecode (tools/cm-hook is imported inside the build container)
+__pycache__/

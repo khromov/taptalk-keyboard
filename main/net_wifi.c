@@ -118,6 +118,31 @@ void net_wifi_sta_forget(void)
     s_want_connect = false;
 }
 
+void net_wifi_sta_stop(void)
+{
+    s_want_connect = false; /* the disconnect below is ours, not a dropped link */
+    esp_wifi_stop();
+    s_sta_started = false;
+    ui_set_wifi(false);
+}
+
+bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap)
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t info;
+    if (netif == NULL || esp_netif_get_ip_info(netif, &info) != ESP_OK || info.ip.addr == 0) {
+        return false;
+    }
+    snprintf(ip, ip_cap, IPSTR, IP2STR(&info.ip));
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        snprintf(ssid, ssid_cap, "%s", (const char *)ap.ssid);
+    } else {
+        ssid[0] = '\0';
+    }
+    return true;
+}
+
 /* esp_wifi_set_max_tx_power requires the driver to be started, so every caller
  * invokes this right after its esp_wifi_start(). Never fatal: a board that
  * refuses the cap still runs, just closer to the brownout. */

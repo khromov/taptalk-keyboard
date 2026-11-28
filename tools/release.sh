@@ -9,7 +9,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 VERSION="0.2.0"
-OUT="web/firmware/taptalk-v${VERSION}-esp32s3-v1-merged.bin"
+BOARD="${TAPTALK_BOARD:-v1}"
+case "${BOARD}" in
+  v1) BUILD="build" ;;
+  v2) BUILD="build-v2" ;;
+  *)  echo "error: TAPTALK_BOARD='${BOARD}'; expected v1 or v2" >&2; exit 2 ;;
+esac
+OUT="web/firmware/taptalk-v${VERSION}-esp32s3-${BOARD}-merged.bin"
 
 if [ -f main/secrets.h ]; then
   echo "error: main/secrets.h is present. A binary built from this tree would embed" >&2
@@ -17,7 +23,7 @@ if [ -f main/secrets.h ]; then
   exit 1
 fi
 
-tools/idf.sh build
+TAPTALK_BOARD="${BOARD}" tools/idf.sh build
 
 mkdir -p web/firmware
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
@@ -25,10 +31,10 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
 esptool.py --chip esp32s3 merge_bin \
   -o ${OUT} \
   --flash_mode dio --flash_freq 80m --flash_size 16MB \
-  0x0     build/bootloader/bootloader.bin \
-  0x8000  build/partition_table/partition-table.bin \
-  0xf000  build/ota_data_initial.bin \
-  0x20000 build/taptalk-keyboard.bin"
+  0x0     ${BUILD}/bootloader/bootloader.bin \
+  0x8000  ${BUILD}/partition_table/partition-table.bin \
+  0xf000  ${BUILD}/ota_data_initial.bin \
+  0x20000 ${BUILD}/taptalk-keyboard.bin"
 
 echo
 ls -l "${OUT}"
