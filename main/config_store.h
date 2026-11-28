@@ -38,6 +38,18 @@ typedef enum {
     SEND_KEY_COUNT,
 } send_key_t;
 
+/* How the screen is turned. Stored as a small integer, so only ever append.
+ * 0 is the default, which is also what a device with no stored value (or a
+ * blank NVS) reads back. */
+typedef enum {
+    ORIENT_PORTRAIT = 0,  /* "Fixed vertical": upright, both buttons under the right thumb */
+    ORIENT_PORTRAIT_FLIP, /* "Mirrored vertical": the same, turned 180 degrees */
+    ORIENT_LANDSCAPE,     /* "Fixed horizontal": USB-C at the top (the original layout) */
+    ORIENT_LANDSCAPE_FLIP,/* "Mirrored horizontal": USB-C at the bottom */
+    ORIENT_AUTO,          /* follows the accelerometer */
+    ORIENT_COUNT,
+} orient_t;
+
 typedef struct {
     char wifi_ssid[CONFIG_SSID_CAP];
     char wifi_pass[CONFIG_PASS_CAP];
@@ -50,6 +62,7 @@ typedef struct {
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     send_key_t send_key;
+    orient_t orientation;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error.
@@ -71,6 +84,12 @@ bool config_stt_uses_tls(const app_config_t *cfg);
 /* Empty maps to "us" — records written before layouts were configurable keep
  * typing exactly as they did. */
 const char *config_kbd_layout(const app_config_t *cfg);
+
+/* The LAN settings page's PIN. Kept in the same namespace as everything else,
+ * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND
+ * (and an empty string) when none has been drawn yet. */
+esp_err_t config_load_lan_pin(char *out, size_t cap);
+esp_err_t config_save_lan_pin(const char *pin);
 
 /* Wipes the whole namespace. Used by the portal's "Erase credentials". */
 esp_err_t config_erase(void);

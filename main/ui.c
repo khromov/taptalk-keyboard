@@ -5,7 +5,6 @@
 
 #include "app_sm.h"
 #include "audio_capture.h"
-#include "assets/bg_main.h"
 #include "assets/btn_mic.h"
 #include "assets/ic_mic.h"
 #include "beeper.h"
@@ -48,13 +47,10 @@ static const char *TAG = "ui";
 #define ACTION_HIT 96 /* Send/Undo: a larger target and glyph than the corner icons */
 #define EDGE 16       /* inset from the rounded corners of the panel */
 
-/* AMOLED: a true-black top costs no power and gives the gradient somewhere to
- * come from. Four stops rather than two, because two across 448 px bands
- * visibly on a panel this contrasty. */
-#define C_BG_0 0x000000
-#define C_BG_1 0x060B12
-#define C_BG_2 0x0D1826
-#define C_BG_3 0x16283A
+/* AMOLED: a black pixel is a pixel that is off. The whole background is black,
+ * so only the controls draw power, and nothing static sits lit long enough to
+ * burn in. */
+#define C_BG 0x000000
 #define C_IDLE_TOP 0x5CF0B0
 #define C_IDLE_BOT 0x1B8560
 #define C_REC_TOP  0xFF7A6E
@@ -80,12 +76,13 @@ typedef struct {
     bool wifi;
     bool usb;
     int ble; /* ble_kbd_status_t */
+    int rotation; /* lv_display_rotation_t to show, or -1 for "as started" */
     char msg[80];
     bool msg_is_error;
     bool pending; /* a dictation is typed and can be sent or undone */
 } ui_model_t;
 
-static ui_model_t s_model;
+static ui_model_t s_model = {.rotation = -1};
 static SemaphoreHandle_t s_lock;
 
 static lv_obj_t *s_main, *s_setup;
@@ -111,6 +108,20 @@ void ui_set_level(int percent) { MODEL_SET(level, percent < 0 ? 0 : (percent > 1
 void ui_set_wifi(bool connected) { MODEL_SET(wifi, connected); }
 void ui_set_usb(bool connected) { MODEL_SET(usb, connected); }
 void ui_set_ble(int status) { MODEL_SET(ble, status); }
+void ui_set_rotation(int lv_rotation) { MODEL_SET(rotation, lv_rotation); }
+
+/* Runs in the LVGL task. Everything on screen is placed by alignment, so a new
+ * resolution reflows it. LVGL turns touch input with the display, so taps keep
+ * landing where they look. */
+static void apply_rotation(int rotation)
+{
+    static int shown = -1;
+    if (rotation < 0 || rotation == shown) {
+        return;
+    }
+    shown = rotation;
+    bsp_display_rotate(lv_display_get_default(), (lv_display_rotation_t)rotation);
+}
 void ui_set_pending(bool pending) { MODEL_SET(pending, pending); }
 
 void ui_set_clip(uint32_t ms, int peak)
@@ -228,6 +239,10 @@ static void ui_tick(lv_timer_t *timer)
     model_lock();
     m = s_model;
     model_unlock();
+
+    /* Before either early return: a turn must land even on the setup screen
+     * or with the panel dark, so the next look is the right way up. */
+    apply_rotation(m.rotation);
 
     if (m.state == ST_PROVISIONING) {
         return; /* the setup screen is static, and must stay lit to be scanned */
@@ -478,7 +493,7 @@ static bool wsheet_open(void)
     if (!net_wifi_sta_info(ssid, sizeof(ssid), ip, sizeof(ip))) {
         return false;
     }
-    provisioning_new_pin(pin, sizeof(pin));
+    provisioning_pin(pin, sizeof(pin));
     snprintf(url, sizeof(url), "http://%s", ip);
     lv_label_set_text(s_wsheet_net, ssid[0] ? ssid : "Wi-Fi");
     lv_label_set_text(s_wsheet_url, url);
@@ -491,6 +506,14 @@ static void wsheet_close(lv_event_t *e)
 {
     (void)e;
     lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void wsheet_new_pin(lv_event_t *e)
+{
+    (void)e;
+    char pin[8];
+    provisioning_new_pin(pin, sizeof(pin));
+    lv_label_set_text(s_wsheet_pin, pin);
 }
 
 static void wsheet_hotspot(lv_event_t *e)
@@ -596,6 +619,18 @@ static void build_wsheet(void)
     lv_obj_set_style_text_font(s_wsheet_pin, FONT_BIG, LV_PART_MAIN);
     lv_obj_set_style_text_letter_space(s_wsheet_pin, 6, LV_PART_MAIN);
 
+    /* The PIN stays the same across restarts, so a browser can remember it;
+     * this replaces it, for when it has been shared too widely. */
+    lv_obj_t *np = lv_button_create(card);
+    lv_obj_set_size(np, 104, 36);
+    lv_obj_align(np, LV_ALIGN_TOP_RIGHT, 0, 106);
+    lv_obj_set_style_bg_color(np, lv_color_hex(0x2B3540), LV_PART_MAIN);
+    lv_obj_set_style_radius(np, 10, LV_PART_MAIN);
+    lv_obj_add_event_cb(np, wsheet_new_pin, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *npl = lv_label_create(np);
+    lv_label_set_text(npl, "New PIN");
+    lv_obj_center(npl);
+
     wsheet_button(card, "Setup hotspot", LV_ALIGN_BOTTOM_LEFT, wsheet_hotspot);
     wsheet_button(card, "Close", LV_ALIGN_BOTTOM_RIGHT, wsheet_close);
 }
@@ -692,15 +727,7 @@ static void build_main(void)
     s_main = lv_obj_create(NULL);
     lv_obj_remove_flag(s_main, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* A dithered background baked to flash, not a runtime gradient.
-     *
-     * A live lv_grad in RGB565 bands hard: ~6 distinct blue levels across 448 px,
-     * and LVGL 9 dropped the gradient dithering v8 had. tools/bake_bg.py does the
-     * ramp at full precision and Floyd-Steinberg dithers it down, so the steps
-     * become imperceptible pixel noise. LVGL draws it straight from .rodata --
-     * no gradient math, no per-chunk recompute. The top stays true black, so those
-     * OLED pixels are simply off. */
-    lv_obj_set_style_bg_image_src(s_main, &bg_main, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_main, lv_color_hex(C_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_main, LV_OPA_COVER, LV_PART_MAIN);
 
     /* ---- the button owns the middle ---- */
@@ -894,9 +921,7 @@ void ui_show_setup(const prov_info_t *info, bool can_exit)
 
     s_setup = lv_obj_create(NULL);
     lv_obj_remove_flag(s_setup, LV_OBJ_FLAG_SCROLLABLE);
-    /* The same dithered background as the main screen, so setup looks like part
-     * of the same device rather than a bare fallback. */
-    lv_obj_set_style_bg_image_src(s_setup, &bg_main, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_setup, lv_color_hex(C_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_setup, LV_OPA_COVER, LV_PART_MAIN);
 
     lv_obj_t *t = lv_label_create(s_setup);

@@ -1,12 +1,17 @@
-/* The BOOT button (GPIO0) as a hold-to-talk button: hold to record, release to
- * transcribe and type, exactly like the on-screen button. It works with the
- * screen dark, and leaves it dark, so the device can be used without looking
- * at it. The press and release tones are the confirmation.
+/* The two hardware buttons, so the device works without the touch screen.
  *
- * BOOT, not PWR: PWR belongs to the AXP2101, and holding it for a few seconds
- * powers the board off, while a dictation can run for minutes. GPIO0 is only a
- * strapping pin at reset. Holding BOOT while the board RESETS still enters
- * download mode, which is how reflashing works. */
+ * BOOT (GPIO0) is hold-to-talk: hold to record, release to transcribe and
+ * type, exactly like the on-screen button. GPIO0 is only a strapping pin at
+ * reset; holding BOOT while the board RESETS still enters download mode,
+ * which is how reflashing works.
+ *
+ * PWR taps act on the dictation just typed: one tap is Send, two quick taps
+ * are Undo. PWR belongs to the AXP2101, so its taps are read from the PMIC's
+ * latched interrupt flags. It cannot be hold-to-talk: holding it powers the
+ * board off, and a dictation can run for minutes.
+ *
+ * Both work with the screen dark and leave it dark; the tones are the
+ * confirmation. */
 #pragma once
 
 #include "esp_err.h"

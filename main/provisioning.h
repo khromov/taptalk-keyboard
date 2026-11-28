@@ -38,6 +38,10 @@ void provisioning_stop(void);
  * PIN below. Idempotent, and a no-op while setup's own portal is up. */
 void provisioning_lan_start(void);
 
-/* Draws a fresh PIN for the LAN settings page, retiring the previous one, and
- * copies it out for the device's screen. */
+/* The LAN settings page's PIN, for the device's screen: the stored one, or a
+ * fresh one drawn and stored if there is none. Being called means someone is
+ * at the device, so it also lifts a lock left by wrong guesses. */
+void provisioning_pin(char *out, size_t cap);
+
+/* Replaces the PIN with a fresh one, stores it, and copies it out. */
 void provisioning_new_pin(char *out, size_t cap);

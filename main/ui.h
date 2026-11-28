@@ -33,6 +33,10 @@ void ui_set_usb(bool connected);
  * (ble_kbd_status_t's values). */
 void ui_set_ble(int status);
 
+/* Turns the whole UI to an lv_display_rotation_t value. Safe from any task;
+ * it lands on the next UI tick. */
+void ui_set_rotation(int lv_rotation);
+
 /* A dictation has been typed and can now be Sent or Undone. Lights the two
  * bottom-corner buttons; they are dimmed and inert otherwise. */
 void ui_set_pending(bool pending);

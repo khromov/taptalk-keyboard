@@ -238,6 +238,17 @@ dependencies:
     targets:
     - esp32s3
     version: 2.0.3
+  waveshare/qmi8658:
+    component_hash: 
+      b8cfbcc4147a4fbb8a5cc95c683c587dbdbe5a633f0cf5995dad02ac79cc665a
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.0.2
 direct_dependencies:
 - espressif/esp_lvgl_port
 - espressif/esp_tinyusb
@@ -245,6 +256,7 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp32_s3_touch_amoled_1_8
-manifest_hash: 9f308f2fd7c0d29b9c7c2f389d90d1115f122857968a168aee70caf3be950068
+- waveshare/qmi8658
+manifest_hash: 9b7e1ac032dfd9890a6d72b793110d1136c1452586f02dc037c8394040338896
 target: esp32s3
 version: 2.0.0

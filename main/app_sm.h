@@ -15,3 +15,7 @@ void app_sm_post(app_event_t event);
 
 /* Snapshot for the UI. Cheap; no lock needed, single writer, word-sized. */
 app_state_t app_sm_state(void);
+
+/* A dictation has been typed and not yet sent or undone, so Send and Undo
+ * would act on something. Same snapshot rules as app_sm_state(). */
+bool app_sm_has_pending(void);

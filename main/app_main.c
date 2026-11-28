@@ -32,6 +32,7 @@
 #include "hid_kbd.h"
 #include "hw_button.h"
 #include "net_wifi.h"
+#include "orient.h"
 #include "pmic.h"
 #include "taptalk_board.h"
 #include "ui.h"
@@ -253,12 +254,12 @@ static void display_start(void)
     lv_display_t *disp = bsp_display_start_with_config(&cfg);
     ESP_ERROR_CHECK(disp != NULL ? ESP_OK : ESP_FAIL);
 
-    /* Rotate the whole UI a quarter turn so the panel reads correctly when the
-     * device is held with the USB-C port at the top. The logical canvas becomes
-     * 448x368 (landscape); the corner layout follows via LV_ALIGN, the
-     * background is baked at the matching size. 270, not 90: at 90 the USB-C
-     * port came out the bottom. */
-    bsp_display_rotate(disp, LV_DISPLAY_ROTATION_270);
+    /* Start in the default orientation (fixed vertical: the panel's native
+     * portrait frame, no software rotation at all). orient_start() applies the
+     * stored setting once the configuration is loaded. For reference, 270 is
+     * landscape with the USB-C port at the top, and 90 puts it at the bottom.
+     * The layout follows via LV_ALIGN; ui.c swaps the baked background. */
+    bsp_display_rotate(disp, LV_DISPLAY_ROTATION_0);
 
     /* Rotate TOUCH to match. LVGL's sw-rotate turns the rendered image but does
      * NOT transform touch input -- esp_lvgl_port hands LVGL the raw panel
@@ -304,7 +305,7 @@ void app_main(void)
      * readable. CONFIG_LOG_MAXIMUM_LEVEL_DEBUG is what keeps the ESP_LOGD calls
      * from being stripped at compile time. */
     for (const char *const *tag = (const char *const[]){"ui", "sm", "audio", "stt", "hid", "beep",
-                                                        "diag", "prov", "net", "pmic", "button", "ble", NULL};
+                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", NULL};
          *tag != NULL; tag++) {
         esp_log_level_set(*tag, ESP_LOG_DEBUG);
     }
@@ -343,6 +344,12 @@ void app_main(void)
     ESP_ERROR_CHECK(config_load(&cfg));
 
     app_sm_start(&cfg);
+
+    /* The stored orientation, and the accelerometer for auto-rotate. Not
+     * fatal: without the sensor, the fixed orientations still work. */
+    if (orient_start(cfg.orientation) != ESP_OK) {
+        ESP_LOGE(TAG, "orientation task failed to start");
+    }
 
     /* ALDO1 is already asserted, so the codec can be opened straight away. */
     const esp_err_t err = audio_capture_start();

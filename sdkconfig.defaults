@@ -91,9 +91,6 @@ CONFIG_LV_USE_QRCODE=y
 # Never widen a global allocator policy to satisfy one allocation.
 CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT=16
 
-# Four-stop background gradient. LVGL's default cap is 2, which bands visibly
-# across 448 px on an AMOLED.
-CONFIG_LV_GRADIENT_MAX_STOPS=4
 
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.

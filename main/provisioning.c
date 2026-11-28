@@ -150,6 +150,16 @@ static const char PAGE_FORM[] =
 
     /* What the on-screen Send button strikes. The value is the send_key_t index,
      * so these options must stay in the enum's order. */
+    /* The orient_t index, so these must stay in the enum's order. */
+    "<label for=orient>Screen orientation</label>"
+    "<select id=orient name=orient>"
+    "<option value=0>Fixed vertical</option>"
+    "<option value=1>Mirrored vertical</option>"
+    "<option value=2>Fixed horizontal</option>"
+    "<option value=3>Mirrored horizontal</option>"
+    "<option value=4>Auto-rotate</option>"
+    "</select>"
+
     "<label for=sendkey>Send button types</label>"
     "<select id=sendkey name=sendkey>"
     "<option value=0>Enter</option>"
@@ -163,7 +173,8 @@ static const char PAGE_FORM[] =
     "<div id=pinbox style='display:none'>"
     "<label for=pin>Device PIN</label>"
     "<input id=pin name=pin inputmode=numeric autocomplete=one-time-code maxlength=6>"
-    "<p class=help>Tap the Wi-Fi icon on the device to show it.</p></div>"
+    "<p class=help>Tap the Wi-Fi icon on the device to show it. This browser "
+    "remembers it.</p></div>"
 
     "<button type=submit id=sb>Save and restart</button></form>"
     "<form method=POST action=/erase id=ef>"
@@ -215,6 +226,7 @@ static const char PAGE_FORM[] =
      * the layout to US, the send chord to Enter. */
     "if(c.layout)document.getElementById('layout').value=c.layout;"
     "if(c.sendkey)document.getElementById('sendkey').value=c.sendkey;"
+    "if(c.orient)document.getElementById('orient').value=c.orient;"
     "if(c.has_key){key.placeholder='Leave blank to keep the stored key';"
     "document.getElementById('ck').style.display='block';}"
     /* On the LAN: no network scan (the radio is busy being on the network),
@@ -227,6 +239,12 @@ static const char PAGE_FORM[] =
     "document.getElementById('sb').textContent='Save';}"
     "ph();"
     "}).catch(function(){});"
+    /* The PIN is fixed until replaced on the device, so the browser keeps it.
+     * localStorage can be unavailable (private windows); the page works
+     * without it, the field just starts empty. */
+    "var pin=document.getElementById('pin');"
+    "try{var sp=localStorage.getItem('taptalk.pin');if(sp)pin.value=sp;}catch(e){}"
+    "pin.oninput=function(){try{localStorage.setItem('taptalk.pin',pin.value);}catch(e){}};"
     /* Erase is a separate form; on the LAN it needs the PIN too. */
     "document.getElementById('ef').onsubmit=function(){if(!sc||!sc.lan)return true;"
     "var p=document.getElementById('pin');if(!p.value){p.focus();return false;}"
@@ -459,9 +477,10 @@ static esp_err_t get_config(httpd_req_t *req)
     send_cfg_field(req, "model", s_stored.stt_model);
     send_cfg_field(req, "lang", s_stored.stt_language);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
-    char flags[64];
-    snprintf(flags, sizeof(flags), "\"sendkey\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d}",
-             (int)s_stored.send_key, s_stored.wifi_pass[0] ? 1 : 0,
+    char flags[80];
+    snprintf(flags, sizeof(flags),
+             "\"sendkey\":%d,\"orient\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d}",
+             (int)s_stored.send_key, (int)s_stored.orientation, s_stored.wifi_pass[0] ? 1 : 0,
              s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
@@ -515,40 +534,89 @@ static bool valid_stt_url(const char *url)
  *
  * Anyone on the home network can load the LAN settings page, so a save there
  * needs the PIN shown on the device's Wi-Fi sheet: whoever changes the
- * endpoint (and with it, where your audio goes) must be standing at the
- * device. A fresh PIN is drawn each time the sheet opens; PIN_MAX_FAILS wrong
- * guesses retire it until the sheet is opened again, which bounds guessing at
- * five tries per look at the screen. */
+ * endpoint (and with it, where your audio goes) must have seen the device.
+ *
+ * The PIN is drawn once and kept in NVS, so it survives restarts and a browser
+ * can remember it. "Erase stored credentials" wipes it with everything else,
+ * and the sheet's "New PIN" button replaces it. PIN_MAX_FAILS wrong guesses
+ * lock saving until the sheet is next opened on the device, which bounds
+ * guessing at five tries per visit to the device. Only the device creates or
+ * replaces the PIN; the web server only reads it, so the two never race to
+ * write one. */
 #define PIN_LEN       6
 #define PIN_MAX_FAILS 5
 
 static portMUX_TYPE s_pin_lock = portMUX_INITIALIZER_UNLOCKED;
-static char s_pin[PIN_LEN + 1]; /* "" until the sheet first opens: nothing can be saved */
+static char s_pin[PIN_LEN + 1]; /* cached from NVS; "" until known */
 static int  s_pin_fails;
+static bool s_pin_locked;
 
-void provisioning_new_pin(char *out, size_t cap)
+static void pin_set_cached(const char *pin)
 {
-    char pin[PIN_LEN + 1];
+    taskENTER_CRITICAL(&s_pin_lock);
+    snprintf(s_pin, sizeof(s_pin), "%s", pin);
+    s_pin_fails  = 0;
+    s_pin_locked = false;
+    taskEXIT_CRITICAL(&s_pin_lock);
+}
+
+static void pin_draw(char pin[PIN_LEN + 1])
+{
     for (int i = 0; i < PIN_LEN; i++) {
         pin[i] = (char)('0' + esp_random() % 10);
     }
     pin[PIN_LEN] = '\0';
-    taskENTER_CRITICAL(&s_pin_lock);
-    memcpy(s_pin, pin, sizeof(pin));
-    s_pin_fails = 0;
-    taskEXIT_CRITICAL(&s_pin_lock);
+}
+
+void provisioning_pin(char *out, size_t cap)
+{
+    char pin[PIN_LEN + 2];
+    if (config_load_lan_pin(pin, sizeof(pin)) != ESP_OK || strlen(pin) != PIN_LEN) {
+        pin_draw(pin);
+        if (config_save_lan_pin(pin) != ESP_OK) {
+            ESP_LOGE(TAG, "could not store the PIN; it will change on restart");
+        }
+    }
+    pin_set_cached(pin); /* also unlocks: someone is at the device */
+    snprintf(out, cap, "%s", pin);
+}
+
+void provisioning_new_pin(char *out, size_t cap)
+{
+    char pin[PIN_LEN + 1];
+    pin_draw(pin);
+    if (config_save_lan_pin(pin) != ESP_OK) {
+        ESP_LOGE(TAG, "could not store the new PIN; it will change on restart");
+    }
+    pin_set_cached(pin);
+    ESP_LOGI(TAG, "new LAN settings PIN drawn");
     snprintf(out, cap, "%s", pin);
 }
 
 /* Constant time over the PIN's digits, so response timing says nothing. */
-static bool pin_matches(const char *given)
+static bool pin_matches(const char *given, bool *locked)
 {
     char pin[PIN_LEN + 1];
     taskENTER_CRITICAL(&s_pin_lock);
     memcpy(pin, s_pin, sizeof(pin));
+    *locked = s_pin_locked;
     taskEXIT_CRITICAL(&s_pin_lock);
 
-    bool ok = pin[0] != '\0' && strlen(given) == PIN_LEN;
+    if (pin[0] == '\0') {
+        /* Not cached since boot: read what the device stored. If it never
+         * drew one, nobody has seen a PIN, so nothing can match. */
+        char stored[PIN_LEN + 2];
+        if (config_load_lan_pin(stored, sizeof(stored)) == ESP_OK && strlen(stored) == PIN_LEN) {
+            memcpy(pin, stored, sizeof(pin));
+            taskENTER_CRITICAL(&s_pin_lock);
+            if (s_pin[0] == '\0') {
+                memcpy(s_pin, pin, sizeof(pin));
+            }
+            taskEXIT_CRITICAL(&s_pin_lock);
+        }
+    }
+
+    bool ok = !*locked && pin[0] != '\0' && strlen(given) == PIN_LEN;
     if (ok) {
         unsigned diff = 0;
         for (int i = 0; i < PIN_LEN; i++) {
@@ -557,33 +625,34 @@ static bool pin_matches(const char *given)
         ok = diff == 0;
     }
 
-    if (!ok) {
+    if (!ok && !*locked) {
         taskENTER_CRITICAL(&s_pin_lock);
         if (++s_pin_fails >= PIN_MAX_FAILS) {
-            s_pin[0] = '\0';
+            s_pin_locked = true;
         }
+        *locked = s_pin_locked;
         taskEXIT_CRITICAL(&s_pin_lock);
     }
     return ok;
 }
 
-static bool pin_from_body(const char *body, size_t len)
+/* On failure, answers the request itself (403) and returns false. */
+static bool pin_check(httpd_req_t *req, const char *body, size_t len)
 {
     char given[PIN_LEN + 2] = {0};
     if (form_get(body, len, "pin", given, sizeof(given)) <= 0) {
         given[0] = '\0';
     }
-    const bool ok = pin_matches(given);
-    if (!ok) {
-        ESP_LOGW(TAG, "settings change refused: wrong PIN");
+    bool locked = false;
+    if (pin_matches(given, &locked)) {
+        return true;
     }
-    return ok;
-}
-
-static void send_wrong_pin(httpd_req_t *req)
-{
+    ESP_LOGW(TAG, "settings change refused: %s", locked ? "locked after wrong PINs" : "wrong PIN");
     httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-                        "Wrong PIN. Tap the Wi-Fi icon on the device to see the current one.");
+                        locked ? "Too many wrong PINs. Tap the Wi-Fi icon on the device to "
+                                 "unlock saving, then try again."
+                               : "Wrong PIN. Tap the Wi-Fi icon on the device to see it.");
+    return false;
 }
 
 static esp_err_t post_save(httpd_req_t *req)
@@ -600,9 +669,8 @@ static esp_err_t post_save(httpd_req_t *req)
         return ESP_OK;
     }
 
-    if (s_lan && !pin_from_body(body, len)) {
+    if (s_lan && !pin_check(req, body, len)) {
         memset(body, 0, sizeof(body));
-        send_wrong_pin(req);
         return ESP_OK;
     }
 
@@ -625,6 +693,8 @@ static esp_err_t post_save(httpd_req_t *req)
      * Wi-Fi credentials. */
     char skbuf[8] = {0};
     const int nsk = form_get(body, len, "sendkey", skbuf, sizeof(skbuf));
+    char orbuf[8] = {0};
+    const int nor = form_get(body, len, "orient", orbuf, sizeof(orbuf));
 
     /* Wipe the body: it held both passwords in plaintext. */
     memset(body, 0, sizeof(body));
@@ -633,6 +703,14 @@ static esp_err_t post_save(httpd_req_t *req)
         const int v = atoi(skbuf);
         if (v >= 0 && v < SEND_KEY_COUNT) {
             cfg.send_key = (send_key_t)v;
+        }
+    }
+    /* Same rule: a missing or bogus value is the default, never a reason to
+     * refuse the save. */
+    if (nor > 0) {
+        const int v = atoi(orbuf);
+        if (v >= 0 && v < ORIENT_COUNT) {
+            cfg.orientation = (orient_t)v;
         }
     }
 
@@ -712,8 +790,11 @@ static esp_err_t post_erase(httpd_req_t *req)
     if (s_lan) {
         static char body[64];
         size_t len = 0;
-        if (read_body(req, body, sizeof(body), &len) != ESP_OK || !pin_from_body(body, len)) {
-            send_wrong_pin(req);
+        if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body");
+            return ESP_OK;
+        }
+        if (!pin_check(req, body, len)) {
             return ESP_OK;
         }
         config_erase();

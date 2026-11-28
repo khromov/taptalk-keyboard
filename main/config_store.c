@@ -14,10 +14,12 @@ static const char *TAG = "config";
 #define K_PASS "pass"
 #define K_KEY  "apikey"
 #define K_SENDKEY "sendkey"
+#define K_ORIENT "orient"
 #define K_STT_URL "stt_url"
 #define K_STT_MODEL "stt_model"
 #define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
+#define K_LAN_PIN "lan_pin"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -68,6 +70,12 @@ esp_err_t config_load(app_config_t *cfg)
         }
         cfg->send_key = (send_key_t)sk;
 
+        uint8_t orient = ORIENT_PORTRAIT;
+        if (nvs_get_u8(h, K_ORIENT, &orient) != ESP_OK || orient >= ORIENT_COUNT) {
+            orient = ORIENT_PORTRAIT;
+        }
+        cfg->orientation = (orient_t)orient;
+
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
     }
@@ -107,6 +115,7 @@ esp_err_t config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(h, K_STT_LANG, cfg->stt_language);
     if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
+    if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)cfg->orientation);
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);
@@ -135,6 +144,34 @@ bool config_stt_uses_tls(const app_config_t *cfg)
 const char *config_kbd_layout(const app_config_t *cfg)
 {
     return cfg->kbd_layout[0] ? cfg->kbd_layout : "us";
+}
+
+esp_err_t config_load_lan_pin(char *out, size_t cap)
+{
+    out[0] = '\0';
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
+    if (err != ESP_OK) {
+        return ESP_ERR_NOT_FOUND; /* no namespace yet: nothing stored */
+    }
+    size_t len = cap;
+    err = nvs_get_str(h, K_LAN_PIN, out, &len);
+    nvs_close(h);
+    if (err != ESP_OK) {
+        out[0] = '\0';
+        return ESP_ERR_NOT_FOUND;
+    }
+    return ESP_OK;
+}
+
+esp_err_t config_save_lan_pin(const char *pin)
+{
+    nvs_handle_t h;
+    ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
+    esp_err_t err = nvs_set_str(h, K_LAN_PIN, pin);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
 }
 
 esp_err_t config_erase(void)

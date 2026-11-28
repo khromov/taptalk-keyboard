@@ -13,6 +13,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "net_wifi.h"
+#include "orient.h"
 #include "pmic.h"
 #include "provisioning.h"
 #include "ui.h"
@@ -41,6 +42,7 @@ static bool s_has_pending;
 static app_event_t s_deferred = EV_NONE;
 
 app_state_t app_sm_state(void) { return s_state; }
+bool app_sm_has_pending(void) { return s_has_pending; }
 
 void app_sm_post(app_event_t event)
 {
@@ -129,6 +131,7 @@ static void run_actions(uint32_t actions)
          * typing task is idle -- the state machine only gets here when quiet. */
         (void)config_load(&s_cfg);
         hid_kbd_set_layout(config_kbd_layout(&s_cfg));
+        orient_set_mode(s_cfg.orientation);
         ESP_LOGI(TAG, "settings reloaded");
     }
     if (actions & ACT_WIFI_RESTART) {

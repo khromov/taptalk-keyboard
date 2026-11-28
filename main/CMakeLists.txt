@@ -6,7 +6,6 @@ idf_component_register(
         "provisioning.c"
         "pmic.c"
         "ui.c"
-        "assets/bg_main.c"
         "assets/btn_mic.c"
         "assets/ic_mic.c"
         "audio_capture.c"
@@ -17,6 +16,7 @@ idf_component_register(
         "hid_kbd.c"
         "hw_button.c"
         "ble_kbd.c"
+        "orient.c"
     INCLUDE_DIRS "."
     REQUIRES
         core

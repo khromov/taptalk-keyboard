@@ -38,3 +38,19 @@ esp_err_t pmic_init(pmic_status_t *out);
  * the power-path controller, always knows: register 0x00 ("PMU status 1")
  * bit 5 is VBUS-good. Returns false if the chip is absent or the read fails. */
 bool pmic_vbus_present(void);
+
+/* The PWR key, as events latched by the AXP2101 (it is wired to the PMIC, not
+ * to a GPIO). Holding PWR still powers the board off, which is the PMIC's
+ * own policy and is left alone; a short tap only raises PMIC_PWRKEY_SHORT. */
+#define PMIC_PWRKEY_RELEASED (1u << 0)
+#define PMIC_PWRKEY_PRESSED  (1u << 1)
+#define PMIC_PWRKEY_LONG     (1u << 2)
+#define PMIC_PWRKEY_SHORT    (1u << 3)
+
+/* Logs the key's configuration, clears stale events, and enables the
+ * short-press flag. Call after pmic_init(). */
+esp_err_t pmic_pwrkey_init(void);
+
+/* The key events since the last call (PMIC_PWRKEY_* bits), cleared as read.
+ * 0 if none, or if the PMIC is absent. */
+uint8_t pmic_pwrkey_poll(void);

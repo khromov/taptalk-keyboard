@@ -27,6 +27,17 @@ static const char *TAG = "pmic";
 #define REG_ALDO3_VOL 0x94
 #define REG_ALDO4_VOL 0x95
 #define REG_BAT_PCT   0xA4
+/* The PWR key. 0x22 and 0x27 decide what holding it does (power off or
+ * restart, and after how long); this file only ever READS them, for the log.
+ * 0x41 enables, and 0x49 latches, the key's interrupt flags: bit 0 released,
+ * bit 1 pressed, bit 2 long press, bit 3 short press. 0x49 is
+ * write-1-to-clear, and its upper four bits (battery and VBUS events) are
+ * always written as 0, which leaves them alone. */
+#define REG_PWROFF_EN     0x22
+#define REG_PWRKEY_LEVELS 0x27
+#define REG_INTEN2        0x41
+#define REG_INTSTS2       0x49
+#define PWRKEY_FLAGS      0x0F
 
 #define CHIP_ID_A 0x4A /* what XPowersLib requires */
 #define CHIP_ID_B 0x47 /* reported by some dies */
@@ -80,6 +91,37 @@ static esp_err_t reg_update(uint8_t reg, uint8_t clear_mask, uint8_t set_mask)
         return ESP_OK;
     }
     return reg_write(reg, nv);
+}
+
+esp_err_t pmic_pwrkey_init(void)
+{
+    if (s_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t off_en = 0, levels = 0, en2 = 0, sts2 = 0;
+    (void)reg_read(REG_PWROFF_EN, &off_en);
+    (void)reg_read(REG_PWRKEY_LEVELS, &levels);
+    (void)reg_read(REG_INTEN2, &en2);
+    (void)reg_read(REG_INTSTS2, &sts2);
+    ESP_LOGI(TAG, "PWR key: 0x22=0x%02X 0x27=0x%02X 0x41=0x%02X 0x49=0x%02X", off_en, levels, en2,
+             sts2);
+
+    /* Drop key events from before boot, then latch short presses. */
+    ESP_RETURN_ON_ERROR(reg_write(REG_INTSTS2, PWRKEY_FLAGS), TAG, "clear key flags");
+    return reg_update(REG_INTEN2, 0x00, PMIC_PWRKEY_SHORT);
+}
+
+uint8_t pmic_pwrkey_poll(void)
+{
+    uint8_t sts = 0;
+    if (s_dev == NULL || reg_read(REG_INTSTS2, &sts) != ESP_OK) {
+        return 0;
+    }
+    sts &= PWRKEY_FLAGS;
+    if (sts != 0) {
+        (void)reg_write(REG_INTSTS2, sts);
+    }
+    return sts;
 }
 
 static void dump_rails(const char *when)
