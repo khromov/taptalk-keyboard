@@ -279,9 +279,9 @@ static void ui_tick(lv_timer_t *timer)
             last_ring_warn = false;
             lv_arc_set_value(s_ring, 0);
             lv_obj_set_style_arc_color(s_ring, lv_color_white(), LV_PART_INDICATOR);
-            lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_ring, false);
         } else {
-            lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_ring, true);
         }
     }
 
@@ -295,20 +295,20 @@ static void ui_tick(lv_timer_t *timer)
     if (centre != last_centre) {
         last_centre = centre;
         if (centre == CENTRE_MIC) {
-            lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_mic, false);
         } else {
-            lv_obj_add_flag(s_mic, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_mic, true);
         }
         if (centre == CENTRE_TIMER) {
-            lv_obj_remove_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_timer, false);
         } else {
-            lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_timer, true);
             last_timer_tenths = UINT32_MAX;
         }
         if (centre == CENTRE_SPINNER) {
-            lv_obj_remove_flag(s_spinner, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_spinner, false);
         } else {
-            lv_obj_add_flag(s_spinner, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_spinner, true);
         }
     }
 
@@ -321,9 +321,9 @@ static void ui_tick(lv_timer_t *timer)
         last_busy = busy;
         lv_obj_set_style_opa(s_btn, busy ? LV_OPA_40 : LV_OPA_COVER, LV_PART_MAIN);
         if (busy) {
-            lv_obj_remove_flag(s_btn, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(s_btn, false);
         } else {
-            lv_obj_add_flag(s_btn, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(s_btn, true);
         }
     }
 
@@ -374,11 +374,11 @@ static void ui_tick(lv_timer_t *timer)
         lv_obj_set_style_opa(s_send_hit, opa, LV_PART_MAIN);
         lv_obj_set_style_opa(s_undo_hit, opa, LV_PART_MAIN);
         if (actions_live) {
-            lv_obj_add_flag(s_send_hit, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_flag(s_undo_hit, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(s_send_hit, true);
+            lv_obj_set_clickable(s_undo_hit, true);
         } else {
-            lv_obj_remove_flag(s_send_hit, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_remove_flag(s_undo_hit, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(s_send_hit, false);
+            lv_obj_set_clickable(s_undo_hit, false);
         }
     }
 
@@ -409,19 +409,19 @@ static void ui_tick(lv_timer_t *timer)
          * scrolls past. A status is just dim text. */
         if (have && m.msg_is_error) {
             lv_label_set_text(s_sheet_text, m.msg);
-            lv_obj_remove_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(s_badge_hit, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_badge, false);
+            lv_obj_set_hidden(s_badge_hit, false);
         } else {
-            lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_badge_hit, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_sheet, LV_OBJ_FLAG_HIDDEN); /* the error is gone */
+            lv_obj_set_hidden(s_badge, true);
+            lv_obj_set_hidden(s_badge_hit, true);
+            lv_obj_set_hidden(s_sheet, true); /* the error is gone */
         }
 
         if (have && !m.msg_is_error) {
             lv_label_set_text(s_status, m.msg);
-            lv_obj_remove_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_status, false);
         } else {
-            lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_hidden(s_status, true);
         }
     }
 }
@@ -429,13 +429,13 @@ static void ui_tick(lv_timer_t *timer)
 static void sheet_open(lv_event_t *e)
 {
     (void)e;
-    lv_obj_remove_flag(s_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_sheet, false);
 }
 
 static void sheet_close(lv_event_t *e)
 {
     (void)e;
-    lv_obj_add_flag(s_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_sheet, true);
 }
 
 /* LVGL event callbacks fire in the LVGL task. They only enqueue. */
@@ -498,14 +498,14 @@ static bool wsheet_open(void)
     lv_label_set_text(s_wsheet_net, ssid[0] ? ssid : "Wi-Fi");
     lv_label_set_text(s_wsheet_url, url);
     lv_label_set_text(s_wsheet_pin, pin);
-    lv_obj_remove_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_wsheet, false);
     return true;
 }
 
 static void wsheet_close(lv_event_t *e)
 {
     (void)e;
-    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_wsheet, true);
 }
 
 static void wsheet_new_pin(lv_event_t *e)
@@ -519,7 +519,7 @@ static void wsheet_new_pin(lv_event_t *e)
 static void wsheet_hotspot(lv_event_t *e)
 {
     (void)e;
-    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_wsheet, true);
     app_sm_post(EV_ENTER_SETUP);
 }
 
@@ -591,15 +591,15 @@ static void build_wsheet(void)
     lv_obj_set_size(s_wsheet, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_wsheet, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_wsheet, LV_OPA_70, LV_PART_MAIN);
-    lv_obj_remove_flag(s_wsheet, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_CLICKABLE); /* tap outside the card to close */
+    lv_obj_set_scrollable(s_wsheet, false);
+    lv_obj_set_clickable(s_wsheet, true); /* tap outside the card to close */
     lv_obj_add_event_cb(s_wsheet, wsheet_close, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_flag(s_wsheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_wsheet, true);
 
     lv_obj_t *card = lv_obj_create(s_wsheet);
     lv_obj_set_size(card, 340, 270);
     lv_obj_center(card);
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(card, false);
     lv_obj_set_style_radius(card, 18, LV_PART_MAIN);
     lv_obj_set_style_bg_color(card, lv_color_hex(0x16202A), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
@@ -642,15 +642,15 @@ static void build_sheet(void)
     lv_obj_set_size(s_sheet, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_sheet, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_sheet, LV_OPA_70, LV_PART_MAIN);
-    lv_obj_remove_flag(s_sheet, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_sheet, LV_OBJ_FLAG_CLICKABLE); /* tap anywhere to dismiss */
+    lv_obj_set_scrollable(s_sheet, false);
+    lv_obj_set_clickable(s_sheet, true); /* tap anywhere to dismiss */
     lv_obj_add_event_cb(s_sheet, sheet_close, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_flag(s_sheet, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_sheet, true);
 
     lv_obj_t *card = lv_obj_create(s_sheet);
     lv_obj_set_size(card, 300, 200);
     lv_obj_center(card);
-    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(card, false);
     lv_obj_set_style_radius(card, 18, LV_PART_MAIN);
     lv_obj_set_style_bg_color(card, lv_color_hex(0x16202A), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
@@ -692,7 +692,7 @@ static void build_mic(lv_obj_t *btn)
     lv_obj_set_style_image_recolor(s_mic, lv_color_hex(C_INK), LV_PART_MAIN);
     lv_obj_set_style_image_recolor_opa(s_mic, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_align(s_mic, LV_ALIGN_CENTER, 0, -6);
-    lv_obj_remove_flag(s_mic, LV_OBJ_FLAG_CLICKABLE); /* the button handles touch */
+    lv_obj_set_clickable(s_mic, false); /* the button handles touch */
 }
 
 /* A bottom-corner action: a 72 px transparent tap target holding a caption over
@@ -705,7 +705,7 @@ static lv_obj_t *build_action(lv_align_t align, int dx, int dy, const char *icon
     lv_obj_remove_style_all(hit);
     lv_obj_set_size(hit, ACTION_HIT, ACTION_HIT);
     lv_obj_align(hit, align, dx, dy);
-    lv_obj_remove_flag(hit, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(hit, false);
     lv_obj_add_event_cb(hit, cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *cap = lv_label_create(hit);
@@ -725,7 +725,7 @@ static lv_obj_t *build_action(lv_align_t align, int dx, int dy, const char *icon
 static void build_main(void)
 {
     s_main = lv_obj_create(NULL);
-    lv_obj_remove_flag(s_main, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(s_main, false);
 
     lv_obj_set_style_bg_color(s_main, lv_color_hex(C_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_main, LV_OPA_COVER, LV_PART_MAIN);
@@ -774,7 +774,7 @@ static void build_main(void)
     lv_obj_set_style_text_color(s_timer, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
     lv_obj_set_style_text_opa(s_timer, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_center(s_timer);
-    lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_timer, true);
 
     /* The spinner takes the mic's place while the device is busy -- a clip
      * transcribing or being typed, or a Send/Undo chord going out over HID.
@@ -794,8 +794,8 @@ static void build_main(void)
     lv_obj_set_style_arc_color(s_spinner, lv_color_white(), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(s_spinner, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_spinner, true, LV_PART_INDICATOR);
-    lv_obj_remove_flag(s_spinner, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s_spinner, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_clickable(s_spinner, false);
+    lv_obj_set_hidden(s_spinner, true);
 
     /* The cap ring: how much of the two-minute clip buffer this recording has
      * used. Zero at 12 o'clock, filling clockwise, one full turn = the cap.
@@ -813,7 +813,7 @@ static void build_main(void)
     /* A progress readout, not a slider: no knob, and no touch -- a press on
      * the ring must fall through to the button underneath it. */
     lv_obj_remove_style(s_ring, NULL, LV_PART_KNOB);
-    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(s_ring, false);
     lv_obj_set_style_arc_width(s_ring, RING_W, LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_ring, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_arc_opa(s_ring, LV_OPA_20, LV_PART_MAIN); /* faint track */
@@ -821,7 +821,7 @@ static void build_main(void)
     lv_obj_set_style_arc_color(s_ring, lv_color_white(), LV_PART_INDICATOR);
     lv_obj_set_style_arc_opa(s_ring, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_ring, true, LV_PART_INDICATOR);
-    lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_ring, true);
 
     /* ---- four corners, Apple Watch style ----
      * The panel's corners are rounded, so these are inset diagonally rather
@@ -857,8 +857,8 @@ static void build_main(void)
     lv_obj_remove_style_all(wifi_hit);
     lv_obj_set_size(wifi_hit, 150, 92);
     lv_obj_align(wifi_hit, LV_ALIGN_TOP_RIGHT, 0, 0);
-    lv_obj_remove_flag(wifi_hit, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(wifi_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scrollable(wifi_hit, false);
+    lv_obj_set_clickable(wifi_hit, true);
     lv_obj_add_event_cb(wifi_hit, on_setup, LV_EVENT_CLICKED, NULL);
 
     s_ico_wifi = lv_label_create(s_main);
@@ -889,22 +889,22 @@ static void build_main(void)
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_LEFT, EDGE, -(EDGE + 26));
     lv_obj_move_foreground(s_status);
-    lv_obj_add_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_status, true);
 
     s_badge_hit = lv_obj_create(s_main);
     lv_obj_remove_style_all(s_badge_hit);
     lv_obj_set_size(s_badge_hit, ICON_HIT, ICON_HIT);
     lv_obj_align(s_badge_hit, LV_ALIGN_TOP_MID, 0, EDGE - 4);
-    lv_obj_add_flag(s_badge_hit, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(s_badge_hit, true);
     lv_obj_add_event_cb(s_badge_hit, sheet_open, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_flag(s_badge_hit, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_badge_hit, true);
 
     s_badge = lv_label_create(s_main);
     lv_label_set_text(s_badge, LV_SYMBOL_WARNING);
     lv_obj_set_style_text_font(s_badge, FONT_BIG, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_badge, lv_color_hex(C_MSG), LV_PART_MAIN);
     lv_obj_align(s_badge, LV_ALIGN_TOP_MID, 0, EDGE + 10);
-    lv_obj_add_flag(s_badge, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(s_badge, true);
 
     build_sheet();
     build_wsheet();
@@ -920,7 +920,7 @@ void ui_show_setup(const prov_info_t *info, bool can_exit)
     }
 
     s_setup = lv_obj_create(NULL);
-    lv_obj_remove_flag(s_setup, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(s_setup, false);
     lv_obj_set_style_bg_color(s_setup, lv_color_hex(C_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_setup, LV_OPA_COVER, LV_PART_MAIN);
 

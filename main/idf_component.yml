@@ -5,26 +5,23 @@ dependencies:
   # different, incompatible major versions of it. boards/<rev>/taptalk_board
   # pulls in the right one; see boards/README.md.
 
-  # Held below 9.6. LVGL 9.6.0 added Kconfig-conditional dependencies
-  # ($CONFIG{LV_USE_FREETYPE} and friends), and the component manager in the
-  # espressif/idf:v5.5 image (2.2.2) cannot evaluate them on a fresh solve: it
-  # dies with MissingKconfigError before sdkconfig exists. 9.5 is also what
-  # the UI was tuned and tested on.
-  lvgl/lvgl: ">=9.5,<9.6"
+  # The BSP accepts LVGL 8 or 9; this keeps it on 9, which the UI is written
+  # for.
+  lvgl/lvgl: "^9.6"
 
-  # Pulled in by the BSP, pinned here because app_main.c reaches into its
-  # private indev driver-data struct to find the touch handle. Held at the
-  # release that layout was verified against.
-  espressif/esp_lvgl_port: "~2.8.0"
+  # Pulled in by the BSP, listed here because app_main.c reaches into its
+  # private indev driver-data struct to find the touch handle: the
+  # esp_lcd_touch_handle_t is the first member of lvgl_port_touch_ctx_t
+  # (src/lvgl9/esp_lvgl_port_touch.c). Check that layout before every bump;
+  # verified on 2.9.2.
+  espressif/esp_lvgl_port: "^2.9.2"
 
   # Composite CDC + HID. Installing this takes the USB PHY from the
   # USB-Serial-JTAG controller, which is why the console moves to the CDC
   # interface and why reflashing then needs BOOT held while PWR is tapped.
   #
-  # Held, with tinyusb, at the versions the HID path was tested on. A fresh
-  # solve would otherwise move to esp_tinyusb 2.4 and tinyusb 0.21.
-  espressif/esp_tinyusb: "~2.2.1"
-  espressif/tinyusb: "~0.19.0"
+  # 3.x bundles its own TinyUSB, so there is no separate tinyusb dependency.
+  espressif/esp_tinyusb: "^3.0.1"
 
   # The QMI8658 accelerometer, for auto-rotate. Both board revisions carry it.
   waveshare/qmi8658: "^2.0.2"

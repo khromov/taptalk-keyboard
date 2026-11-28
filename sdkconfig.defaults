@@ -40,11 +40,12 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
-# TinyUSB: one CDC (console) + one HID (keyboard), on core 0 with the radio.
+# TinyUSB: one CDC (console) + one HID (keyboard). The task's core is set at
+# runtime (hid_kbd.c: core 0, with the radio); esp_tinyusb has no Kconfig for
+# it since 2.0.
 CONFIG_TINYUSB_CDC_ENABLED=y
 CONFIG_TINYUSB_CDC_COUNT=1
 CONFIG_TINYUSB_HID_COUNT=1
-CONFIG_TINYUSB_TASK_AFFINITY_CPU0=y
 
 # TLS to api.openai.com chains to GTS Root R4 (cross-signed by GlobalSign).
 # The FULL bundle is used rather than the reduced filter because I could not
@@ -55,7 +56,6 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 # The handshake buffers are large; freeing them between requests keeps the
 # 960 KB clip and LVGL's framebuffers from fighting over heap.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
-CONFIG_MBEDTLS_DYNAMIC_FREE_PEER_CERT=y
 CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
 
 # LVGL: 16-bit colour matches the SH8601's RGB565 pipeline.

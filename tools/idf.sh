@@ -10,16 +10,19 @@
 #
 #   TAPTALK_BOARD=v2 tools/idf.sh build
 #
-# tools/cm-hook works around a component-manager crash that otherwise stops
-# any re-solve of the dependency lock files; see its sitecustomize.py.
-#
 # Flashing is NOT possible through this script: Docker Desktop on macOS cannot
 # pass a USB serial device into the container. Build here, flash with
 # tools/flash.sh on the host.
 set -euo pipefail
 
-IMAGE="espressif/idf:v5.5"
+IMAGE="espressif/idf:v5.5.6"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# The component manager (2.5 and later) keeps IDF's own root-level
+# dependencies under $IDF_TOOLS_PATH, /opt/esp in the image, which only root
+# can write. We run as the calling user so build output stays theirs, so give
+# it a writable scratch directory there.
+ROOT_COMPONENTS=(--tmpfs "/opt/esp/root_managed_components:rw,uid=$(id -u),gid=$(id -g),mode=0755")
 
 BOARD="${TAPTALK_BOARD:-v1}"
 case "${BOARD}" in
@@ -41,6 +44,6 @@ exec docker run --rm -t \
   -w /project \
   -u "$(id -u):$(id -g)" \
   -e HOME=/tmp \
-  -e PYTHONPATH=/project/tools/cm-hook \
+  "${ROOT_COMPONENTS[@]}" \
   "${IMAGE}" \
   idf.py -B "${BUILD_DIR}" -DTAPTALK_BOARD="${BOARD}" "$@"

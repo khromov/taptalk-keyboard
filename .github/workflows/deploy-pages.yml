@@ -27,7 +27,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: host-tests
-    container: espressif/idf:v5.5
+    container: espressif/idf:v5.5.6
     steps:
       - name: Trust the workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -44,12 +44,8 @@ jobs:
             exit 1
           fi
 
-      # tools/cm-hook only matters if a lock file is stale and the component
-      # manager has to re-solve; see tools/cm-hook/sitecustomize.py.
       - name: Build
         shell: bash
-        env:
-          PYTHONPATH: ${{ github.workspace }}/tools/cm-hook
         run: |
           . "$IDF_PATH/export.sh"
           idf.py build
@@ -59,8 +55,6 @@ jobs:
       # installer manifest yet.
       - name: Build (V2 board)
         shell: bash
-        env:
-          PYTHONPATH: ${{ github.workspace }}/tools/cm-hook
         run: |
           . "$IDF_PATH/export.sh"
           idf.py -B build-v2 -DTAPTALK_BOARD=v2 build
