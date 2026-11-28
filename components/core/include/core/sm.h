@@ -51,6 +51,11 @@ typedef enum {
     EV_ENTER_SETUP, /* user asked for the portal, or Wi-Fi never worked */
     EV_PROVISIONED, /* credentials accepted and written to NVS */
     EV_SETUP_EXIT,  /* backed out of setup via the Back button; reboot to normal */
+    /* Saved from the settings page on the LAN (the device is a station, not in
+     * setup). The first changed only what typing and transcription use; the
+     * second also changed the Wi-Fi network, so the radio must rejoin. */
+    EV_SETTINGS_CHANGED,
+    EV_NET_CHANGED,
     EV_COUNT,
 } app_event_t;
 
@@ -87,6 +92,8 @@ enum {
     ACT_HINT_QUIET     = 1u << 15, /* clip dropped: tell the user why */
     ACT_SEND_KEY       = 1u << 16, /* strike the configured Send chord */
     ACT_UNDO           = 1u << 17, /* backspace the last dictation away */
+    ACT_CONFIG_RELOAD  = 1u << 18, /* re-read the stored settings and apply them */
+    ACT_WIFI_RESTART   = 1u << 19, /* stop the station and rejoin with the reloaded settings */
 };
 
 typedef struct {
@@ -101,6 +108,9 @@ typedef struct {
 sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *guards);
 
 const char *sm_state_name(app_state_t state);
+
+/* Nothing in flight: no recording, upload, typing or send. */
+bool sm_is_quiet(app_state_t state);
 
 /* A transition logged as "IDLE_READY --10--> UPLOADING" costs a trip to this
  * header to decode. Named, it reads "IDLE_READY --REC_MAX--> UPLOADING", and

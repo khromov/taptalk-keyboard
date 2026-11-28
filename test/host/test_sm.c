@@ -248,6 +248,53 @@ TEST_MAIN("sm", {
     o = sm_step(ST_ERROR, EV_TIMEOUT, ready());
     CHECK_EQ_INT(o.next, ST_IDLE_READY);
 
+    /* --- settings saved from the LAN --- */
+    /* Typing/transcription settings apply in place, in every quiet state. */
+    {
+        const app_state_t quiet[] = {ST_IDLE_READY, ST_NOT_READY, ST_ERROR,
+                                     ST_WIFI_CONNECTING, ST_TIME_SYNC};
+        for (size_t i = 0; i < sizeof(quiet) / sizeof(quiet[0]); i++) {
+            CHECK(sm_is_quiet(quiet[i]));
+            o = sm_step(quiet[i], EV_SETTINGS_CHANGED, ready());
+            CHECK_EQ_INT(o.next, quiet[i]);
+            CHECK_EQ_INT(o.actions, ACT_CONFIG_RELOAD);
+            /* A new network rejoins from scratch. */
+            o = sm_step(quiet[i], EV_NET_CHANGED, ready());
+            CHECK_EQ_INT(o.next, ST_WIFI_CONNECTING);
+            CHECK_EQ_INT(o.actions, ACT_CONFIG_RELOAD | ACT_WIFI_RESTART);
+        }
+        /* Never mid-dictation: app_sm.c defers them, and the machine itself
+         * ignores them in busy states and in setup (which has its own save). */
+        const app_state_t busy[] = {ST_RECORDING, ST_UPLOADING, ST_TYPING, ST_SENDING,
+                                    ST_PROVISIONING};
+        for (size_t i = 0; i < sizeof(busy) / sizeof(busy[0]); i++) {
+            CHECK(!sm_is_quiet(busy[i]));
+            o = sm_step(busy[i], EV_SETTINGS_CHANGED, ready());
+            CHECK_EQ_INT(o.next, busy[i]);
+            CHECK_EQ_INT(o.actions, ACT_NONE);
+            o = sm_step(busy[i], EV_NET_CHANGED, ready());
+            CHECK_EQ_INT(o.next, busy[i]);
+            CHECK_EQ_INT(o.actions, ACT_NONE);
+        }
+    }
+
+    /* A press on the error screen tries again rather than being swallowed
+     * until the error clears itself. */
+    o = sm_step(ST_ERROR, EV_BTN_PRESS, ready());
+    CHECK_EQ_INT(o.next, ST_RECORDING);
+    CHECK(o.actions & ACT_REC_START);
+    CHECK(!(o.actions & ACT_CLIP_DISCARD)); /* would run after REC_START and wipe it */
+    g = all_ready();
+    g.wifi_up = false;
+    o = sm_step(ST_ERROR, EV_BTN_PRESS, &g);
+    CHECK_EQ_INT(o.next, ST_ERROR);
+    CHECK(o.actions & ACT_HINT_NOT_READY);
+    CHECK(!(o.actions & ACT_REC_START));
+    /* The release that follows a refused press is ignored. */
+    o = sm_step(ST_ERROR, EV_BTN_RELEASE, &g);
+    CHECK_EQ_INT(o.next, ST_ERROR);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+
     /* --- Send and Undo act on a just-typed dictation --- */
     /* A finished transcript leaves something pending; Send fires the chord and
      * parks in ST_SENDING until the typing task reports back. */

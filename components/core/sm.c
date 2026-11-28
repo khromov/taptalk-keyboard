@@ -11,9 +11,28 @@ static bool ready_to_record(const sm_guards_t *g)
     return g->wifi_up && (!g->time_required || g->time_ok) && g->usb_mounted;
 }
 
+/* States with nothing in flight: no clip, no upload, no keystrokes. Settings
+ * saved from the LAN apply only here; app_sm.c holds them back until then, so a
+ * new endpoint or layout never lands halfway through a dictation. */
+bool sm_is_quiet(app_state_t state)
+{
+    return state == ST_IDLE_READY || state == ST_NOT_READY || state == ST_ERROR ||
+           state == ST_WIFI_CONNECTING || state == ST_TIME_SYNC;
+}
+
 sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
 {
     const sm_out_t ignore = out(state, ACT_NONE);
+
+    if (sm_is_quiet(state)) {
+        /* A new network means rejoining from scratch, so back to connecting --
+         * whose retry ladder also covers a mistyped password. Anything else is
+         * applied in place. */
+        if (event == EV_NET_CHANGED) {
+            return out(ST_WIFI_CONNECTING, ACT_CONFIG_RELOAD | ACT_WIFI_RESTART);
+        }
+        if (event == EV_SETTINGS_CHANGED) return out(state, ACT_CONFIG_RELOAD);
+    }
 
     switch (state) {
 
@@ -150,6 +169,15 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         /* Checked before EV_RETRY: a user who opens setup from the error
          * screen wants the portal, not another doomed reconnect. */
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
+        /* A press here is the user trying again. Ignoring it until the error
+         * clears itself made a press right after a failure look dead -- and
+         * with the screen dark (the BOOT button), indistinguishable from a
+         * broken device. So record if we can; if not, say why, as idle does.
+         * The new recording resets the clip, so nothing needs discarding. */
+        if (event == EV_BTN_PRESS) {
+            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
+                                      : out(ST_ERROR, ACT_HINT_NOT_READY);
+        }
         if (event == EV_RETRY) {
             return g->wifi_up ? out(ST_IDLE_READY, ACT_CLIP_DISCARD)
                               : out(ST_WIFI_CONNECTING, ACT_WIFI_RETRY);
@@ -215,6 +243,8 @@ const char *sm_event_name(app_event_t event)
     case EV_ENTER_SETUP: return "ENTER_SETUP";
     case EV_PROVISIONED: return "PROVISIONED";
     case EV_SETUP_EXIT:  return "SETUP_EXIT";
+    case EV_SETTINGS_CHANGED: return "SETTINGS_CHANGED";
+    case EV_NET_CHANGED: return "NET_CHANGED";
     case EV_COUNT:
     default:             return "?";
     }
