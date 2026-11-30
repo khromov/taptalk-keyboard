@@ -502,15 +502,26 @@ static bool wsheet_open(void)
     return true;
 }
 
+/* The sheet's controls follow the same rule as every other control: they
+ * count as activity, and on a dark screen a tap only wakes it. Without that,
+ * the idle clock kept running from the tap that opened the sheet -- so after a
+ * minute at the computer, "Setup hotspot" opened setup with the screen still
+ * marked asleep, and the first tap on Back was taken as a wake-up and lost. */
 static void wsheet_close(lv_event_t *e)
 {
     (void)e;
+    if (woke_from_touch()) {
+        return;
+    }
     lv_obj_set_hidden(s_wsheet, true);
 }
 
 static void wsheet_new_pin(lv_event_t *e)
 {
     (void)e;
+    if (woke_from_touch()) {
+        return;
+    }
     char pin[8];
     provisioning_new_pin(pin, sizeof(pin));
     lv_label_set_text(s_wsheet_pin, pin);
@@ -519,6 +530,9 @@ static void wsheet_new_pin(lv_event_t *e)
 static void wsheet_hotspot(lv_event_t *e)
 {
     (void)e;
+    if (woke_from_touch()) {
+        return;
+    }
     lv_obj_set_hidden(s_wsheet, true);
     app_sm_post(EV_ENTER_SETUP);
 }
@@ -535,7 +549,14 @@ static void on_setup(lv_event_t *e)
     }
     app_sm_post(EV_ENTER_SETUP);
 }
-static void on_setup_exit(lv_event_t *e) { (void)e; if (woke_from_touch()) return; app_sm_post(EV_SETUP_EXIT); }
+/* Never swallowed: the setup screen does not sleep (ui_show_setup lights it,
+ * and ui_tick leaves it alone), so there is no dark screen for a tap to wake. */
+static void on_setup_exit(lv_event_t *e)
+{
+    (void)e;
+    (void)woke_from_touch();
+    app_sm_post(EV_SETUP_EXIT);
+}
 
 /* A tap that hits no control must still wake a sleeping screen. The button and
  * corner handlers call woke_from_touch(), but a tap on empty background only
@@ -976,6 +997,16 @@ void ui_show_setup(const prov_info_t *info, bool can_exit)
     }
 
     lv_screen_load(s_setup);
+
+    /* Setup must stay lit to be scanned, and ui_tick does not run the fade
+     * while it is up. So start it fully awake, whatever state the main screen
+     * was in -- mid-fade included. Under the display lock, because ui_tick
+     * owns this state and runs holding it. */
+    s_bright_cur = s_bright_tgt = 100;
+    s_asleep = false;
+    s_stay_dark = false;
+    s_last_touch_us = esp_timer_get_time();
+    bsp_display_brightness_set(100);
     bsp_display_unlock();
 
     ESP_LOGI(TAG, "setup screen shown");

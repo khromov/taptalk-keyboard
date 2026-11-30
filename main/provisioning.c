@@ -20,6 +20,7 @@
 #include "esp_wifi.h"
 #include "net_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 
@@ -1042,24 +1043,60 @@ esp_err_t provisioning_start(prov_info_t *info)
     return ESP_OK;
 }
 
+/* The scan runs on its own short-lived task. On the state machine's task it
+ * blocked every event for the length of the scan -- about 5 s, measured -- so
+ * Back, tapped right after setup opened, did nothing until the scan finished. */
+static volatile bool s_scanning;
+static SemaphoreHandle_t s_scan_done;
+
+static void scan_task(void *arg)
+{
+    (void)arg;
+    scan_networks();
+    s_scanning = false;
+    xSemaphoreGive(s_scan_done);
+    vTaskDelete(NULL);
+}
+
 void provisioning_scan(void)
 {
     /* Split out of provisioning_start so the caller can paint the setup screen
-     * first: a full-channel scan blocks ~2 s, and running it before the screen
-     * switched made entering setup feel frozen. Run right after the screen is up,
-     * still before any phone has joined the AP, so the scan's channel hopping
-     * disturbs no one. The cached result is what the /scan endpoint returns. */
-    if (!s_started) {
+     * first: a full-channel scan takes seconds, and running it before the
+     * screen switched made entering setup feel frozen. It starts right after
+     * the screen is up, before any phone can have joined the AP, so the scan's
+     * channel hopping disturbs no one. The /scan endpoint returns the result. */
+    if (!s_started || s_scanning) {
         return;
     }
+    if (s_scan_done == NULL) {
+        s_scan_done = xSemaphoreCreateBinary();
+        if (s_scan_done == NULL) {
+            return;
+        }
+    }
+    (void)xSemaphoreTake(s_scan_done, 0); /* drop a completion from a previous session */
     s_ap_count = 0;
-    scan_networks();
+    s_scanning = true;
+    /* Core 0, with the radio it drives. */
+    if (xTaskCreatePinnedToCore(scan_task, "wifi_scan", 4096, NULL, 4, NULL, 0) != pdPASS) {
+        s_scanning = false;
+        ESP_LOGW(TAG, "scan task failed to start; the user can still type a network name");
+    }
 }
 
 void provisioning_stop(void)
 {
     if (!s_started) {
         return;
+    }
+
+    /* Back may come while the scan is still running: end it, and wait for its
+     * task to let go of the radio before the radio goes. */
+    if (s_scanning) {
+        (void)esp_wifi_scan_stop();
+        if (xSemaphoreTake(s_scan_done, pdMS_TO_TICKS(6000)) != pdTRUE) {
+            ESP_LOGW(TAG, "scan did not finish; tearing down anyway");
+        }
     }
 
     /* Tear the portal down so the radio can return to plain STA in place. We do

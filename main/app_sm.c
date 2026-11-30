@@ -105,9 +105,10 @@ static void run_actions(uint32_t actions)
     if (actions & ACT_PROV_START) {
         prov_info_t info;
         if (provisioning_start(&info) == ESP_OK) {
-            /* Paint the setup screen BEFORE the ~2 s network scan, so entering
-             * setup is instant instead of feeling frozen. The scan runs right
-             * after, still before any phone has joined the AP. */
+            /* Paint the setup screen BEFORE the network scan, so entering setup
+             * is instant. The scan runs on its own task (seconds of it used to
+             * block this one, and with it the Back button), still before any
+             * phone has joined the AP. */
             ui_show_setup(&info, config_is_provisioned(&s_cfg));
             provisioning_scan();
         } else {

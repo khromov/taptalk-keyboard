@@ -24,8 +24,9 @@ typedef struct {
  * are saved. */
 esp_err_t provisioning_start(prov_info_t *info);
 
-/* Scans for nearby networks to populate the setup page's dropdown. Blocks ~2 s,
- * so call it AFTER the setup screen is painted, not from provisioning_start. */
+/* Starts a scan for nearby networks, for the setup page's dropdown, on its own
+ * task, and returns at once. Call it after the setup screen is painted, not from
+ * provisioning_start. provisioning_stop() cancels a scan still running. */
 void provisioning_scan(void);
 
 /* Tears the portal down -- HTTP server, DNS task, SoftAP -- so the radio can
