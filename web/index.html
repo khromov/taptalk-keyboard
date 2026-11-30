@@ -4,11 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TapTalk Keyboard — speak, and it types</title>
-<meta name="description" content="A driverless hold-to-talk USB keyboard for any OpenAI-compatible transcription endpoint. No desktop app or companion software.">
+<meta name="description" content="A hold-to-talk keyboard for the Waveshare ESP32-S3-Touch-AMOLED-1.8. Speak, and the transcript is typed into your computer over USB or Bluetooth, using any OpenAI-compatible transcription endpoint. No driver or companion app.">
 <meta property="og:title" content="TapTalk Keyboard">
-<meta property="og:description" content="Hold the button. Speak. Let go. It types into any host that accepts a USB keyboard — with OpenAI or your own compatible endpoint.">
+<meta property="og:description" content="Hold the button. Speak. Let go. It types into your computer as an ordinary USB or Bluetooth keyboard, with OpenAI or your own compatible endpoint.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
 <style>
+  /* Dark only, on purpose: the device is a black OLED, and the page sets its
+     own background, so it reads the same whatever the system preference. */
   :root {
     color-scheme: dark;
     --bg: #0a0d10;
@@ -25,8 +27,10 @@
     --mint-dim: #1f7a55;
     --amber: #f5b638;
     --red: #f2645a;
+    --blue: #7fc8ff;
     --radius: 14px;
-    --maxw: 760px;
+    --maxw: 780px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
   * { box-sizing: border-box; }
@@ -54,10 +58,33 @@
     z-index: 0;
   }
 
-  .wrap { position: relative; z-index: 1; max-width: var(--maxw); margin: 0 auto; padding: 0 22px; }
+  .wrap { position: relative; z-index: 1; max-width: var(--maxw); margin: 0 auto; padding: 0 20px; }
+
+  a { color: var(--blue); text-decoration-color: rgba(127,200,255,.35); text-underline-offset: 2px; }
+  a:hover { text-decoration-color: currentColor; }
+
+  code {
+    background: var(--bg-elev-2); border: 1px solid var(--line-soft);
+    padding: 1px 6px; border-radius: 5px; font-size: .88em;
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+
+  kbd {
+    display: inline-block;
+    font: 650 12px/1 var(--mono); letter-spacing: .06em;
+    color: var(--fg);
+    background: linear-gradient(180deg, #27313b, #1a2129);
+    border: 1px solid #34404c; border-bottom-width: 3px; border-radius: 7px;
+    padding: 6px 9px 5px;
+  }
+  /* Inside running text, a smaller cap that keeps the line height even. */
+  p kbd { font-size: 11px; padding: 2px 6px 1px; border-bottom-width: 2px; border-radius: 5px; }
+
+  .ic { width: 17px; height: 17px; flex: none; }
 
   /* ---------------------------------------------------------------- hero */
-  header { padding: 72px 0 8px; text-align: center; }
+  header { padding: 68px 0 6px; text-align: center; }
 
   .eyebrow {
     display: inline-flex; align-items: center; gap: 8px;
@@ -74,7 +101,7 @@
   @keyframes blink { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
 
   h1 {
-    font-size: clamp(38px, 7vw, 60px);
+    font-size: clamp(40px, 7.4vw, 62px);
     line-height: 1.04;
     letter-spacing: -.035em;
     margin: 22px 0 0;
@@ -86,152 +113,124 @@
   }
 
   .tagline {
-    font-size: clamp(17px, 2.4vw, 20px);
+    font-size: clamp(17px, 2.4vw, 19.5px);
     color: var(--fg-dim);
-    max-width: 500px; margin: 18px auto 0;
+    max-width: 540px; margin: 18px auto 0;
   }
 
   /* --------------------------------------------------------------- device */
-  .stage { display: flex; justify-content: center; margin: 46px 0 40px; }
-  /* One clock for the whole scene: press -> the button goes red and the meter
-     wakes -> the words are typed out below. Separate loops would drift against
-     each other and stop reading as cause and effect. */
-  /* Stacked at every width: the device, then the words it produced, centred
-     under it. Side-by-side never earned its complexity -- it only worked above
-     720px and read as three unrelated columns below. */
+  /* One clock for the whole scene, as on the device: hold -> the disc turns
+     red with a timer and the ring -> release -> "Transcribing..." over a dimmed
+     disc -> "Typing..." while the words land below -> Undo and Send appear.
+     Separate loops would drift apart and stop reading as cause and effect. */
   .stage {
-    --cycle: 7.2s;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 18px;
-    position: relative; z-index: 1;
+    --cycle: 8s;
+    display: flex; flex-direction: column; align-items: center;
+    gap: 20px;
+    margin: 40px 0 38px;
   }
 
-  /* Landscape now, held with the USB-C port at the top. */
-  .device { width: min(370px, 88vw); filter: drop-shadow(0 30px 60px rgba(0,0,0,.6)); flex: 0 0 auto; }
+  /* Portrait: the panel's native frame, and the firmware's default. */
+  .device { width: min(300px, 74vw); height: auto; filter: drop-shadow(0 30px 60px rgba(0,0,0,.6)); }
 
-  /* ---- centre: the device reacts ---- */
-  .pulse {
-    transform-box: fill-box; transform-origin: 50% 50%;
-    animation: pulse var(--cycle) ease-out infinite;
-  }
-  @keyframes pulse {
-    0%        { opacity: .55; transform: scale(1) }
-    9%        { opacity: 0;   transform: scale(1.34) }
-    100%      { opacity: 0;   transform: scale(1) }
+  .device .rec,
+  .device .ring { opacity: 0; animation: rec var(--cycle) linear infinite; }
+  @keyframes rec {
+    0%, 7.5%   { opacity: 0 }
+    8.5%, 45%  { opacity: 1 }
+    46%, 100%  { opacity: 0 }
   }
 
-  /* Green at rest, red while recording — the same swap the firmware makes. */
-  .rec { opacity: 0; animation: recording var(--cycle) ease-in-out infinite; }
-  @keyframes recording {
-    0%, 4%    { opacity: 0 }
-    9%, 43%   { opacity: 1 }
-    48%, 100% { opacity: 0 }
+  /* The ring is one full turn per two-minute clip, so a few seconds of speech
+     is a short arc at 12 o'clock -- drawn to that scale, not exaggerated.
+     It rewinds while hidden. */
+  .device .arc { stroke-dasharray: 0 900; animation: arc var(--cycle) linear infinite; }
+  @keyframes arc {
+    0%, 8%     { stroke-dasharray: 0 900 }
+    45.5%, 100% { stroke-dasharray: 20.4 900 }
   }
 
-  /* The cap ring, mirroring the firmware: one full turn = the two-minute clip
-     budget, filling clockwise from 12 o'clock while the button is red, amber
-     for the final stretch — the finish-your-sentence warning — right before
-     the clip uploads itself. It shares the red disc's opacity envelope
-     (the `recording` keyframes) so the two can never drift apart. Time is
-     compressed like everything else on this clock: the fill runs the whole
-     recording window so the feature is visible, not real-time. 722.6 is the
-     r=115 circumference; offset 722.6 = empty, 0 = a closed ring. */
-  .ring { opacity: 0; animation: recording var(--cycle) ease-in-out infinite; }
-  .ring .arc {
-    stroke: #fff;
-    stroke-dasharray: 722.6;
-    stroke-dashoffset: 722.6;
-    animation: ringfill var(--cycle) linear infinite;
-  }
-  @keyframes ringfill {
-    0%, 9%      { stroke-dashoffset: 722.6; stroke: #fff }
-    36%         { stroke: #fff }
-    39%         { stroke: var(--amber) }
-    43%         { stroke-dashoffset: 0 }
-    48%         { stroke-dashoffset: 0; stroke: var(--amber) }
-    /* Rewind while the ring is already invisible, so it never unwinds
-       on screen. */
-    48.5%, 100% { stroke-dashoffset: 722.6; stroke: #fff }
-  }
+  /* Recording timer: one label per half second, each shown for its slot. */
+  .device .tm { opacity: 0; animation: tm var(--cycle) step-end infinite; }
+  @keyframes tm { 0% { opacity: 1 } 6.25%, 100% { opacity: 0 } }
 
-  /* The spectrum analyser rides the master cycle: the bars sit as flat stubs
-     while idle and only dance inside the recording window (9-43%, the stretch
-     where the button is red) — the mic is what feeds them. Five keyframe
-     variants, dealt out per bar via the v1-v5 classes, stop them pulsing in
-     unison. Anchored at the bottom via a bottom transform-origin, so scaleY
-     grows the bars upward. */
-  .spec { opacity: .5 }
-  .sb {
-    transform-box: fill-box; transform-origin: 50% 100%;
-    animation-duration: var(--cycle); animation-iteration-count: infinite;
-    animation-timing-function: ease-in-out;
+  /* The green disc steps aside while the red one shows (its glow would tint
+     the red one's), then comes back dimmed to 40% while busy (transcribing,
+     then typing), with the spinner in the mic's place. */
+  .device .idle { animation: busy var(--cycle) linear infinite; }
+  @keyframes busy {
+    0%, 7.5%     { opacity: 1 }
+    8.5%, 45%    { opacity: 0 }
+    46%, 71.5%   { opacity: .4 }
+    72.5%, 100%  { opacity: 1 }
   }
-  .v1 { animation-name: sb1 }
-  .v2 { animation-name: sb2 }
-  .v3 { animation-name: sb3 }
-  .v4 { animation-name: sb4 }
-  .v5 { animation-name: sb5 }
-  @keyframes sb1 { 0%,8%,48%,100% { transform: scaleY(.12) }
-    12% { transform: scaleY(.9) }  18% { transform: scaleY(.3) }
-    24% { transform: scaleY(1) }   30% { transform: scaleY(.45) }
-    36% { transform: scaleY(.85) } 42% { transform: scaleY(.25) } }
-  @keyframes sb2 { 0%,8%,48%,100% { transform: scaleY(.12) }
-    14% { transform: scaleY(.7) }  20% { transform: scaleY(1) }
-    26% { transform: scaleY(.35) } 32% { transform: scaleY(.9) }
-    38% { transform: scaleY(.4) }  44% { transform: scaleY(.75) } }
-  @keyframes sb3 { 0%,8%,48%,100% { transform: scaleY(.12) }
-    11% { transform: scaleY(.5) }  17% { transform: scaleY(.95) }
-    23% { transform: scaleY(.4) }  29% { transform: scaleY(.8) }
-    35% { transform: scaleY(.3) }  41% { transform: scaleY(1) } }
-  @keyframes sb4 { 0%,8%,48%,100% { transform: scaleY(.12) }
-    13% { transform: scaleY(1) }   19% { transform: scaleY(.45) }
-    25% { transform: scaleY(.75) } 31% { transform: scaleY(.3) }
-    37% { transform: scaleY(.95) } 43% { transform: scaleY(.5) } }
-  @keyframes sb5 { 0%,8%,48%,100% { transform: scaleY(.12) }
-    10% { transform: scaleY(.6) }  16% { transform: scaleY(.25) }
-    22% { transform: scaleY(.85) } 28% { transform: scaleY(1) }
-    34% { transform: scaleY(.5) }  40% { transform: scaleY(.9) } }
-
-
-  /* ---- right: the words land ---- */
-  .transcript {
-    width: min(300px, 84vw); flex: 0 0 auto; text-align: center;
-    font: 500 clamp(11px, 1.5vw, 14px)/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--fg);
+  .device .mic { animation: mic var(--cycle) linear infinite; }
+  @keyframes mic {
+    0%, 7.5%     { opacity: 1 }
+    8.5%, 71.5%  { opacity: 0 }
+    72.5%, 100%  { opacity: 1 }
   }
-  .transcript .cap {
+  .device .spin { opacity: 0; animation: spinshow var(--cycle) linear infinite; }
+  @keyframes spinshow {
+    0%, 45%      { opacity: 0 }
+    46%, 71.5%   { opacity: 1 }
+    72.5%, 100%  { opacity: 0 }
+  }
+  .device .sarc { transform-box: fill-box; transform-origin: center; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg) } }
+
+  .device .st1 { opacity: 0; animation: st1 var(--cycle) linear infinite; }
+  @keyframes st1 { 0%, 45% { opacity: 0 } 46%, 57.5% { opacity: 1 } 58%, 100% { opacity: 0 } }
+  .device .st2 { opacity: 0; animation: st2 var(--cycle) linear infinite; }
+  @keyframes st2 { 0%, 57.5% { opacity: 0 } 58%, 71.5% { opacity: 1 } 72.5%, 100% { opacity: 0 } }
+
+  /* Undo and Send appear once a dictation has landed. */
+  .device .act { opacity: 0; animation: act var(--cycle) ease infinite; }
+  @keyframes act { 0%, 72% { opacity: 0 } 74%, 94% { opacity: 1 } 97%, 100% { opacity: 0 } }
+
+  /* ---- below: the words land on the computer ---- */
+  .typed-out {
+    width: min(320px, 86vw);
+    text-align: center;
+  }
+  .typed-out .cap {
     display: block; margin-bottom: 8px;
-    font: 600 10px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
-    color: var(--fg-dim);
+    font: 600 10.5px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--fg-faint);
   }
-  /* steps() quantises the width so characters appear one at a time rather than
-     sliding into view. */
+  .typed-out .field {
+    display: block;
+    padding: 11px 16px; border-radius: 11px;
+    background: var(--bg-elev); border: 1px solid var(--line);
+    font: 500 15px/1.5 var(--mono);
+    color: var(--fg);
+    text-align: left;
+    animation: fieldfade var(--cycle) linear infinite;
+  }
+  @keyframes fieldfade { 0%, 94% { color: var(--fg) } 97%, 100% { color: transparent } }
+  /* steps() quantises the width so characters appear one at a time rather
+     than sliding into view. They start only after "Transcribing...": TapTalk
+     types once the whole transcript is back. */
   .typed {
-    display: inline-block; vertical-align: bottom;
+    display: inline-block; vertical-align: bottom; box-sizing: content-box;
     overflow: hidden; white-space: nowrap; width: 0;
     border-right: 2px solid var(--mint);
     animation: type var(--cycle) steps(16, end) infinite,
                caret .9s step-end infinite;
   }
   @keyframes type {
-    0%, 50%   { width: 0 }
-    84%, 95%  { width: 16ch }
-    100%      { width: 0 }
+    0%, 58%    { width: 0 }
+    71%, 100%  { width: 16ch }
   }
   @keyframes caret { 0%, 100% { border-color: var(--mint) } 50% { border-color: transparent } }
 
   @media (prefers-reduced-motion: reduce) {
-    .pulse, .rec, .sb, .typed, .eyebrow .dot, .ring, .ring .arc { animation: none; }
-    .pulse { opacity: .25 }
-    .rec { opacity: 0 }
-    /* Bars hold a mid height rather than collapsing to the floor. */
-    .sb { transform: scaleY(.6); transform-box: fill-box; transform-origin: 50% 100%; }
-    /* Show the finished sentence rather than an empty box. */
-    .typed { width: 16ch; border-right-color: transparent; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
+    .eyebrow .dot, .device *, .typed, .typed-out .field { animation: none !important; }
+    /* A still frame: a dictation has just landed. */
+    .device .rec, .device .ring, .device .spin, .device .st1, .device .st2, .device .tm { opacity: 0; }
+    .device .idle, .device .mic, .device .act { opacity: 1; }
+    .typed { width: 16ch; border-right-color: transparent; }
   }
 
   /* --------------------------------------------------------------- install */
@@ -258,102 +257,17 @@
   }
   .fallback code { color: var(--fg-dim); }
 
-  .beneath { color: var(--fg-faint); font-size: 13.5px; margin-top: 14px; }
+  .beneath { color: var(--fg-faint); font-size: 13.5px; margin: 14px 0 0; }
   .beneath strong { color: var(--fg-dim); font-weight: 600; }
+  .beneath + .beneath { margin-top: 2px; }
 
-  /* ---------------------------------------------------------------- steps */
-  section { padding: 56px 0 0; }
-  h2 {
-    font-size: 13px; font-weight: 650; letter-spacing: .13em; text-transform: uppercase;
-    color: var(--fg-faint); margin: 0 0 24px; text-align: center;
-  }
-
-  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 12px; }
-  ol.steps li {
-    counter-increment: s;
-    display: grid; grid-template-columns: 34px 1fr; gap: 15px; align-items: start;
-    background: var(--bg-elev); border: 1px solid var(--line-soft);
-    border-radius: var(--radius); padding: 16px 18px;
-  }
-  ol.steps li::before {
-    content: counter(s);
-    width: 26px; height: 26px; border-radius: 8px;
-    background: var(--bg-elev-2); border: 1px solid var(--line);
-    color: var(--mint); font-size: 13px; font-weight: 650;
-    display: grid; place-items: center; margin-top: 2px;
-  }
-  /* Both text children share the second column. Without this the <span>
-     becomes its own grid item and lands in the 34px counter column. */
-  ol.steps b { grid-column: 2; font-weight: 600; }
-  ol.steps span { grid-column: 2; color: var(--fg-dim); font-size: 15px; }
-
-  /* Nested inside a card, the steps drop their own chrome. */
-  ol.steps.plain li { background: none; border: 0; border-radius: 0; padding: 9px 0; }
-  ol.steps.plain li + li { border-top: 1px solid var(--line-soft); }
-
-  /* ---------------------------------------------------------------- video */
-  .video {
-    border-radius: var(--radius);
-    border: 1px solid var(--line-soft);
-    background: var(--bg-elev);
-    overflow: hidden;
-  }
-  /* A real embed drops straight in and fills the box the same way the gif does. */
-  .video img, .video iframe, .video video { width: 100%; height: auto; border: 0; display: block; }
-  .video iframe, .video video { aspect-ratio: 16 / 9; height: 100%; }
-
-  /* ---------------------------------------------------------------- cards */
-  .cards { display: grid; gap: 12px; }
-  @media (min-width: 620px) { .cards.two { grid-template-columns: 1fr 1fr; } }
-
-  .card {
-    background: var(--bg-elev); border: 1px solid var(--line-soft);
-    border-radius: var(--radius); padding: 18px 20px;
-  }
-  .card h3 {
-    margin: 0 0 8px; font-size: 15px; font-weight: 650;
-    display: flex; align-items: center; gap: 9px;
-  }
-  .card p, .card ul { margin: 0; color: var(--fg-dim); font-size: 15px; }
-  .card ul { padding-left: 18px; }
-  .card li { margin: 4px 0; }
-  .card.warn { border-color: rgba(245,182,56,.3); background: rgba(245,182,56,.05); }
-  .card.warn h3 { color: var(--amber); }
-  .card.danger { border-color: rgba(242,100,90,.3); background: rgba(242,100,90,.05); }
-  .card.danger h3 { color: var(--red); }
-  .ic { width: 17px; height: 17px; flex: none; }
-
-  code {
-    background: var(--bg-elev-2); border: 1px solid var(--line-soft);
-    padding: 1px 6px; border-radius: 5px; font-size: .88em;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-
-  /* -------------------------------------------------------------- honesty */
-  .status { margin-top: 12px; }
-  .status table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  .status td { padding: 9px 0; border-bottom: 1px solid var(--line-soft); color: var(--fg-dim); }
-  .status tr:last-child td { border-bottom: 0; }
-  .status td:last-child { text-align: right; white-space: nowrap; }
-  .yes { color: var(--mint); font-weight: 600; }
-  .no  { color: var(--fg-faint); }
-
-  a { color: #7fc8ff; text-decoration-color: rgba(127,200,255,.35); text-underline-offset: 2px; }
-  a:hover { text-decoration-color: currentColor; }
-
-  a.buy {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-weight: 600; font-size: 15px; text-decoration: none;
-    color: var(--fg); background: var(--bg-elev-2);
-    border: 1px solid var(--line); border-radius: 10px; padding: 11px 18px;
-    transition: border-color .12s ease, transform .12s ease;
-  }
+  /* ------------------------------------------------------------ buy banner */
   /* Deliberately quieter than the install button. Someone who already owns the
      board must be able to skim straight past this. */
   .buy-banner {
     display: flex; align-items: center; justify-content: space-between;
     gap: 16px; flex-wrap: wrap;
-    margin: 8px 0 36px;
+    margin: 26px 0 0;
     padding: 16px 18px;
     border: 1px solid var(--line); border-radius: var(--radius);
     background: var(--bg-elev);
@@ -362,166 +276,324 @@
      onto its own line at every viewport. */
   .buy-banner .txt { flex: 1 1 260px; min-width: 0; }
   .buy-banner b { display: block; color: var(--fg); font-size: 15px; }
-  .buy-banner span { display: block; margin-top: 3px; font-size: 13px; color: var(--fg-dim); }
-  .buy-banner .disclosure { margin: 6px 0 0 !important; }
-  @media (max-width: 560px) {
-    .buy-banner { flex-direction: column; align-items: stretch; }
-    .buy-banner a.buy { justify-content: center; }
-  }
+  .buy-banner span { display: block; margin-top: 3px; font-size: 13.5px; color: var(--fg-dim); }
 
+  a.buy {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-weight: 600; font-size: 15px; text-decoration: none;
+    color: var(--fg); background: var(--bg-elev-2);
+    border: 1px solid var(--line); border-radius: 10px; padding: 11px 18px;
+    transition: border-color .12s ease, transform .12s ease;
+  }
   a.buy:hover { border-color: var(--mint); transform: translateY(-1px); }
   a.buy:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
   a.buy .ic { color: var(--fg-faint); }
 
   /* Sits next to the link, not in the footer: an affiliate link is a paid
      endorsement, and the FTC wants it disclosed at the point of decision. */
-  .disclosure { margin-top: 10px !important; font-size: 13px; color: var(--fg-faint) !important; }
+  .disclosure { margin: 6px 0 0; font-size: 13px; color: var(--fg-faint); }
 
-  footer {
-    margin: 72px 0 40px; padding-top: 22px; border-top: 1px solid var(--line-soft);
-    color: var(--fg-faint); font-size: 14px;
-    display: flex; flex-wrap: wrap; gap: 8px 18px; justify-content: center;
+  @media (max-width: 560px) {
+    .buy-banner { flex-direction: column; align-items: stretch; }
+    /* In a column the 260px basis would become a height, not a width. */
+    .buy-banner .txt { flex: none; }
+    .buy-banner a.buy { justify-content: center; }
   }
+
+  /* -------------------------------------------------------------- sections */
+  section { padding: 68px 0 0; scroll-margin-top: 16px; }
+
+  .kicker {
+    margin: 0 0 6px;
+    font-size: 12px; font-weight: 650; letter-spacing: .13em; text-transform: uppercase;
+    color: var(--mint);
+  }
+  h2 {
+    margin: 0;
+    font-size: clamp(24px, 4vw, 30px); line-height: 1.15;
+    letter-spacing: -.02em; font-weight: 700;
+  }
+  .lede { margin: 10px 0 22px; color: var(--fg-dim); max-width: 620px; }
+
+  /* ---------------------------------------------------------------- cards */
+  .cards { display: grid; gap: 12px; }
+  @media (min-width: 620px) {
+    .cards.two { grid-template-columns: 1fr 1fr; }
+    .cards.three { grid-template-columns: repeat(3, 1fr); }
+  }
+
+  .card {
+    background: var(--bg-elev); border: 1px solid var(--line-soft);
+    border-radius: var(--radius); padding: 18px 20px;
+    min-width: 0;
+  }
+  .card h3 {
+    margin: 0 0 8px; font-size: 15.5px; font-weight: 650; line-height: 1.35;
+    display: flex; align-items: center; gap: 9px;
+  }
+  .card p, .card ul { margin: 0; color: var(--fg-dim); font-size: 15px; }
+  .card p + p { margin-top: 10px; }
+  .card ul { padding-left: 18px; }
+  .card li { margin: 4px 0; }
+  .card .more { margin-top: 10px; font-size: 14px; }
+  .card.good { border-color: rgba(61,220,151,.3); background: rgba(61,220,151,.05); }
+  .card.good h3 { color: var(--mint); }
+  .card.warn { border-color: rgba(245,182,56,.3); background: rgba(245,182,56,.05); }
+  .card.warn h3 { color: var(--amber); }
+  .card.danger { border-color: rgba(242,100,90,.3); background: rgba(242,100,90,.05); }
+  .card.danger h3 { color: var(--red); }
+
+  /* ---------------------------------------------------------------- steps */
+  ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 10px; }
+  ol.steps li {
+    counter-increment: s;
+    display: grid; grid-template-columns: 34px 1fr; gap: 4px 15px; align-items: start;
+    background: var(--bg-elev); border: 1px solid var(--line-soft);
+    border-radius: var(--radius); padding: 16px 18px;
+  }
+  ol.steps li::before {
+    content: counter(s);
+    grid-row: 1 / span 2;
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--bg-elev-2); border: 1px solid var(--line);
+    color: var(--mint); font-size: 13px; font-weight: 650;
+    display: grid; place-items: center;
+  }
+  /* Both text children share the second column. Without this the <span>
+     becomes its own grid item and lands in the 34px counter column. */
+  ol.steps b { grid-column: 2; font-weight: 650; }
+  ol.steps span { grid-column: 2; color: var(--fg-dim); font-size: 15px; }
+
+  .later { margin-top: 12px; }
+
+  /* ------------------------------------------------------------- controls */
+  .ctl .how {
+    display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+    margin-bottom: 14px; font-size: 13px; color: var(--fg-faint);
+  }
+  .ctl h3 { font-size: 19px; margin-bottom: 6px; }
+  .note {
+    margin: 14px 0 0; font-size: 14px; color: var(--fg-faint);
+    display: flex; gap: 9px; align-items: flex-start;
+  }
+  .note .ic { margin-top: 3px; color: var(--fg-dim); }
+
+  /* ---------------------------------------------------------- connections */
+  .conn h3 .badge {
+    width: 32px; height: 32px; border-radius: 9px; flex: none;
+    display: grid; place-items: center;
+    background: var(--bg-elev-2); border: 1px solid var(--line); color: var(--mint);
+  }
+  .conn .when { display: block; font-size: 13px; font-weight: 500; color: var(--fg-faint); }
+  .conn .fine {
+    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft);
+    font-size: 14px; color: var(--fg-faint);
+  }
+
+  /* ---------------------------------------------------------------- screen */
+  dl.facts { margin: 0; display: grid; gap: 0; }
+  dl.facts > div {
+    display: grid; gap: 2px;
+    padding: 10px 0; border-top: 1px solid var(--line-soft);
+  }
+  dl.facts > div:first-child { border-top: 0; padding-top: 0; }
+  dl.facts > div:last-child { padding-bottom: 0; }
+  dl.facts dt { font-size: 14.5px; font-weight: 600; color: var(--fg); }
+  dl.facts dd { margin: 0; font-size: 15px; color: var(--fg-dim); }
+
+  /* ---------------------------------------------------------------- chips */
+  ul.chips { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 7px; }
+  ul.chips li {
+    margin: 0;
+    font-size: 14px; line-height: 1.3;
+    padding: 6px 11px; border-radius: 999px;
+    background: var(--bg-elev-2); border: 1px solid var(--line);
+    color: var(--fg);
+  }
+  ul.chips li.hl { border-color: rgba(61,220,151,.45); color: var(--mint); }
+  .card .group-label {
+    margin: 0; font-size: 12px; font-weight: 650; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--fg-faint);
+  }
+  .card .group-label + .chips { margin-top: 10px; }
+  .card ul.chips + .group-label { margin-top: 20px; }
+
+  /* ---------------------------------------------------------------- footer */
+  footer {
+    margin: 80px 0 40px; padding-top: 24px; border-top: 1px solid var(--line-soft);
+    color: var(--fg-faint); font-size: 14px; text-align: center;
+  }
+  footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: center; }
+  footer p { margin: 14px auto 0; max-width: 560px; }
 </style>
 </head>
 <body>
 <div class="wrap">
 
 <header>
-  <span class="eyebrow"><span class="dot"></span>driverless · speech → keystrokes</span>
+  <span class="eyebrow"><span class="dot"></span>speech → keystrokes · no driver</span>
   <h1>Speak.<br>It <span class="accent">types</span>.</h1>
-  <p class="tagline">Hold the button, say your piece, let go. The words land wherever
-  your cursor is — because the board is a standard USB keyboard. No desktop app,
-  driver, or companion software.</p>
+  <p class="tagline">Hold the button, say your piece, let go. TapTalk types the
+  transcript wherever your cursor is, because to your computer it is simply a
+  keyboard: over USB when it's plugged in, over Bluetooth when it isn't. No
+  driver, no companion app.</p>
 </header>
 
 <div class="stage">
-  <!-- Stylised 368×448 AMOLED, drawn to match the real UI. -->
-  <svg class="device" viewBox="0 0 448 368" role="img" aria-label="The device in landscape: a large hold-to-talk button in the middle, a USB icon top-left, a Wi-Fi icon top-right that doubles as the door to setup, an amber Undo action bottom-left, a green Send action bottom-right, a live spectrum analyser rising from the bottom edge behind the button, and — while recording — a thin progress ring circling the button, filling toward the two-minute clip limit">
-      <defs>
-        <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#2b3540"/><stop offset="1" stop-color="#141a20"/>
-        </linearGradient>
-        <!-- The four stops the firmware bakes; see tools/bake_bg.py. -->
-        <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-color="#000000"/>
-          <stop offset=".47" stop-color="#060b12"/>
-          <stop offset=".80" stop-color="#0d1826"/>
-          <stop offset="1" stop-color="#16283a"/>
-        </linearGradient>
-        <!-- Depth-shaded button: a lit sphere, like tools/bake_button.py. -->
-        <radialGradient id="btn" cx=".5" cy=".38" r=".62">
-          <stop offset="0" stop-color="#b6ffdd"/>
-          <stop offset=".45" stop-color="#5cf0b0"/>
-          <stop offset="1" stop-color="#178a5c"/>
-        </radialGradient>
-        <radialGradient id="btnGlow" cx=".5" cy=".5" r=".5">
-          <stop offset=".62" stop-color="#3ddc97" stop-opacity=".55"/>
-          <stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
-        </radialGradient>
-        <radialGradient id="halo" cx=".5" cy="1" r=".7">
-          <stop offset="0" stop-color="#3ddc97" stop-opacity=".24"/>
-          <stop offset=".5" stop-color="#3ddc97" stop-opacity=".07"/>
-          <stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
-        </radialGradient>
-        <clipPath id="glass-clip"><rect x="11" y="11" width="426" height="346" rx="40"/></clipPath>
-      </defs>
+  <!-- The TapTalk main screen as the firmware draws it (main/ui.c), on the
+       368x448 portrait panel at (30,30): disc r98 centred 8px above the middle,
+       the ring r130 x 8, corner icons, Undo/Send in 96px corner targets. -->
+  <svg class="device" viewBox="0 0 432 508" role="img" aria-label="The TapTalk screen, upright, on a pure black background: a big green microphone button in the middle, USB and Bluetooth icons top-left, a Wi-Fi icon top-right, and two hardware buttons, BOOT and PWR, on the device's right edge. Holding the button turns it red, with a recording timer and a thin white ring around it. On release it reads Transcribing, then Typing, and once the words are typed, Undo and Send appear in the bottom corners.">
+    <defs>
+      <linearGradient id="caseFill" x1="0" y1="0" x2=".35" y2="1">
+        <stop offset="0" stop-color="#2c3641"/><stop offset="1" stop-color="#11161c"/>
+      </linearGradient>
+      <linearGradient id="caseLip" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".18"/>
+        <stop offset=".5" stop-color="#fff" stop-opacity=".03"/>
+        <stop offset="1" stop-color="#fff" stop-opacity=".08"/>
+      </linearGradient>
+      <linearGradient id="keyFill" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#1a2128"/><stop offset="1" stop-color="#3a4652"/>
+      </linearGradient>
+      <linearGradient id="glassSheen" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".07"/>
+        <stop offset=".36" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
+      <!-- The disc as tools/bake_button.py shades it: a lit dome with a soft
+           outer glow. -->
+      <radialGradient id="discIdle" cx=".5" cy=".36" r=".66">
+        <stop offset="0" stop-color="#c2ffe2"/>
+        <stop offset=".42" stop-color="#62efb1"/>
+        <stop offset="1" stop-color="#148a54"/>
+      </radialGradient>
+      <radialGradient id="discRec" cx=".5" cy=".36" r=".66">
+        <stop offset="0" stop-color="#ffd3cd"/>
+        <stop offset=".42" stop-color="#ff8576"/>
+        <stop offset="1" stop-color="#c12a1e"/>
+      </radialGradient>
+      <radialGradient id="glowIdle" cx=".5" cy=".5" r=".5">
+        <stop offset=".79" stop-color="#3ddc97" stop-opacity=".38"/>
+        <stop offset=".88" stop-color="#3ddc97" stop-opacity=".1"/>
+        <stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="glowRec" cx=".5" cy=".5" r=".5">
+        <stop offset=".79" stop-color="#ff6e5e" stop-opacity=".38"/>
+        <stop offset=".88" stop-color="#ff6e5e" stop-opacity=".1"/>
+        <stop offset="1" stop-color="#ff6e5e" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="spec" cx=".5" cy=".5" r=".5">
+        <stop offset="0" stop-color="#fff" stop-opacity=".5"/>
+        <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
 
-      <rect x="2" y="2" width="444" height="364" rx="50" fill="url(#bezel)"/>
-      <rect x="11" y="11" width="426" height="346" rx="40" fill="url(#screen)"/>
+    <!-- BOOT and PWR, on the right edge: under your right thumb in portrait. -->
+    <rect x="414" y="150" width="12" height="50" rx="4" fill="url(#keyFill)"/>
+    <rect x="414" y="214" width="12" height="50" rx="4" fill="url(#keyFill)"/>
 
-      <g clip-path="url(#glass-clip)">
-        <!-- the mint halo pooling at the bottom -->
-        <ellipse cx="224" cy="357" rx="240" ry="120" fill="url(#halo)"/>
-        <!-- spectrum analyser: full-width, low opacity, behind the button -->
-        <g class="spec" fill="#3ddc97">
-        <rect class="sb v1" x="34.0" y="290.9" width="9" height="53.1" rx="3"/>
-        <rect class="sb v2" x="48.1" y="285.6" width="9" height="58.4" rx="3"/>
-        <rect class="sb v3" x="62.1" y="279.0" width="9" height="65.0" rx="3"/>
-        <rect class="sb v4" x="76.2" y="271.3" width="9" height="72.7" rx="3"/>
-        <rect class="sb v5" x="90.3" y="263.0" width="9" height="81.0" rx="3"/>
-        <rect class="sb v1" x="104.4" y="254.8" width="9" height="89.2" rx="3"/>
-        <rect class="sb v2" x="118.4" y="247.4" width="9" height="96.6" rx="3"/>
-        <rect class="sb v3" x="132.5" y="241.7" width="9" height="102.3" rx="3"/>
-        <rect class="sb v4" x="146.6" y="238.4" width="9" height="105.6" rx="3"/>
-        <rect class="sb v5" x="160.7" y="238.0" width="9" height="106.0" rx="3"/>
-        <rect class="sb v1" x="174.7" y="240.5" width="9" height="103.5" rx="3"/>
-        <rect class="sb v2" x="188.8" y="245.6" width="9" height="98.4" rx="3"/>
-        <rect class="sb v3" x="202.9" y="252.6" width="9" height="91.4" rx="3"/>
-        <rect class="sb v4" x="217.0" y="260.7" width="9" height="83.3" rx="3"/>
-        <rect class="sb v5" x="231.0" y="269.0" width="9" height="75.0" rx="3"/>
-        <rect class="sb v1" x="245.1" y="277.0" width="9" height="67.0" rx="3"/>
-        <rect class="sb v2" x="259.2" y="283.9" width="9" height="60.1" rx="3"/>
-        <rect class="sb v3" x="273.3" y="289.6" width="9" height="54.4" rx="3"/>
-        <rect class="sb v4" x="287.3" y="293.9" width="9" height="50.1" rx="3"/>
-        <rect class="sb v5" x="301.4" y="297.1" width="9" height="46.9" rx="3"/>
-        <rect class="sb v1" x="315.5" y="299.3" width="9" height="44.7" rx="3"/>
-        <rect class="sb v2" x="329.6" y="300.7" width="9" height="43.3" rx="3"/>
-        <rect class="sb v3" x="343.6" y="301.6" width="9" height="42.4" rx="3"/>
-        <rect class="sb v4" x="357.7" y="302.1" width="9" height="41.9" rx="3"/>
-        <rect class="sb v5" x="371.8" y="302.4" width="9" height="41.6" rx="3"/>
-        <rect class="sb v1" x="385.9" y="302.6" width="9" height="41.4" rx="3"/>
-        <rect class="sb v2" x="399.9" y="302.6" width="9" height="41.4" rx="3"/>
-        <rect class="sb v3" x="414.0" y="302.7" width="9" height="41.3" rx="3"/>
-        </g>
-      </g>
+    <!-- the case, the glass, and the panel (pure black: an off pixel) -->
+    <rect x="8" y="8" width="412" height="492" rx="66" fill="url(#caseFill)"/>
+    <rect x="8.75" y="8.75" width="410.5" height="490.5" rx="65.25" fill="none" stroke="url(#caseLip)" stroke-width="1.5"/>
+    <rect x="20" y="20" width="388" height="468" rx="54" fill="#030405"/>
+    <rect x="30" y="30" width="368" height="448" rx="44" fill="#000"/>
 
-      <!-- top-left: USB -->
-      <g transform="translate(52 52)" stroke="#3ddc97" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M0 15V-11"/><path d="M-4.5 -6.5 0 -13l4.5 6.5"/>
-        <circle cx="0" cy="15" r="2.8" fill="#3ddc97" stroke="none"/>
-        <path d="M0 4-7.5 0v-4.5"/><rect x="-10" y="-9.5" width="5" height="5" rx="1" fill="#3ddc97" stroke="none"/>
-        <path d="M0 8.5 7.5 4.5V0"/><circle cx="7.5" cy="-2.5" r="2.6" fill="#3ddc97" stroke="none"/>
-      </g>
+    <!-- top-left: USB (grey: not plugged into a computer) -->
+    <g transform="translate(78 72)" stroke="#39434d" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 15V-11"/><path d="M-4.5 -6.5 0 -13l4.5 6.5"/>
+      <circle cx="0" cy="15" r="2.8" fill="#39434d" stroke="none"/>
+      <path d="M0 4-7.5 0v-4.5"/><rect x="-10" y="-9.5" width="5" height="5" rx="1" fill="#39434d" stroke="none"/>
+      <path d="M0 8.5 7.5 4.5V0"/><circle cx="7.5" cy="-2.5" r="2.6" fill="#39434d" stroke="none"/>
+    </g>
+    <!-- next to it: Bluetooth (green: a paired computer is connected) -->
+    <g transform="translate(114 72)" stroke="#3ddc97" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-7 -6.5 7 6.5 0 13V-13l7 6.5L-7 6.5"/>
+    </g>
+    <!-- top-right: Wi-Fi; tapping it shows the settings address and PIN -->
+    <g transform="translate(350 70)" stroke="#3ddc97" stroke-width="2.6" fill="none" stroke-linecap="round">
+      <path d="M-6.4 2.6a9 9 0 0 1 12.8 0"/>
+      <path d="M-12 -3a17 17 0 0 1 24 0"/>
+      <path d="M-17.7 -8.7a25 25 0 0 1 35.4 0"/>
+      <circle cx="0" cy="9" r="2.7" fill="#3ddc97" stroke="none"/>
+    </g>
 
-      <!-- top-right: Wi-Fi (tapping it is the door to setup) -->
-      <g transform="translate(396 54)" stroke="#3ddc97" stroke-width="2.4" fill="none" stroke-linecap="round">
-        <path d="M-14-6a20 20 0 0 1 28 0"/><path d="M-8 1a12 12 0 0 1 16 0"/>
-        <circle cx="0" cy="9" r="2.4" fill="#3ddc97" stroke="none"/>
-      </g>
+    <!-- the button: green at rest, dimmed while busy -->
+    <g class="idle">
+      <circle cx="214" cy="246" r="124" fill="url(#glowIdle)"/>
+      <circle cx="214" cy="246" r="98" fill="url(#discIdle)"/>
+      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
+      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
+    </g>
+    <!-- ...and red while you hold it -->
+    <g class="rec">
+      <circle cx="214" cy="246" r="124" fill="url(#glowRec)"/>
+      <circle cx="214" cy="246" r="98" fill="url(#discRec)"/>
+      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
+      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
+    </g>
 
-      <!-- the button -->
-      <circle cx="224" cy="176" r="132" fill="url(#btnGlow)"/>
-      <circle class="pulse" cx="224" cy="176" r="98" fill="none" stroke="#3ddc97" stroke-width="2"/>
-      <circle cx="224" cy="176" r="98" fill="url(#btn)"/>
-      <circle class="rec" cx="224" cy="176" r="98" fill="#e5483a"/>
-      <!-- the cap ring circling the disc, over a faint full-circle track so
-           the budget itself is visible. Rotated -90° because an SVG circle's
-           dash starts at 3 o'clock; the firmware's ring starts at the top. -->
-      <g class="ring" fill="none" stroke-width="7" stroke-linecap="round" transform="rotate(-90 224 176)">
-        <circle cx="224" cy="176" r="115" stroke="#fff" stroke-opacity=".18"/>
-        <circle class="arc" cx="224" cy="176" r="115"/>
-      </g>
-      <!-- microphone glyph -->
-      <g transform="translate(224 176)" fill="#04150e">
-        <rect x="-15" y="-44" width="30" height="56" rx="15"/>
-        <path d="M-30 -8a30 30 0 0 0 60 0" fill="none" stroke="#04150e" stroke-width="6" stroke-linecap="round"/>
-        <rect x="-3.5" y="20" width="7" height="16" rx="3"/>
-        <rect x="-17" y="34" width="34" height="6" rx="3"/>
-      </g>
+    <!-- microphone glyph, the same shape tools/bake_mic.py bakes -->
+    <g class="mic" transform="translate(214 242.7) scale(1.333)" fill="#04150e">
+      <rect x="-15" y="-44" width="30" height="56" rx="15"/>
+      <path d="M-30 -8a30 30 0 0 0 60 0" fill="none" stroke="#04150e" stroke-width="6" stroke-linecap="round"/>
+      <rect x="-3.5" y="20" width="7" height="16" rx="3"/>
+      <rect x="-17" y="34" width="34" height="6" rx="3"/>
+    </g>
 
-      <!-- bottom-left: Undo (backspaces the whole sentence away) -->
-      <g transform="translate(46 328)">
-        <text text-anchor="middle" y="-13" fill="#f5b638" font-family="system-ui,sans-serif" font-size="11" font-weight="600">Undo</text>
-        <g stroke="#f5b638" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- the recording timer, in place of the mic -->
+    <g fill="#fff" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="30" font-weight="600" text-anchor="middle">
+      <text class="tm" x="214" y="257" style="animation-delay:.64s">0.0s</text>
+      <text class="tm" x="214" y="257" style="animation-delay:1.14s">0.5s</text>
+      <text class="tm" x="214" y="257" style="animation-delay:1.64s">1.0s</text>
+      <text class="tm" x="214" y="257" style="animation-delay:2.14s">1.5s</text>
+      <text class="tm" x="214" y="257" style="animation-delay:2.64s">2.0s</text>
+      <text class="tm" x="214" y="257" style="animation-delay:3.14s">2.5s</text>
+    </g>
+
+    <!-- the ring: a faint full track, and the arc filling clockwise from the
+         top. Rotated -90 because an SVG circle's dash starts at 3 o'clock. -->
+    <g class="ring" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" transform="rotate(-90 214 246)">
+      <circle cx="214" cy="246" r="130" stroke-opacity=".2"/>
+      <circle class="arc" cx="214" cy="246" r="130"/>
+    </g>
+
+    <!-- busy spinner, concentric with the button -->
+    <g class="spin" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round">
+      <circle cx="214" cy="246" r="43" stroke-opacity=".2"/>
+      <circle class="sarc" cx="214" cy="246" r="43" stroke-dasharray="150 270.2"/>
+    </g>
+
+    <!-- status line, bottom-left -->
+    <g fill="#8a97a3" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17">
+      <text class="st1" x="46" y="432">Transcribing...</text>
+      <text class="st2" x="46" y="432">Typing...</text>
+    </g>
+
+    <!-- bottom corners: Undo (amber) and Send (green), after a dictation -->
+    <g class="act" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17" font-weight="500" text-anchor="middle">
+      <g transform="translate(94 414)">
+        <text y="-14" fill="#f5b638">Undo</text>
+        <g transform="translate(0 14) scale(1.3) translate(0 -7)" stroke="#f5b638" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path stroke-width="2.2" d="M-12 7-4 -.5H9.5a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H-4Z"/>
           <path stroke-width="2" d="M-.5 3.5 6.5 10.5M6.5 3.5-.5 10.5"/>
         </g>
       </g>
-
-      <!-- bottom-right: Send (return arrow; strikes the configured chord),
-           where the affirmative action of a dialog sits -->
-      <g transform="translate(402 328)">
-        <text text-anchor="middle" y="-13" fill="#3ddc97" font-family="system-ui,sans-serif" font-size="11" font-weight="600">Send</text>
-        <g stroke="#3ddc97" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(334 414)">
+        <text y="-14" fill="#3ddc97">Send</text>
+        <g transform="translate(0 14) scale(1.3) translate(-1.5 -5.5)" stroke="#3ddc97" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <path d="M11 -2v9H-8"/>
           <path d="M-2 1-8 7l6 6"/>
         </g>
       </g>
-    </svg>
-  <div class="transcript" aria-hidden="true">
-    <span class="cap">types into</span>
-    <span class="typed">meet me at seven</span>
+    </g>
+
+    <!-- a faint reflection on the glass -->
+    <rect x="20" y="20" width="388" height="468" rx="54" fill="url(#glassSheen)"/>
+  </svg>
+
+  <div class="typed-out" aria-hidden="true">
+    <span class="cap">typed on your computer</span>
+    <span class="field"><span class="typed">meet me at seven</span></span>
   </div>
 </div>
 
@@ -541,14 +613,14 @@
       This page has to be served over <code>https</code> for the installer to run.
     </div>
   </esp-web-install-button>
-  <p class="beneath">Takes about a minute · Needs a <strong>USB-C data cable</strong> · Configure your endpoint after flashing</p>
+  <p class="beneath">About a minute · <strong>Chrome or Edge</strong> on a desktop · a <strong>USB-C data cable</strong></p>
+  <p class="beneath">Firmware v0.2.0 · one image for both board revisions, V1 and V2</p>
 </div>
-
 
 <div class="buy-banner">
   <div class="txt">
     <b>Don't have the board yet?</b>
-    <span>Waveshare ESP32-S3-Touch-AMOLED-1.8 &mdash; either revision works. <a href="#v1">More on that</a>.</span>
+    <span>Waveshare ESP32-S3-Touch-AMOLED-1.8. Either revision, V1 or V2, works. <a href="#boards">More on that</a>.</span>
     <p class="disclosure">Affiliate link &mdash; I earn a small commission, at no extra cost to you.</p>
   </div>
   <a class="buy" href="https://s.click.aliexpress.com/e/_c349By9V" rel="nofollow sponsored noopener" target="_blank">
@@ -556,125 +628,247 @@
     <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
   </a>
 </div>
-<section>
-  <h2>How it goes</h2>
-  <ol class="steps">
-    <li><b>Flash it</b><span>Plug the board in, click the button above, pick it from the chooser.</span></li>
-    <li><b>Scan the QR code</b><span>The screen raises its own Wi-Fi network. Join it from your phone and a setup page opens by itself.</span></li>
-    <li><b>Choose your transcription</b><span>Use OpenAI, another compatible service, or your own server. Add an API key only when that endpoint needs one.</span></li>
-    <li><b>Hold, speak, release</b><span>The transcript is typed into any host that accepts a USB keyboard. No driver or desktop app required.</span></li>
-  </ol>
-</section>
 
-<section id="demo">
-  <h2>See it work</h2>
-  <!-- Real footage: hold, release, and the transcript lands as keystrokes on
-       the connected iPad. TO SWAP IN A REAL VIDEO instead, replace the img
-       below with:
-         <iframe src="https://www.youtube.com/embed/VIDEO_ID"
-                 title="TapTalk Keyboard demo"
-                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; picture-in-picture"
-                 allowfullscreen></iframe>
-       or, for a self-hosted file:
-         <video controls preload="metadata" poster="demo-poster.jpg">
-           <source src="demo.mp4" type="video/mp4">
-         </video>                                                            -->
-  <div class="video">
-    <img src="demo.gif" loading="lazy" alt="A finger holds down the button on the TapTalk device; it glows, then releases, and the words 'Hello, world.' are typed into the document on the connected iPad.">
-  </div>
-</section>
-
-<section>
-  <h2>Your service, your choice</h2>
-  <div class="cards two">
-    <div class="card">
-      <ol class="steps plain">
-        <li><b>Use OpenAI</b><span>The default endpoint and model are ready for your own OpenAI key. ChatGPT subscriptions do not include API usage; create a dedicated project key, set a budget, and paste it during setup.</span></li>
-        <li><b>Or use any compatible endpoint</b><span>Enter an OpenAI-compatible <code>/v1/audio/transcriptions</code> URL, its model name, and a key only if that server requires one.</span></li>
-      </ol>
-    </div>
-    <div class="card">
-      <h3>Run it your way</h3>
-      <p>TapTalk does not choose, operate, or bill for a transcription service. It sends your recording to the endpoint you configure, then types the returned text.</p>
-      <p>A server on your home network can use plain HTTP and no API key. Use HTTPS for every endpoint outside a trusted LAN.</p>
-      <p><a href="https://github.com/jrfferreira/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Custom endpoint format and security notes</a></p>
-    </div>
-  </div>
-</section>
-
-<section>
+<section id="first">
+  <p class="kicker">Before you flash</p>
   <h2>Read this first</h2>
+  <p class="lede">Four things worth knowing before you click Install.</p>
   <div class="cards two">
 
-    <div class="card warn" id="v1">
+    <div class="card good" id="boards">
       <h3>
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 9v5"/><path d="M12 17.5h.01"/><path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
-        V1 or V2: both work
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16.5 9.5"/></svg>
+        V1 or V2: one image runs on both
       </h3>
-      <p>Waveshare sells two different boards under one name: V1
-      (<code>SH8601</code> / <code>FT3168</code>) and V2 (<code>CO5300</code> /
-      <code>CST816</code>). This installer's image runs on both. It tells them
-      apart at boot and brings each display up the way that revision needs.</p>
+      <p>Waveshare sells two revisions under this name: V1 (<code>SH8601</code>
+      display, <code>FT3168</code> touch) and V2 (<code>CO5300</code>,
+      <code>CST816</code>). The firmware tells them apart at boot by the touch
+      controller.</p>
+      <p>V2 is confirmed on hardware. V1 is supported: its display code is
+      Waveshare's own, from BSP 1.1.4, but it hasn't yet been run on a V1 board
+      since the switch to one image.</p>
+      <p class="more"><a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/hardware.md">Hardware notes</a></p>
     </div>
 
     <div class="card warn">
       <h3>
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg>
-        There is no reset button
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+        There's no reset button
       </h3>
-      <p>The power chip drives the reset line. If no device shows up in the chooser,
-      hold <strong>BOOT</strong>, tap <strong>PWR</strong>, release BOOT, and click
-      Install again. If it seems stuck afterwards, unplug and replug.</p>
+      <p>To reflash, or if the board doesn't show up in the chooser:
+      hold <kbd>BOOT</kbd>, tap <kbd>PWR</kbd>, release BOOT, then click
+      Install again. If it seems stuck afterwards, unplug it and plug it
+      back in.</p>
+    </div>
+
+    <div class="card">
+      <h3>
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v5"/><path d="M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0Z"/><path d="M12 17v5"/></svg>
+        Chrome or Edge, and a data cable
+      </h3>
+      <p>The installer uses Web Serial, which Safari and Firefox don't
+      implement, so use Chrome or Edge on a desktop. Use a USB-C
+      <em>data</em> cable: with a charge-only cable the board never appears.
+      Once flashed, the device needs no browser at all.</p>
     </div>
 
     <div class="card danger">
       <h3>
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        Your endpoint and API key are not encrypted
+        Your endpoint and API key aren't encrypted
       </h3>
-      <p>Anyone holding this board with a USB cable can read the endpoint and key
-      from flash. Use a dedicated, limited key when your service needs one, and erase
-      the device before you lend it. <a href="https://github.com/jrfferreira/taptalk-keyboard/blob/main/docs/security.md">The reasoning, in full.</a></p>
-    </div>
-
-    <div class="card">
-      <h3>
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
-        Chrome or Edge, on a desktop
-      </h3>
-      <p>Installing uses the Web Serial API, which Safari and Firefox do not
-      implement. Once flashed, the device needs no browser at all.</p>
+      <p>They're stored on the device unencrypted: anyone holding the board
+      with a USB cable can read them back from flash. Use a dedicated, limited
+      key if your service needs one, and erase the device before you lend it.</p>
+      <p class="more"><a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/security.md">The reasoning, in full</a></p>
     </div>
 
   </div>
 </section>
 
-<section class="status">
-  <h2>What this build does</h2>
-  <div class="card">
-    <table>
-      <tr><td>Display, touch, and the hold-to-talk screen</td><td class="yes">works</td></tr>
-      <tr><td>Microphone capture, with a live level meter</td><td class="yes">works</td></tr>
-      <tr><td>Wi-Fi and on-device setup</td><td class="yes">works</td></tr>
-      <tr><td>OpenAI transcription over HTTPS</td><td class="yes">works</td></tr>
-      <tr><td>Custom OpenAI-compatible endpoint</td><td class="no">hardware test next</td></tr>
-      <tr><td>Typing as a driverless USB keyboard</td><td class="yes">works</td></tr>
-      <tr><td>10 keyboard layouts: English, Portuguese, Spanish, French, German, Italian</td><td class="no">hardware test next</td></tr>
-    </table>
+<section id="setup">
+  <p class="kicker">Setup</p>
+  <h2>From flashed to typing</h2>
+  <p class="lede">After flashing, you set it up from your phone. Nothing gets
+  installed on the computer.</p>
+  <ol class="steps">
+    <li><b>Flash it</b><span>Plug the board in, click Install above, and pick it from the chooser.</span></li>
+    <li><b>Scan the QR code</b><span>On first boot the device raises its own Wi-Fi hotspot,
+      <code>TapTalk-XXXX</code>, and shows a QR code. Scan it with your phone and a setup page opens.</span></li>
+    <li><b>Fill in the setup page</b><span>Your Wi-Fi, the transcription endpoint and model, the
+      keyboard layout your computer uses, and an API key if the endpoint needs one.</span></li>
+    <li><b>Hold, speak, release</b><span>Plugged into a computer, it types over USB. Otherwise,
+      pair it once over Bluetooth.</span></li>
+  </ol>
+
+  <div class="card later">
+    <h3>
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.3a5 5 0 0 1 7 0"/><circle cx="12" cy="19.6" r=".6" fill="currentColor"/></svg>
+      Change settings later, from your computer
+    </h3>
+    <p>Once the device is on your network, the same settings page is served at its
+    IP address. Tap the Wi-Fi icon on the device to see that address and a
+    6-digit PIN, which saving requires. The PIN stays the same across restarts,
+    so your browser can remember it, and the device has a <b>New PIN</b> button
+    when you want a fresh one.</p>
   </div>
-  <p class="beneath" style="text-align:center">
-    Setup asks which layout the computer is set to; accents are typed with
-    dead keys and "ação" arrives as written. Cyrillic and Greek are on the
-    roadmap. Emoji are skipped rather than mangled.
+</section>
+
+<section id="buttons">
+  <p class="kicker">Using it</p>
+  <h2>Hold to talk, tap to send</h2>
+  <p class="lede">Use the touch screen, or the two buttons on the side. The buttons
+  work with the screen dark; a short tone confirms each press.</p>
+  <div class="cards three">
+    <div class="card ctl">
+      <div class="how"><kbd>BOOT</kbd> hold</div>
+      <h3>Talk</h3>
+      <p>Hold, speak, release, just like the big on-screen button. TapTalk
+      waits for the full transcript, then types it.</p>
+    </div>
+    <div class="card ctl">
+      <div class="how"><kbd>PWR</kbd> tap</div>
+      <h3>Send</h3>
+      <p>Presses Enter, or Cmd/Ctrl/Shift+Enter if you set one, for chat
+      apps. TapTalk never presses Enter on its own.</p>
+    </div>
+    <div class="card ctl">
+      <div class="how"><kbd>PWR</kbd> double-tap</div>
+      <h3>Undo</h3>
+      <p>Deletes the dictation it just typed.</p>
+    </div>
+  </div>
+  <p class="note">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>
+    <span>Send and Undo are on the screen too, in the bottom corners.</span>
+  </p>
+</section>
+
+<section id="connect">
+  <p class="kicker">Connections</p>
+  <h2>USB or Bluetooth</h2>
+  <p class="lede">Either way, your computer sees an ordinary keyboard. There is no
+  driver or companion app to install.</p>
+  <div class="cards two">
+    <div class="card conn">
+      <h3>
+        <span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4"/><path d="m9.5 6.5 2.5-3 2.5 3"/><path d="M12 14 7 11.5V9"/><rect x="5.5" y="6.5" width="3" height="2.5" rx=".5"/><path d="M12 16.5l5-2.5v-2.5"/><circle cx="17" cy="10.5" r="1.3"/><circle cx="12" cy="20" r="1.6" fill="currentColor"/></svg></span>
+        <span>USB keyboard<span class="when">plugged into a computer</span></span>
+      </h3>
+      <p>Plug it in and talk. Nothing to pair, nothing to install.</p>
+    </div>
+    <div class="card conn">
+      <h3>
+        <span class="badge"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg></span>
+        <span>Bluetooth LE keyboard<span class="when">on a charger, power bank or battery</span></span>
+      </h3>
+      <p>Pair <b>TapTalk Keyboard</b> in your computer's Bluetooth settings.
+      Paired computers reconnect automatically.</p>
+      <p class="fine">A new computer can pair only while nothing is paired yet, or
+      in the first 3 minutes after power-on. That's deliberate, so strangers
+      can't pair with it.</p>
+    </div>
+  </div>
+</section>
+
+<section id="transcription">
+  <p class="kicker">Transcription</p>
+  <h2>Your service, your choice</h2>
+  <p class="lede">TapTalk records while you hold the button, sends the audio to the
+  transcription endpoint you configure, and types the text it gets back. It
+  doesn't choose, operate or bill for a service itself.</p>
+  <div class="cards two">
+    <div class="card">
+      <h3>OpenAI, by default</h3>
+      <p>The default endpoint and model are ready for your own OpenAI API key.
+      ChatGPT subscriptions don't include API usage: create a dedicated project
+      key, set a budget, and paste it during setup.</p>
+    </div>
+    <div class="card">
+      <h3>Or any compatible endpoint</h3>
+      <p>Anything that answers an OpenAI-compatible
+      <code>POST /v1/audio/transcriptions</code>: set its URL, a model name, an
+      optional language and an optional API key. A server on your own network
+      works without a key. Use HTTPS for anything outside a trusted LAN.</p>
+      <p class="more"><a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Custom endpoint format and security notes</a></p>
+    </div>
+  </div>
+</section>
+
+<section id="screen">
+  <p class="kicker">The screen</p>
+  <h2>Calm, and pure black</h2>
+  <p class="lede">An OLED-friendly black background with very little on it.</p>
+  <div class="cards two">
+    <div class="card">
+      <dl class="facts">
+        <div><dt>Mic button</dt><dd>Big and green. Red while you hold it, with a timer and a thin ring around it.</dd></div>
+        <div><dt>Status icons</dt><dd>USB and Bluetooth top-left, Wi-Fi top-right. Tap Wi-Fi for the settings address and PIN.</dd></div>
+        <div><dt>Undo, Send</dt><dd>The bottom corners, once a dictation is typed.</dd></div>
+        <div><dt>Idle</dt><dd>The screen fades after 45 seconds.</dd></div>
+      </dl>
+    </div>
+    <div class="card">
+      <h3>Orientation</h3>
+      <p>Portrait by default, with both hardware buttons under your right
+      thumb. Settings offers:</p>
+      <ul class="chips" aria-label="Orientation options">
+        <li class="hl">Fixed vertical</li>
+        <li>Mirrored vertical</li>
+        <li>Fixed horizontal</li>
+        <li>Mirrored horizontal</li>
+        <li>Auto-rotate</li>
+      </ul>
+      <p class="more" style="color:var(--fg-faint)">Auto-rotate follows the board's accelerometer.</p>
+    </div>
+  </div>
+</section>
+
+<section id="layouts">
+  <p class="kicker">Keyboard layouts</p>
+  <h2>Match your computer's layout</h2>
+  <p class="lede">Your computer reads TapTalk's key presses through its own keyboard
+  layout, so pick the one your <em>computer</em> is set to. US works on any
+  computer.</p>
+  <div class="card">
+    <p class="group-label">Windows and Linux</p>
+    <ul class="chips">
+      <li class="hl">US</li>
+      <li>UK</li>
+      <li>US International</li>
+      <li>German</li>
+      <li>Spanish (Spain)</li>
+      <li>Spanish (Latin America)</li>
+      <li>French AZERTY</li>
+      <li>Italian</li>
+      <li>Portuguese (Brazil ABNT2)</li>
+      <li>Portuguese (Portugal)</li>
+      <li>Swedish</li>
+      <li>Ukrainian</li>
+    </ul>
+    <p class="group-label">macOS</p>
+    <ul class="chips">
+      <li>Swedish - Pro</li>
+      <li>Ukrainian</li>
+    </ul>
+  </div>
+  <p class="note">
+    <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>
+    <span>Chinese and Japanese aren't possible for any driverless keyboard: they need
+    an input method on the computer.</span>
   </p>
 </section>
 
 <footer>
-  <a href="https://github.com/jrfferreira/taptalk-keyboard">Source</a>
-  <a href="https://github.com/jrfferreira/taptalk-keyboard/blob/main/docs/hardware.md">Hardware notes</a>
-  <a href="https://github.com/jrfferreira/taptalk-keyboard/blob/main/docs/security.md">Security</a>
-  <a href="https://github.com/jrfferreira/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Custom endpoints</a>
-  <span>Built for the Waveshare ESP32-S3-Touch-AMOLED-1.8</span>
+  <nav aria-label="Project links">
+    <a href="https://github.com/khromov/taptalk-keyboard">Source</a>
+    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/hardware.md">Hardware notes</a>
+    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/security.md">Security</a>
+    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Custom endpoints</a>
+  </nav>
+  <p>Forked from <a href="https://github.com/jrfferreira/taptalk-keyboard">jrfferreira/taptalk-keyboard</a>,
+  the original TapTalk Keyboard by João Ferreira. Built for the Waveshare
+  ESP32-S3-Touch-AMOLED-1.8.</p>
 </footer>
 
 </div>
