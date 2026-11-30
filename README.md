@@ -29,9 +29,6 @@ brings each display up the way Waveshare's own BSP for that revision does.
 
 [docs/hardware.md](docs/hardware.md) has the details, and the quirks of each.
 
-[**Buy the board on AliExpress**](https://s.click.aliexpress.com/e/_c349By9V) —
-affiliate link. It costs you nothing extra and sends a small commission my way.
-
 ## How it works
 
 ```
