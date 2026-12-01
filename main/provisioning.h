@@ -35,8 +35,10 @@ void provisioning_scan(void);
 void provisioning_stop(void);
 
 /* The settings page on the home network, once the device has joined it: the
- * same form as setup, minus the network scan, with every change gated on the
- * PIN below. Idempotent, and a no-op while setup's own portal is up. */
+ * same form as setup, minus the network scan, behind the PIN below. The page
+ * asks for the PIN before it shows anything, and the server checks it again
+ * for every read (/unlock), save and erase. Idempotent, and a no-op while
+ * setup's own portal is up. */
 void provisioning_lan_start(void);
 
 /* The LAN settings page's PIN, for the device's screen: the stored one, or a

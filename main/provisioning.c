@@ -53,81 +53,208 @@ static volatile bool s_dns_stop;   /* asks the dns task to close and exit */
 
 /* ------------------------------------------------------------------ page */
 
-/* The SSID stays a real <input>, not a <select>: password managers look for a
- * text field marked autocomplete="username" next to a password field, and a
- * <select> breaks that detection. The picker writes into it instead. */
+/* The page starts with its mode on the <html> tag, sent ahead of PAGE_FORM, so
+ * the stylesheet picks the view before anything paints: the settings on the
+ * setup hotspot, the PIN step first on the home network. */
+static const char PAGE_TOP_AP[]  = "<!doctype html><html lang=en class=ap>";
+static const char PAGE_TOP_LAN[] = "<!doctype html><html lang=en class=lan>";
+
 static const char PAGE_FORM[] =
-    "<!doctype html><meta charset=utf-8>"
+    "<meta charset=utf-8>"
     "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<meta name=color-scheme content=dark>"
     "<title>TapTalk setup</title>"
+    /* The device's own look (main/ui/ui.cpp): black, warm white text, grey
+     * #2E3034 cards that are fully round pills, one emerald accent, amber for
+     * warnings, the settings list's disc colours. A system face, rounded where
+     * the platform has one: the phone on the setup hotspot has no internet to
+     * fetch a font from. No flex gap and no :focus-within: old captive-portal
+     * web views lack them. */
     "<style>"
-    "body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#0a0d10;color:#e8edf2}"
-    "h1{font-size:21px;margin:0 0 4px}p{color:#8a97a3;margin:0 0 20px;font-size:14px}"
-    "label{display:block;margin:18px 0 5px;font-size:13px;color:#bdc1c6}"
-    "input,select{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border-radius:9px;"
-    "border:1px solid #2b343d;background:#141a21;color:#e8edf2}"
-    "input:focus,select:focus{outline:2px solid #3ddc97;outline-offset:1px;border-color:#3ddc97}"
-    "button{width:100%;margin-top:26px;padding:14px;font-size:16px;font-weight:600;border:0;"
-    "border-radius:9px;background:#2e7d32;color:#fff}"
-    ".row{display:flex;gap:8px}.row input{flex:1}"
-    ".ghost{width:auto;margin:0;padding:12px 14px;background:#1b232b;color:#8a97a3;font-weight:400}"
-    "small{display:block;margin-top:18px;color:#8a97a3;font-size:12px}"
-    ".danger{background:none;border:1px solid #4b555f;color:#8a97a3;margin-top:12px;font-weight:400}"
-    "#hint{font-size:12px;color:#6b7885;margin:6px 0 0}"
-    /* Hidden until /config says a key is stored; there is nothing to forget
-     * on a fresh device. */
-    "#ck{display:none}#ck input{width:auto;margin:0 8px 0 0;vertical-align:middle}"
+    "*{box-sizing:border-box}"
+    "body{margin:0;padding:32px 16px 48px;background:#000;color:#FFF8EE;-webkit-text-size-adjust:100%;"
+    "font:500 16px/1.45 ui-rounded,'SF Pro Rounded','Google Sans Flex','Google Sans',Nunito,system-ui,"
+    "-apple-system,'Segoe UI',Roboto,sans-serif}"
+    "main{display:block;max-width:440px;margin:0 auto}"
+    /* class=ap or class=lan arrives on <html> from the server; the script adds
+     * chk while it tries a remembered PIN and in once the device has accepted
+     * one. */
+    "[hidden],.ap .l,.lan .a,.ap #gate,.in #gate,.lan:not(.in) #set,.c2,.chk .c1,"
+    ".chk #gf,.chk #gate .n{display:none!important}"
+    ".chk .c2{display:inline!important}"
+    "h1{margin:0;font-size:30px;line-height:1.2}"
+    "h1,.sub,.err,.n{text-align:center}"
+    ".sub,.h,.n,.f label,.sm span,.lk{color:#9E9E9E}"
+    ".sub{margin:8px 0 0}"
+    "h2{display:flex;align-items:center;margin:36px 0 12px;font-size:20px}"
+    ".d{flex:none;width:40px;height:40px;margin-right:12px;padding:9px;border-radius:50%}"
+    "svg{display:block;width:22px;height:22px;fill:none;stroke:#1B1B1F;stroke-width:2.2;"
+    "stroke-linecap:round}"
+    ".k{fill:#1B1B1F;stroke:none}"
+    "input,select,button{font:inherit;color:inherit}"
+    /* A field is a pill with its name inside: small at the top once it holds
+     * something, or centred like the device's own one-line pills while it is
+     * empty. Where :placeholder-shown is missing the name just stays at the top. */
+    ".f{position:relative;margin-top:8px}"
+    ".f label{position:absolute;left:24px;top:11px;font-size:13px;font-weight:600;"
+    "pointer-events:none;transition:.15s}"
+    ".f input:not(:focus):placeholder-shown+label{top:20px;font-size:17px;color:#FFF8EE}"
+    ".f input:not(:focus)::placeholder{color:transparent}"
+    "::placeholder{color:#8E9099}"
+    ".f input,.f select,.sm,.o{display:block;width:100%;min-height:64px;margin:0;border:0;"
+    "border-radius:32px;background:#2E3034;font-size:17px;-webkit-appearance:none;appearance:none}"
+    ".f input,.f select{padding:28px 24px 9px;outline:0}"
+    ".f select{padding-right:52px;color:#34D399;font-weight:600}"
+    ".f input:focus,.f select:focus{box-shadow:inset 0 0 0 2px #34D399}"
+    ".w input{padding-right:96px}"
+    ".s:after,.sm:after{content:'';position:absolute;right:28px;top:25px;width:8px;height:8px;"
+    "border:solid #34D399;border-width:0 2.5px 2.5px 0;transform:rotate(45deg);pointer-events:none}"
+    ".t{position:absolute;right:10px;top:10px;height:44px;min-width:64px;padding:0 14px;border:0;"
+    "border-radius:22px;background:none;color:#34D399;font-weight:700;line-height:44px;"
+    "text-align:center}"
+    "#nb select{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0}"
+    "#nb:focus-within{outline:2px solid #34D399}"
+    ".h{margin:6px 24px 0;font-size:14px}"
+    ".h:empty,.err:empty{display:none}"
+    "code{font-size:13px;color:#FFF8EE}"
+    ".sm{position:relative;margin-top:8px;padding:11px 56px 11px 24px;list-style:none}"
+    ".sm::-webkit-details-marker{display:none}"
+    ".sm b{display:block;font-weight:600}"
+    ".sm span{display:block;overflow:hidden;font-size:14px;white-space:nowrap;text-overflow:ellipsis}"
+    "[open]>.sm:after{top:30px;transform:rotate(-135deg)}"
+    /* A switch, as on the device: grey and off, or emerald with a dark knob. */
+    ".o{display:flex;align-items:center;justify-content:space-between;margin-top:8px;"
+    "padding:0 12px 0 24px;font-weight:600}"
+    ".o input{flex:none;position:relative;width:52px;height:32px;margin-left:12px;border-radius:16px;"
+    "background:#45474D;-webkit-appearance:none;appearance:none;outline:0}"
+    ".o input:before{content:'';position:absolute;left:6px;top:6px;width:20px;height:20px;"
+    "border-radius:50%;background:#8E9099;transition:.15s}"
+    ".o input:focus{box-shadow:0 0 0 2px #000,0 0 0 4px #34D399}"
+    ".o input:checked{background:#34D399}"
+    ".o input:checked:before{background:#064E3B;transform:translateX(20px)}"
+    ".b{display:block;width:100%;height:56px;margin-top:28px;border:0;border-radius:28px;"
+    "background:#34D399;color:#022C22;font-size:18px;font-weight:700}"
+    ".b:disabled{opacity:.6}"
+    ".x{margin-top:40px;background:none;color:#FF5449;box-shadow:inset 0 0 0 2px #45474D}"
+    ".x.warn{color:#FFB95C;box-shadow:inset 0 0 0 2px #FFB95C}"
+    "button:focus,summary:focus{outline:2px solid #34D399;outline-offset:2px}"
+    "button:focus:not(:focus-visible),summary:focus:not(:focus-visible){outline:0}"
+    ".err{margin:16px 0 0;color:#FFB95C;font-weight:600}"
+    ".n{margin:20px 8px 0;font-size:13px}"
+    "#gate .n{margin-top:28px;font-size:15px}"
+    ".lk{display:block;min-height:44px;margin:8px auto 0;border:0;background:none;font-size:14px;"
+    "text-decoration:underline}"
+    /* The PIN: one real input, laid transparently over six boxes it draws into.
+     * Paste, the keyboard's one-time-code suggestion and backspace all work as
+     * in any text field. */
+    ".pin{position:relative;max-width:336px;margin:32px auto 0}"
+    "#bx{display:flex;justify-content:center}"
+    "#bx i{flex:1;max-width:48px;height:64px;margin:0 4px;border-radius:24px;background:#2E3034;"
+    "color:#34D399;font-size:30px;font-style:normal;font-weight:700;line-height:64px;text-align:center}"
+    "#bx .on{box-shadow:inset 0 0 0 2px #34D399}"
+    ".e #bx i{box-shadow:inset 0 0 0 2px #FFB95C}"
+    "#pi{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:none;"
+    "color:transparent;caret-color:transparent;font-size:16px;outline:0}"
+    "#pi::selection{background:none}"
+    /* The device's own Wi-Fi button, as it looks on the main screen. */
+    ".wb{display:inline-block;width:40px;height:26px;margin:0 2px;border-radius:13px;"
+    "background:#373C39;vertical-align:middle;text-align:center;line-height:0}"
+    ".wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}"
+    ".wb .k{fill:#FFF8EE}"
+    "@media(min-width:600px){body{padding-top:72px}}"
     "</style>"
-    "<h1>TapTalk setup</h1><p>Credentials are stored on the device.</p>"
+    "<main>"
+    "<h1>TapTalk <span class=a>setup</span><span class=l>settings</span></h1>"
+    "<div id=gate>"
+    "<p class=sub><span class=c1>Enter the PIN the device shows.</span>"
+    "<span class=c2>Checking the saved PIN\xe2\x80\xa6</span></p>"
+    /* No name on the PIN box, and a POST: a form sent without the script carries
+     * nothing, and a PIN must never land in a URL. */
+    "<form id=gf method=post action=/unlock>"
+    "<div class=pin id=pn><input id=pi inputmode=numeric pattern='[0-9]*' autocomplete=one-time-code"
+    " aria-label=PIN><span id=bx aria-hidden=true><i></i><i></i><i></i><i></i><i></i><i></i></span></div>"
+    "<p class=err id=gm role=alert></p>"
+    "<button class=b>Unlock</button></form>"
+    "<p class=n>On the device's main screen, tap"
+    " <i class=wb role=img aria-label='the Wi-Fi button'><svg viewBox='0 0 24 24'>"
+    "<path d='M3 9.6a13 13 0 0 1 18 0M6.4 13a8 8 0 0 1 11.2 0M9.8 16.4a3.2 3.2 0 0 1 4.4 0'/>"
+    "<circle class=k cx=12 cy=19.4 r=1.7 /></svg></i> to see the PIN. <span id=gr>This browser"
+    " remembers it.</span></p>"
+    "<noscript><style>#gf,#gate .n,#gate .sub{display:none}</style>"
+    "<p class=err>This page needs JavaScript to check the PIN.</p></noscript>"
+    "</div>"
+    "<div id=set>"
+    "<p class='sub a'>Connect it to your Wi-Fi and to a transcription service.</p>"
     /* autocomplete=on plus a username/current-password pair is what makes a
      * password manager offer to fill and to save. */
-    "<form method=POST action=/save autocomplete=on>"
-
-    "<label for=netsel id=netl>Wi-Fi network</label>"
-    "<select id=netsel><option value=''>Scanning\xe2\x80\xa6</option></select>"
-
-    "<label for=ssid>Network name</label>"
-    "<input id=ssid name=ssid autocomplete=username autocapitalize=off autocorrect=off "
-    "spellcheck=false required>"
-    "<p id=hint></p>"
-
-    "<label for=pass>Wi-Fi password</label>"
-    "<div class=row>"
-    "<input id=pass name=pass type=password autocomplete=current-password autocapitalize=off "
-    "autocorrect=off spellcheck=false>"
-    "<button type=button class=ghost id=tp>Show</button></div>"
-
-    "<label for=url>Transcription endpoint</label>"
-    "<input id=url name=url type=url required autocapitalize=off autocorrect=off "
-    "spellcheck=false value='https://api.openai.com/v1/audio/transcriptions'>"
-    "<p class=help>Use an OpenAI-compatible <code>/v1/audio/transcriptions</code> endpoint. "
-    "A local HTTP endpoint is allowed, but only use HTTP on a trusted LAN.</p>"
-
-    "<label for=model>Model</label>"
-    "<input id=model name=model required autocapitalize=off autocorrect=off "
-    "spellcheck=false value='gpt-4o-mini-transcribe'>"
-
-    "<label for=lang>Language (optional)</label>"
-    "<input id=lang name=lang maxlength=15 autocapitalize=off autocorrect=off "
-    "spellcheck=false placeholder='auto, en, pt, ...'>"
-
-    /* The HOST decodes our keystrokes through its own layout, so this must
-     * match the computer being typed into, not a preference. */
-    "<label for=layout>Keyboard layout of the computer</label>"
-    "<select id=layout name=layout>"
-    /* US has no AltGr layer, so one table is right on every OS. The rest are
-     * per OS: Windows and Linux share the national layouts these tables come
-     * from (tools/gen_keymap.py); macOS arranges its Option layer its own way,
-     * so its tables come from macOS itself (tools/gen_keymap_mac.py). */
+    "<form id=sf method=POST action=/save autocomplete=on>"
+    "<h2><i class=d aria-hidden=true style='background:#A8C7FA'><svg viewBox='0 0 24 24'>"
+    "<path d='M3 9.6a13 13 0 0 1 18 0M6.4 13a8 8 0 0 1 11.2 0M9.8 16.4a3.2 3.2 0 0 1 4.4 0'/>"
+    "<circle class=k cx=12 cy=19.4 r=1.7 /></svg></i>Wi-Fi</h2>"
+    /* The SSID stays a real <input>, not a <select>: password managers look for
+     * a text field marked autocomplete=username next to a password field, and a
+     * <select> breaks that detection. The scan's picker sits inside it and
+     * writes into it instead. Each input comes before its label, for the
+     * floating-name rule above. */
+    "<div class='f w'><input id=ssid name=ssid maxlength=32 required placeholder=' '"
+    " autocomplete=username autocapitalize=off autocorrect=off spellcheck=false>"
+    "<label for=ssid>Network</label>"
+    "<span class='t a' id=nb hidden>Nearby<select id=netsel aria-label='Nearby networks'></select>"
+    "</span></div>"
+    "<p class=h id=hint></p>"
+    "<div class='f w'><input id=pass name=pass type=password maxlength=64 placeholder=' '"
+    " autocomplete=current-password autocapitalize=off autocorrect=off spellcheck=false>"
+    "<label for=pass>Password</label>"
+    "<button type=button class=t id=tp aria-label='Show password' aria-pressed=false>Show</button></div>"
+    "<p class=h id=ph hidden>Leave it blank to keep the stored password.</p>"
+    "<h2><i class=d aria-hidden=true style='background:#34D399'><svg viewBox='0 0 24 24'>"
+    "<rect x=9 y=3 width=6 height=11 rx=3 />"
+    "<path d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/></svg></i>Transcription</h2>"
+    /* Most people keep the default service and only paste a key, so the
+     * endpoint, model and language fold away behind a line that says what is in
+     * use. The pattern is the server's own rule: printable ASCII, no '@'. */
+    "<details id=svc><summary class=sm><b>Service</b>"
+    "<span id=sv>api.openai.com \xc2\xb7 gpt-4o-mini-transcribe</span></summary>"
+    "<div class=f><input id=url name=url type=url maxlength=255 required placeholder=' '"
+    " pattern='https?://[!-?A-~]+' title='An http:// or https:// address' autocapitalize=off"
+    " autocorrect=off spellcheck=false value='https://api.openai.com/v1/audio/transcriptions'>"
+    "<label for=url>Endpoint</label></div>"
+    "<p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only"
+    " on a network you trust.</p>"
+    "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
+    " autocorrect=off spellcheck=false value='gpt-4o-mini-transcribe'>"
+    "<label for=model>Model</label></div>"
+    "<div class=f><input id=lang name=lang maxlength=15 placeholder='Detected from speech'"
+    " autocapitalize=off autocorrect=off spellcheck=false>"
+    "<label for=lang>Language</label></div>"
+    "<p class=h>Optional: a code such as en or pt.</p></details>"
+    "<div class='f w'><input id=key name=key type=password maxlength=255 placeholder='sk-\xe2\x80\xa6'"
+    " autocomplete=off autocapitalize=off autocorrect=off spellcheck=false>"
+    "<label for=key>API key</label>"
+    "<button type=button class=t id=tk aria-label='Show API key' aria-pressed=false>Show</button></div>"
+    "<p class=h id=kh>Not needed by most local servers.</p>"
+    /* Hidden until the device says a key is stored; there is nothing to forget
+     * on a fresh one. */
+    "<label class=o id=ck hidden>Forget the stored key<input type=checkbox name=clearkey value=1></label>"
+    "<h2><i class=d aria-hidden=true style='background:#FDD663'><svg viewBox='0 0 24 24'>"
+    "<rect x=2 y=6 width=20 height=12 rx=3 />"
+    "<path d='M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8'/></svg></i>Keyboard</h2>"
+    /* The HOST decodes our keystrokes through its own layout, so this must match
+     * the computer being typed into, not a preference. */
+    "<div class='f s'><select id=layout name=layout>"
+    /* US has no AltGr layer, so one table is right on every OS. The rest are per
+     * OS: Windows and Linux share the national layouts these tables come from
+     * (tools/gen_keymap.py); macOS arranges its Option layer its own way, so its
+     * tables come from macOS itself (tools/gen_keymap_mac.py). */
     "<option value=us>English (US) \xe2\x80\x94 any computer</option>"
     "<optgroup label='Windows / Linux'>"
     "<option value=uk>English (UK)</option>"
     "<option value=us-intl>English (US International)</option>"
     "<option value=de>Deutsch</option>"
     /* A \x escape swallows every hex digit after it, so "\xb1a" would be one
-     * out-of-range escape and "Espa\xc3\xb1a" invalid UTF-8 (a replacement
-     * glyph in the browser). Closing the literal right after the escape keeps
-     * a following a-f letter out of it. */
+     * out-of-range escape and "Espa\xc3\xb1a" invalid UTF-8 (a replacement glyph
+     * in the browser). Closing the literal right after the escape keeps a
+     * following a-f letter out of it. */
     "<option value=es>Espa\xc3\xb1ol \xe2\x80\x94 Espa\xc3\xb1" "a</option>"
     "<option value=es-la>Espa\xc3\xb1ol \xe2\x80\x94 Latinoam\xc3\xa9rica</option>"
     "<option value=fr>Fran\xc3\xa7" "ais (AZERTY)</option>"
@@ -143,164 +270,188 @@ static const char PAGE_FORM[] =
     /* Українська */
     "<option value=ua-mac>\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0\xd1\x97\xd0\xbd\xd1\x81\xd1\x8c\xd0\xba\xd0\xb0 (Ukrainian)</option>"
     "</optgroup>"
-    "</select>"
-    "<p class=help>The layout the computer you type into is set to. Accents are "
-    "typed with dead keys, so this must match or they come out wrong.</p>"
-
-    "<label for=key>API key (optional for local servers)</label>"
-    "<div class=row>"
-    "<input id=key name=key type=password autocomplete=off autocapitalize=off autocorrect=off "
-    "spellcheck=false placeholder='sk-\xe2\x80\xa6'>"
-    "<button type=button class=ghost id=tk>Show</button></div>"
-    "<label id=ck><input type=checkbox name=clearkey value=1>Forget the stored API key</label>"
-
-    /* The values are orient_t's stored integers (2 and 3 are retired; the
-     * server reads them back as 0 and 1). */
-    "<label for=orient>Which way up</label>"
-    "<select id=orient name=orient>"
-    "<option value=0>Upright</option>"
-    "<option value=1>Upside down (turned 180\xc2\xb0)</option>"
-    "<option value=4>Automatic \xe2\x80\x94 turns to match how it is held</option>"
-    "</select>"
-
+    "</select><label for=layout>Layout of the computer</label></div>"
+    "<p class=h>It must match the computer's own setting, or accented letters come out wrong.</p>"
     /* What the on-screen Send button strikes. The value is the send_key_t index,
      * so these options must stay in the enum's order. */
-    "<label for=sendkey>Send button types</label>"
-    "<select id=sendkey name=sendkey>"
+    "<div class='f s'><select id=sendkey name=sendkey>"
     "<option value=0>Enter</option>"
     "<option value=1>Cmd / Win + Enter</option>"
     "<option value=2>Ctrl + Enter</option>"
     "<option value=3>Shift + Enter</option>"
-    "</select>"
-
-    /* Shown only on the LAN settings page (/config says "lan"). The setup
-     * hotspot is already protected by the password on the device's screen. */
-    "<div id=pinbox style='display:none'>"
-    "<label for=pin>Device PIN</label>"
-    "<input id=pin name=pin inputmode=numeric autocomplete=one-time-code maxlength=6>"
-    "<p class=help>Tap the Wi-Fi button on the device to show it. This browser "
-    "remembers it.</p></div>"
-
-    "<button type=submit id=sb>Save and restart</button></form>"
-    "<form method=POST action=/erase id=ef>"
-    "<button type=submit class=danger>Erase stored credentials</button></form>"
-    "<small>The API key and endpoint are stored unencrypted. Anyone with this board and a USB "
-    "cable can read them. Erase them before lending the device.</small>"
-    /* Filled by the /config fetch below. Which commit built this firmware --
+    "</select><label for=sendkey>Send key</label></div>"
+    "<p class=h>What the device's Send button types.</p>"
+    "<h2><i class=d aria-hidden=true style='background:#FFB030'><svg viewBox='0 0 24 24'>"
+    "<circle cx=12 cy=12 r=8.5 />"
+    "<path class=k d='M12 3.5a8.5 8.5 0 0 1 0 17z'/></svg></i>Display</h2>"
+    /* The values are orient_t's stored integers (2 and 3 are retired; the server
+     * reads them back as 0 and 1). The names are the device's own, from Display,
+     * Rotation. */
+    "<div class='f s'><select id=orient name=orient>"
+    "<option value=0>Upright</option>"
+    "<option value=1>Upside down</option>"
+    "<option value=4>Automatic</option>"
+    "</select><label for=orient>Rotation</label></div>"
+    "<p class=h>Automatic turns the screen to match how the device is held.</p>"
+    "<p class=err id=se role=alert></p>"
+    "<button class=b id=sb>Save and connect</button></form>"
+    "<form id=ef method=POST action=/erase>"
+    "<button class='b x' id=eb>Erase stored credentials</button>"
+    "<p class=err id=ee role=alert></p></form>"
+    "<p class=n>The API key and endpoint are stored unencrypted. Anyone with this device and a USB"
+    " cable can read them. Erase them before you lend it.</p>"
+    "<button type=button class='lk l' id=fp>Forget the PIN on this browser</button>"
+    /* Filled from the stored configuration. Which commit built this firmware:
      * handy when reporting a bug or confirming a flash. */
-    "<small id=fw style='color:#4b555f;margin-top:8px'></small>"
-
+    "<p class=n id=fw></p>"
+    "</div></main>"
     "<script>"
-    "var sel=document.getElementById('netsel'),ssid=document.getElementById('ssid'),"
-    "hint=document.getElementById('hint'),pass=document.getElementById('pass'),"
-    "key=document.getElementById('key'),sc=null;"
-    "function toggle(b,i){b.onclick=function(){var p=i.type==='password';"
-    "i.type=p?'text':'password';b.textContent=p?'Hide':'Show';};}"
-    "toggle(document.getElementById('tp'),pass);"
-    "toggle(document.getElementById('tk'),key);"
+    "var D=document,H=D.documentElement,C=H.classList,lan=C.contains('lan'),PIN='',sc,busy,"
+    "NET='Could not reach the device. Try again.',"
+    "LOCK='Too many wrong PINs. Tap the Wi-Fi button on the device, then enter the PIN again.';"
+    "function $(i){return D.getElementById(i)}"
+    "var ssid=$('ssid'),pi=$('pi'),sb=$('sb'),eb=$('eb'),bx=$('bx').children;"
+    /* The PIN is fixed until replaced on the device, so the browser keeps it.
+     * Storage can be missing or refuse writes (private windows, captive-portal
+     * sheets); the page works without it, the PIN is just asked for every time. */
+    "function got(){try{return localStorage.getItem('taptalk.pin')||''}catch(e){return ''}}"
+    "function put(v){try{v?localStorage.setItem('taptalk.pin',v):localStorage.removeItem('taptalk.pin')}"
+    "catch(e){}}"
+    /* XMLHttpRequest rather than fetch: older captive-portal web views have only
+     * the former. */
+    "function rq(m,u,b,f){var x=new XMLHttpRequest();x.open(m,u);x.timeout=15000;"
+    "if(b)x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');"
+    "x.onreadystatechange=function(){if(x.readyState==4)f(x.status,x.responseText||'')};x.send(b)}"
+    "function js(t){try{return JSON.parse(t)||{}}catch(e){return {}}}"
+    "function tog(b,i){b.onclick=function(){var p=i.type=='password';i.type=p?'text':'password';"
+    "b.textContent=p?'Hide':'Show';b.setAttribute('aria-pressed',p)}}"
+    "tog($('tp'),$('pass'));tog($('tk'),$('key'));"
     /* The stored password is kept only for the stored network, so the "leave
      * blank" offer must appear and disappear as the SSID field changes. */
-    "function ph(){pass.placeholder=(sc&&sc.has_pass&&ssid.value===sc.ssid)?"
-    "'Leave blank to keep the stored password':'';}"
+    "function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}"
     "ssid.oninput=ph;"
-    "sel.onchange=function(){if(sel.value){ssid.value=sel.value;ph();"
-    "pass.focus();}};"
-    "fetch('/scan').then(function(r){return r.json();}).then(function(n){"
-    "sel.innerHTML='';"
-    "var o=document.createElement('option');o.value='';"
+    "function sv(){$('sv').textContent=($('url').value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+"
+    "' \\u00b7 '+$('model').value}"
+    "$('url').oninput=$('model').oninput=sv;"
+    /* Prefill from the stored configuration, so changing one field does not mean
+     * retyping -- or silently resetting -- the others. A fresh device returns
+     * empty strings and the compiled-in defaults above stand. Both selects too,
+     * or saving from a reopened form silently resets them: the layout to US, the
+     * send chord to Enter. */
+    "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
+    "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
+    "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
+    "ph();sv()}"
+    /* A field the browser refuses to submit may sit in the folded service
+     * section: open it. */
+    "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
+    "true);"
+    "function boxes(){var v=pi.value,a=D.activeElement==pi?Math.min(v.length,5):-1;"
+    "for(var i=0;i<6;i++){bx[i].textContent=v.charAt(i);bx[i].className=i==a?'on':''}}"
+    "function gm(t){$('gm').textContent=t;$('pn').className=t?'pin e':'pin'}"
+    /* The device checks the PIN and answers with the settings. This gate only
+     * spares the user a form they could not save: /save and /erase check the PIN
+     * again themselves. A remembered PIN that fails is forgotten at once, so it
+     * costs one of the five tries, not one per visit. */
+    "function unlock(v,quiet){if(busy)return;busy=1;"
+    "rq('POST','/unlock','pin='+v,function(s,r){var j=js(r),n=j.left;busy=0;C.remove('chk');"
+    "pi.value='';boxes();if(s==200){PIN=v;put(v);if(!sc)fill(j);C.add('in');return}"
+    "if(j.error=='pin')put('');gm(s!=403?r||NET:j.error=='locked'?LOCK:quiet?"
+    "'The saved PIN no longer works. Enter the one the device shows.':"
+    "'Wrong PIN.'+(n>0?' '+n+(n>1?' tries':' try')+' left.':''));pi.focus()})}"
+    "pi.oninput=function(){var v=pi.value.replace(/\\D/g,'').slice(0,6);if(v!=pi.value)pi.value=v;"
+    "if(v)gm('');boxes();if(v.length==6)unlock(v)};"
+    /* Keep the caret at the end, where the next digit goes. */
+    "pi.onfocus=pi.onblur=pi.onclick=pi.onkeyup=function(){var n=pi.value.length;"
+    "try{pi.setSelectionRange(n,n)}catch(e){}boxes()};"
+    "$('gf').onsubmit=function(){if(pi.value.length<6){gm('Enter all six digits.');pi.focus()}"
+    "else unlock(pi.value);return false};"
+    /* Sends a form in the background, so a refusal shows next to its button with
+     * nothing typed lost; a success replaces the page with the device's answer.
+     * Without XMLHttpRequest, or if anything here throws, the form goes as a
+     * plain POST. A refused PIN (replaced on the device meanwhile, or locked)
+     * goes back to the PIN step, the form kept as it was. */
+    "function send(f,b,t,idle,err){try{var a=[],e=f.elements,i,x;"
+    "for(i=0;i<e.length;i++){x=e[i];if(x.name&&!x.disabled&&(x.type!='checkbox'||x.checked))"
+    "a.push(encodeURIComponent(x.name)+'='+encodeURIComponent(x.value))}"
+    "if(lan)a.push('pin='+PIN);b.disabled=true;b.textContent=t;err.textContent='';"
+    "rq('POST',f.getAttribute('action'),a.join('&'),function(s,r){"
+    "if(s==200){D.open();D.write(r);D.close();return}"
+    "b.disabled=false;b.textContent=idle;"
+    "if(s==403&&lan){put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);pi.focus()}"
+    "else err.textContent=s?r:NET});return false}catch(z){return true}}"
+    /* Erasing cannot be undone, so it takes a second tap, as Forget does on the
+     * device. */
+    "var arm,EL=eb.textContent;"
+    "$('ef').onsubmit=function(){if(!arm){eb.textContent='Tap again to erase';eb.className='b x warn';"
+    "arm=setTimeout(function(){arm=0;eb.textContent=EL;eb.className='b x'},4000);return false}"
+    "clearTimeout(arm);arm=0;eb.className='b x';return send(this,eb,'Erasing\\u2026',EL,$('ee'))};"
+    "$('fp').onclick=function(){put('');location.reload()};"
+    "if(lan){D.title='TapTalk settings';sb.textContent='Save';"
+    "try{localStorage.length}catch(e){$('gr').hidden=true}"
+    "var p=got();if(/^\\d{6}$/.test(p)){C.add('chk');unlock(p,1)}else pi.focus()}"
+    "else{"
+    /* On the hotspot: the networks found before the hotspot came up, and the
+     * stored settings. */
+    "rq('GET','/scan',null,function(s,r){var n=js(r),sel=$('netsel'),o,i;"
+    "if(!(n.length>0)){$('hint').textContent=s==200?'No networks found nearby. Type the name.':"
+    "'Type the network name.';return}"
+    "o=D.createElement('option');o.value='';o.textContent='Choose a network';sel.appendChild(o);"
     /* textContent, never innerHTML: an SSID is 32 bytes of anything. */
-    "o.textContent=n.length?'Choose a network\\u2026':'No networks found';"
-    "sel.appendChild(o);"
-    "n.forEach(function(a){var e=document.createElement('option');"
-    "e.value=a.s;e.textContent=a.s+(a.p?' \\ud83d\\udd12':'');sel.appendChild(e);});"
-    "hint.textContent=n.length?'Not listed? Type it above.':"
-    "'Scan found nothing. Type the name above.';"
-    "}).catch(function(){sel.innerHTML='<option>Scan unavailable</option>';"
-    "hint.textContent='Type the network name above.';});"
-    /* Prefill from the stored configuration, so changing one field does not
-     * mean retyping -- or silently resetting -- the others. A fresh device
-     * returns empty strings and the compiled-in defaults above stand. */
-    "fetch('/config').then(function(r){return r.json();}).then(function(c){"
-    "sc=c;"
-    "if(c.fw)document.getElementById('fw').textContent='Firmware '+c.fw;"
-    "if(c.ssid)ssid.value=c.ssid;"
-    "if(c.url)document.getElementById('url').value=c.url;"
-    "if(c.model)document.getElementById('model').value=c.model;"
-    "if(c.lang)document.getElementById('lang').value=c.lang;"
-    /* Both selects, or saving from a reopened form silently resets them:
-     * the layout to US, the send chord to Enter. */
-    "if(c.layout)document.getElementById('layout').value=c.layout;"
-    "if(c.sendkey)document.getElementById('sendkey').value=c.sendkey;"
-    "if(c.orient)document.getElementById('orient').value=c.orient;"
-    "if(c.has_key){key.placeholder='Leave blank to keep the stored key';"
-    "document.getElementById('ck').style.display='block';}"
-    /* On the LAN: no network scan (the radio is busy being on the network),
-     * and every change needs the PIN from the device. */
-    "if(c.lan){document.title='TapTalk settings';"
-    "document.querySelector('h1').textContent='TapTalk settings';"
-    "sel.style.display='none';document.getElementById('netl').style.display='none';"
-    "hint.style.display='none';document.getElementById('pinbox').style.display='block';"
-    "document.getElementById('pin').required=true;"
-    "document.getElementById('sb').textContent='Save';}"
-    "ph();"
-    "}).catch(function(){});"
-    /* The PIN is fixed until replaced on the device, so the browser keeps it.
-     * localStorage can be unavailable (private windows); the page works
-     * without it, the field just starts empty. */
-    "var pin=document.getElementById('pin');"
-    "try{var sp=localStorage.getItem('taptalk.pin');if(sp)pin.value=sp;}catch(e){}"
-    "pin.oninput=function(){try{localStorage.setItem('taptalk.pin',pin.value);}catch(e){}};"
-    /* Erase is a separate form; on the LAN it needs the PIN too. */
-    "document.getElementById('ef').onsubmit=function(){if(!sc||!sc.lan)return true;"
-    "var p=document.getElementById('pin');if(!p.value){p.focus();return false;}"
-    "var h=document.createElement('input');h.type='hidden';h.name='pin';h.value=p.value;"
-    "this.appendChild(h);return true;};"
+    "for(i=0;i<n.length;i++){o=D.createElement('option');o.value=n[i].s;"
+    "o.textContent=n[i].s+(n[i].p?' \\ud83d\\udd12':'');sel.appendChild(o)}"
+    "$('nb').hidden=false;sel.onchange=function(){if(sel.value){ssid.value=sel.value;ph();"
+    "$('pass').focus()}}});"
+    "rq('GET','/config',null,function(s,r){if(s==200)fill(js(r))})}"
+    "var SL=sb.textContent;"
+    "$('sf').onsubmit=function(){return send(this,sb,'Saving\\u2026',SL,$('se'))};"
     "</script>";
 
-static const char PAGE_SAVED[] =
-    "<!doctype html><meta charset=utf-8>"
+/* The result pages share this head, sent ahead of each one's own title and
+ * text. The check mark is drawn by the stylesheet: no images, no fonts, since
+ * the phone on the hotspot has no internet. */
+static const char PAGE_MSG_TOP[] =
+    "<!doctype html><html lang=en><meta charset=utf-8>"
     "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Saved</title>"
-    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
-    "color:#e8e8e8}</style>"
-    "<h1>Saved</h1><p>The device is joining your network. "
-    "This access point is going away.</p>";
+    "<style>body{margin:0;padding:72px 24px;background:#000;color:#FFF8EE;text-align:center;"
+    "font:500 17px/1.5 ui-rounded,'SF Pro Rounded','Google Sans Flex','Google Sans',Nunito,"
+    "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}"
+    "main{display:block;max-width:400px;margin:0 auto}"
+    "h1{margin:24px 0 8px;font-size:30px;line-height:1.2}p{margin:0 0 12px;color:#9E9E9E}"
+    "i{display:block;position:relative;width:64px;height:64px;margin:0 auto;border-radius:50%;"
+    "background:#34D399}"
+    "i:after{content:'';position:absolute;left:24px;top:14px;width:12px;height:26px;"
+    "border:solid #022C22;border-width:0 5px 5px 0;transform:rotate(45deg)}"
+    "a{display:block;margin-top:32px;padding:16px;border-radius:28px;background:#2E3034;"
+    "color:#FFF8EE;font-weight:700;text-decoration:none}"
+    "a:focus{outline:2px solid #34D399;outline-offset:2px}</style>";
+
+static const char PAGE_SAVED[] =
+    "<title>Saved</title><main><i></i><h1>Saved</h1>"
+    "<p>The device is joining your network, and this hotspot is going away.</p>"
+    "<p>To change a setting later, tap the Wi-Fi button on the device. It shows the "
+    "settings page's address and its PIN.</p></main>";
 
 static const char PAGE_SAVED_LAN[] =
-    "<!doctype html><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Saved</title>"
-    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
-    "color:#e8e8e8}a{color:#3ddc97}</style>"
-    "<h1>Saved</h1><p>The device is using the new settings now.</p><p><a href=/>Back</a></p>";
+    "<title>Saved</title><main><i></i><h1>Saved</h1>"
+    "<p>The device is using the new settings now.</p><a href=/>Back to settings</a></main>";
 
 static const char PAGE_SAVED_LAN_NET[] =
-    "<!doctype html><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Saved</title>"
-    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
-    "color:#e8e8e8}</style>"
-    "<h1>Saved</h1><p>The device is joining the new Wi-Fi network, so this page will stop "
-    "responding. If it cannot join, tap the Wi-Fi button on the device and start its setup "
-    "hotspot.</p>";
+    "<title>Saved</title><main><i></i><h1>Saved</h1>"
+    "<p>The device is joining the new Wi-Fi network, so this page will stop responding.</p>"
+    "<p>If it cannot join, tap the Wi-Fi button on the device and start its setup "
+    "hotspot.</p></main>";
 
 static const char PAGE_ERASED_LAN[] =
-    "<!doctype html><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Erased</title>"
-    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
-    "color:#e8e8e8}</style>"
-    "<h1>Erased</h1><p>The stored Wi-Fi and API credentials and the Bluetooth pairings are "
-    "gone. The device is opening its setup hotspot; join it to set the device up again.</p>";
+    "<title>Erased</title><main><i></i><h1>Erased</h1>"
+    "<p>The stored Wi-Fi and API credentials and the Bluetooth pairings are gone.</p>"
+    "<p>The device is opening its setup hotspot. Join it to set the device up again.</p></main>";
 
 static const char PAGE_ERASED[] =
-    "<!doctype html><meta charset=utf-8>"
-    "<meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Erased</title>"
-    "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
-    "color:#e8e8e8}</style>"
-    "<h1>Erased</h1><p>The stored Wi-Fi and API credentials are gone. This "
-    "access point stays up so you can set the device up again.</p>";
+    "<title>Erased</title><main><i></i><h1>Erased</h1>"
+    "<p>The stored Wi-Fi and API credentials and the Bluetooth pairings are gone.</p>"
+    "<p>This hotspot stays up, so you can set the device up again.</p>"
+    "<a href=/>Set it up again</a></main>";
 
 /* ------------------------------------------------------------------ scan */
 
@@ -377,12 +528,35 @@ static void scan_networks(void)
 
 /* ------------------------------------------------------------------ http */
 
-static esp_err_t send_html(httpd_req_t *req, const char *html, size_t len)
+/* Every page goes out in pieces straight from flash: a head, then the body.
+ * The page carries a Wi-Fi password field; keep it out of any cache. */
+static esp_err_t send_page(httpd_req_t *req, const char *top, const char *body, ssize_t len)
 {
     httpd_resp_set_type(req, "text/html");
-    /* The page carries a Wi-Fi password field; keep it out of any cache. */
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, html, len);
+    httpd_resp_send_chunk(req, top, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_send_chunk(req, body, len);
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static esp_err_t send_form(httpd_req_t *req)
+{
+    return send_page(req, s_lan ? PAGE_TOP_LAN : PAGE_TOP_AP, PAGE_FORM, sizeof(PAGE_FORM) - 1);
+}
+
+/* A result page: one of the PAGE_SAVED / PAGE_ERASED bodies under the shared head. */
+static esp_err_t send_result(httpd_req_t *req, const char *body)
+{
+    return send_page(req, PAGE_MSG_TOP, body, HTTPD_RESP_USE_STRLEN);
+}
+
+/* A short JSON answer with a status of its own, for the page's script. */
+static void send_json(httpd_req_t *req, const char *status, const char *json)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_sendstr(req, json);
 }
 
 /* Serves the form for every GET, whatever the path. Android probes
@@ -399,8 +573,10 @@ static esp_err_t get_any(httpd_req_t *req)
      * behaviour: iOS marks the network as captive and then waits to be
      * redirected. A 302 to the portal is what actually opens the sheet. */
     if (s_lan) {
-        /* On the home network there is no captive portal to trigger. */
-        return send_html(req, PAGE_FORM, sizeof(PAGE_FORM) - 1);
+        /* On the home network there is no captive portal to trigger. The page
+         * itself is the same for everyone and holds no settings: it asks for
+         * the PIN, and only /unlock hands the settings over. */
+        return send_form(req);
     }
 
     char host[64] = {0};
@@ -414,7 +590,7 @@ static esp_err_t get_any(httpd_req_t *req)
         ESP_LOGD(TAG, "probe for \"%s\" -> 302", host);
         return ESP_OK;
     }
-    return send_html(req, PAGE_FORM, sizeof(PAGE_FORM) - 1);
+    return send_form(req);
 }
 
 /* [{"s":"name","p":1},...] — `p` is protected, i.e. show a padlock.
@@ -466,8 +642,12 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
  * silently reset the rest to compiled-in defaults. Non-secrets only: the
  * Wi-Fi password and API key never leave the device. The page learns just
  * whether they exist, to offer "leave blank to keep". Every value was typed
- * by a user once, so it is escaped like the off-the-air SSIDs in /scan. */
-static esp_err_t get_config(httpd_req_t *req)
+ * by a user once, so it is escaped like the off-the-air SSIDs in /scan.
+ *
+ * Who may have them: anyone on the setup hotspot (its password, shown only on
+ * the device, was the gate), and on the home network whoever sends /unlock
+ * the PIN. */
+static esp_err_t send_config(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -491,6 +671,19 @@ static esp_err_t get_config(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, flags);
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
+}
+
+/* On the home network the settings are not for anyone who can reach the
+ * address: the network name, the endpoint (where your audio goes) and the
+ * layout say more than a stranger needs, and a page from another site could
+ * read them through DNS rebinding. The PIN gets them, from POST /unlock. */
+static esp_err_t get_config(httpd_req_t *req)
+{
+    if (s_lan) {
+        send_json(req, "403 Forbidden", "{\"error\":\"pin\",\"lan\":1}");
+        return ESP_OK;
+    }
+    return send_config(req);
 }
 
 static esp_err_t read_body(httpd_req_t *req, char *buf, size_t cap, size_t *out_len)
@@ -537,17 +730,22 @@ static bool valid_stt_url(const char *url)
 
 /* ------------------------------------------------------------------- PIN
  *
- * Anyone on the home network can load the LAN settings page, so a save there
- * needs the PIN shown on the device's Wi-Fi screen: whoever changes the
- * endpoint (and with it, where your audio goes) must have seen the device.
+ * Anyone on the home network can reach the LAN settings page, so there the
+ * settings are shown, saved and erased only for the PIN on the device's Wi-Fi
+ * screen: whoever reads or changes the endpoint (and with it, where your audio
+ * goes) must have seen the device. The page asks for the PIN first and sends
+ * it to /unlock, which answers with the settings; /save and /erase check it
+ * again on every request, so the page's own gate is a convenience and never
+ * the protection.
  *
  * The PIN is drawn once and kept in NVS, so it survives restarts and a browser
  * can remember it. "Erase stored credentials" wipes it with everything else,
- * and the sheet's "New PIN" button replaces it. PIN_MAX_FAILS wrong guesses
- * lock saving until the sheet is next opened on the device, which bounds
- * guessing at five tries per visit to the device. Only the device creates or
- * replaces the PIN; the web server only reads it, so the two never race to
- * write one. */
+ * and the sheet's "New PIN" button replaces it. PIN_MAX_FAILS wrong guesses,
+ * counted together across /unlock, /save and /erase, lock all three until the
+ * sheet is next opened on the device, which bounds guessing at five tries per
+ * visit to the device. A right PIN does not reset the count. Only the device
+ * creates or replaces the PIN; the web server only reads it, so the two never
+ * race to write one. */
 #define PIN_LEN       6
 #define PIN_MAX_FAILS 5
 
@@ -598,14 +796,27 @@ void provisioning_new_pin(char *out, size_t cap)
     snprintf(out, cap, "%s", pin);
 }
 
-/* Constant time over the PIN's digits, so response timing says nothing. */
-static bool pin_matches(const char *given, bool *locked)
+typedef enum { PIN_OK, PIN_WRONG, PIN_LOCKED } pin_verdict_t;
+
+/* What a refused PIN is told, on every endpoint. The page shows these as they
+ * are, so they say what to do on the device. */
+static const char MSG_PIN_WRONG[]  = "Wrong PIN. Tap the Wi-Fi button on the device to see it.";
+static const char MSG_PIN_LOCKED[] = "Too many wrong PINs. Tap the Wi-Fi button on the device, "
+                                     "then enter the PIN again.";
+
+/* Constant time over the PIN's digits, so response timing says nothing. A
+ * wrong guess counts toward the lock whichever endpoint it came to; *left is
+ * then how many more may follow before it locks. A guess while locked is not
+ * compared at all, so it neither counts nor can succeed. */
+static pin_verdict_t pin_try(const char *given, int *left)
 {
     char pin[PIN_LEN + 1];
+    bool locked;
     taskENTER_CRITICAL(&s_pin_lock);
     memcpy(pin, s_pin, sizeof(pin));
-    *locked = s_pin_locked;
+    locked = s_pin_locked;
     taskEXIT_CRITICAL(&s_pin_lock);
+    *left = 0;
 
     if (pin[0] == '\0') {
         /* Not cached since boot: read what the device stored. If it never
@@ -621,7 +832,7 @@ static bool pin_matches(const char *given, bool *locked)
         }
     }
 
-    bool ok = !*locked && pin[0] != '\0' && strlen(given) == PIN_LEN;
+    bool ok = !locked && pin[0] != '\0' && strlen(given) == PIN_LEN;
     if (ok) {
         unsigned diff = 0;
         for (int i = 0; i < PIN_LEN; i++) {
@@ -629,35 +840,80 @@ static bool pin_matches(const char *given, bool *locked)
         }
         ok = diff == 0;
     }
+    if (ok) {
+        return PIN_OK;
+    }
 
-    if (!ok && !*locked) {
+    if (!locked) {
         taskENTER_CRITICAL(&s_pin_lock);
         if (++s_pin_fails >= PIN_MAX_FAILS) {
             s_pin_locked = true;
         }
-        *locked = s_pin_locked;
+        locked = s_pin_locked;
+        *left  = locked ? 0 : PIN_MAX_FAILS - s_pin_fails;
         taskEXIT_CRITICAL(&s_pin_lock);
     }
-    return ok;
+    return locked ? PIN_LOCKED : PIN_WRONG;
 }
 
-/* On failure, answers the request itself (403) and returns false. */
-static bool pin_check(httpd_req_t *req, const char *body, size_t len)
+/* The "pin" field of a form body, checked. Anything but six characters (or no
+ * field at all) is a wrong guess like any other. */
+static pin_verdict_t pin_from_body(const char *body, size_t len, int *left)
 {
     char given[PIN_LEN + 2] = {0};
     if (form_get(body, len, "pin", given, sizeof(given)) <= 0) {
         given[0] = '\0';
     }
-    bool locked = false;
-    if (pin_matches(given, &locked)) {
+    return pin_try(given, left);
+}
+
+/* For /save and /erase. On failure, answers the request itself (403, the
+ * message as plain text) and returns false. */
+static bool pin_check(httpd_req_t *req, const char *body, size_t len)
+{
+    int left = 0;
+    const pin_verdict_t v = pin_from_body(body, len, &left);
+    if (v == PIN_OK) {
         return true;
     }
-    ESP_LOGW(TAG, "settings change refused: %s", locked ? "locked after wrong PINs" : "wrong PIN");
-    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-                        locked ? "Too many wrong PINs. Tap the Wi-Fi button on the device to "
-                                 "unlock saving, then try again."
-                               : "Wrong PIN. Tap the Wi-Fi button on the device to see it.");
+    ESP_LOGW(TAG, "settings change refused: %s",
+             v == PIN_LOCKED ? "locked after wrong PINs" : "wrong PIN");
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, v == PIN_LOCKED ? MSG_PIN_LOCKED : MSG_PIN_WRONG);
     return false;
+}
+
+/* POST /unlock, body "pin=NNNNNN": the page's PIN step. The right PIN gets the
+ * settings (the same JSON as /config on the hotspot); a wrong one gets 403
+ * {"error":"pin","left":N}, and once locked, 403 {"error":"locked"}. The PIN
+ * travels in the body, never in a URL, and nothing here may be cached. On the
+ * setup hotspot there is no PIN, so this is simply /config. */
+static esp_err_t post_unlock(httpd_req_t *req)
+{
+    if (!s_lan) {
+        return send_config(req);
+    }
+    static char body[64]; /* "pin=123456" and room to spare; httpd runs one handler at a time */
+    size_t len = 0;
+    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
+        return ESP_OK;
+    }
+    int left = 0;
+    const pin_verdict_t v = pin_from_body(body, len, &left);
+    memset(body, 0, sizeof(body));
+    if (v == PIN_OK) {
+        ESP_LOGI(TAG, "settings page unlocked");
+        return send_config(req);
+    }
+    ESP_LOGW(TAG, "unlock refused: %s", v == PIN_LOCKED ? "locked after wrong PINs" : "wrong PIN");
+    if (v == PIN_LOCKED) {
+        send_json(req, "403 Forbidden", "{\"error\":\"locked\"}");
+    } else {
+        char json[40];
+        snprintf(json, sizeof(json), "{\"error\":\"pin\",\"left\":%d}", left);
+        send_json(req, "403 Forbidden", json);
+    }
+    return ESP_OK;
 }
 
 static esp_err_t post_save(httpd_req_t *req)
@@ -670,7 +926,7 @@ static esp_err_t post_save(httpd_req_t *req)
     static app_config_t cfg;
     size_t len = 0;
     if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
         return ESP_OK;
     }
 
@@ -717,27 +973,44 @@ static esp_err_t post_save(httpd_req_t *req)
         cfg.orientation = config_orient_from_int(atoi(orbuf));
     }
 
-    if (nssid <= 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Wi-Fi network is required");
-        return ESP_OK;
+    /* The page shows a refusal next to its Save button, so it says which
+     * field. FORMDEC_BAD is in practice a value over its limit (a browser
+     * escapes properly), and an SSID can be over 32 bytes in fewer than 32
+     * characters, so it must not be reported as a missing one.
+     *
+     * The layout: absent (an old cached form) or empty means the default;
+     * anything else must name a layout this firmware ships. Storing an unknown
+     * token would only surface as silently wrong typing much later.
+     * tools/preview_portal.py answers with the same words; change both. */
+    const char *refused = NULL;
+    if (nssid == FORMDEC_BAD) {
+        refused = "The network name is too long.";
+    } else if (npass == FORMDEC_BAD) {
+        refused = "The Wi-Fi password is too long.";
+    } else if (nkey == FORMDEC_BAD) {
+        refused = "The API key is too long.";
+    } else if (nurl == FORMDEC_BAD) {
+        refused = "The endpoint is too long.";
+    } else if (nmodel == FORMDEC_BAD) {
+        refused = "The model name is too long.";
+    } else if (nlang == FORMDEC_BAD) {
+        refused = "The language code is too long.";
+    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD) {
+        refused = "The form arrived malformed.";
+    } else if (nssid <= 0) {
+        refused = "Enter the name of the Wi-Fi network.";
+    } else if (nurl <= 0 || !valid_stt_url(cfg.stt_url)) {
+        refused = "The endpoint must be an http:// or https:// address, with no spaces or @.";
+    } else if (nmodel <= 0 || !printable_ascii(cfg.stt_model)) {
+        refused = "Enter a model name, with no spaces.";
+    } else if (!printable_ascii(cfg.stt_language)) {
+        refused = "The language code must have no spaces, as in en or pt.";
+    } else if (cfg.kbd_layout[0] != '\0' && keymap_by_name(cfg.kbd_layout) == NULL) {
+        refused = "This firmware does not have that keyboard layout.";
     }
-    if (npass == FORMDEC_BAD || nkey == FORMDEC_BAD || nurl == FORMDEC_BAD ||
-        nmodel == FORMDEC_BAD || nlang == FORMDEC_BAD || nlayout == FORMDEC_BAD ||
-        nclear == FORMDEC_BAD) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "value too long or malformed");
-        return ESP_OK;
-    }
-    if (nurl <= 0 || nmodel <= 0 || !valid_stt_url(cfg.stt_url) ||
-        !printable_ascii(cfg.stt_model) || !printable_ascii(cfg.stt_language)) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "enter an HTTP(S) endpoint and a valid model name");
-        return ESP_OK;
-    }
-    /* Absent (an old cached form) or empty means the default; anything else
-     * must name a layout this firmware ships. Storing an unknown token would
-     * only surface as silently wrong typing much later. */
-    if (cfg.kbd_layout[0] != '\0' && keymap_by_name(cfg.kbd_layout) == NULL) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "unknown keyboard layout");
+    if (refused != NULL) {
+        memset(&cfg, 0, sizeof(cfg)); /* it holds both secrets */
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, refused);
         return ESP_OK;
     }
 
@@ -763,16 +1036,17 @@ static esp_err_t post_save(httpd_req_t *req)
 
     if (config_save(&cfg) != ESP_OK) {
         memset(&cfg, 0, sizeof(cfg));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "could not save");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "The device could not store the settings. Try again.");
         return ESP_OK;
     }
     memset(&cfg, 0, sizeof(cfg));
 
     if (s_lan) {
         if (wifi_changed) {
-            send_html(req, PAGE_SAVED_LAN_NET, sizeof(PAGE_SAVED_LAN_NET) - 1);
+            send_result(req, PAGE_SAVED_LAN_NET);
         } else {
-            send_html(req, PAGE_SAVED_LAN, sizeof(PAGE_SAVED_LAN) - 1);
+            send_result(req, PAGE_SAVED_LAN);
         }
         vTaskDelay(pdMS_TO_TICKS(500));
         app_sm_post(wifi_changed ? EV_NET_CHANGED : EV_SETTINGS_CHANGED);
@@ -780,7 +1054,7 @@ static esp_err_t post_save(httpd_req_t *req)
         return ESP_OK;
     }
 
-    send_html(req, PAGE_SAVED, sizeof(PAGE_SAVED) - 1);
+    send_result(req, PAGE_SAVED);
 
     /* Let the response drain before the radio goes away. */
     vTaskDelay(pdMS_TO_TICKS(500));
@@ -794,16 +1068,18 @@ static esp_err_t post_erase(httpd_req_t *req)
         static char body[64];
         size_t len = 0;
         if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body");
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
             return ESP_OK;
         }
-        if (!pin_check(req, body, len)) {
+        const bool ok = pin_check(req, body, len);
+        memset(body, 0, sizeof(body));
+        if (!ok) {
             return ESP_OK;
         }
         config_erase();
         ble_kbd_forget_all();
         pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
-        send_html(req, PAGE_ERASED_LAN, sizeof(PAGE_ERASED_LAN) - 1);
+        send_result(req, PAGE_ERASED_LAN);
         vTaskDelay(pdMS_TO_TICKS(500));
         /* Unprovisioned now: the hotspot is the only way back. */
         app_sm_post(EV_ENTER_SETUP);
@@ -816,7 +1092,7 @@ static esp_err_t post_erase(httpd_req_t *req)
     /* If setup was entered from a working device its screen offers Back; there
      * is no network to go back to any more. */
     ui_show_setup(&s_info, false);
-    send_html(req, PAGE_ERASED, sizeof(PAGE_ERASED) - 1);
+    send_result(req, PAGE_ERASED);
     /* Stay in setup: an erased device is unprovisioned, which is exactly what
      * the portal is for. Posting EV_PROVISIONED here would try to associate
      * with the credentials we just wiped and fall into the error state. The AP
@@ -829,7 +1105,7 @@ static esp_err_t post_erase(httpd_req_t *req)
 static esp_err_t start_http_server(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 6;
+    cfg.max_uri_handlers = 6; /* exactly the six registered below */
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
     /* The default 4 KB is not enough for post_save with MAX_BODY at 2.3 KB and
@@ -845,13 +1121,15 @@ static esp_err_t start_http_server(void)
 
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &cfg), TAG, "httpd");
 
-    const httpd_uri_t save  = {.uri = "/save", .method = HTTP_POST, .handler = post_save};
-    const httpd_uri_t erase = {.uri = "/erase", .method = HTTP_POST, .handler = post_erase};
-    const httpd_uri_t scan  = {.uri = "/scan", .method = HTTP_GET, .handler = get_scan};
-    const httpd_uri_t conf  = {.uri = "/config", .method = HTTP_GET, .handler = get_config};
-    const httpd_uri_t any   = {.uri = "/*", .method = HTTP_GET, .handler = get_any};
+    const httpd_uri_t save   = {.uri = "/save", .method = HTTP_POST, .handler = post_save};
+    const httpd_uri_t erase  = {.uri = "/erase", .method = HTTP_POST, .handler = post_erase};
+    const httpd_uri_t unlock = {.uri = "/unlock", .method = HTTP_POST, .handler = post_unlock};
+    const httpd_uri_t scan   = {.uri = "/scan", .method = HTTP_GET, .handler = get_scan};
+    const httpd_uri_t conf   = {.uri = "/config", .method = HTTP_GET, .handler = get_config};
+    const httpd_uri_t any    = {.uri = "/*", .method = HTTP_GET, .handler = get_any};
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &save), TAG, "uri save");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &erase), TAG, "uri erase");
+    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &unlock), TAG, "uri unlock");
     /* Registered before the wildcard handler: matching runs in registration
      * order, and the catch-all would happily swallow "/scan" and "/config". */
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &scan), TAG, "uri scan");

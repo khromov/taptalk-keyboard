@@ -61,7 +61,9 @@ password, endpoint, and API key cross that link.
   saying whether a password and a key exist. The stored Wi-Fi
   password and API key are never sent to the browser. Leaving those fields
   blank keeps the stored values: the password only while the SSID is
-  unchanged, the key until the "Forget the stored API key" box is ticked.
+  unchanged, the key until "Forget the stored key" is switched on. On the
+  hotspot the hotspot's password is the only gate; on your own network the
+  same settings need the PIN (below).
 
 ### What the portal parses
 
@@ -81,16 +83,30 @@ for reasons nobody can see.
 ## The settings page on your network
 
 Once the device has joined your Wi-Fi, the same page is served at its address,
-over plain HTTP, to anything on the network. Loading it and reading the
-non-secrets above needs nothing. **Saving or erasing needs a six-digit PIN**
-that only the device shows: tap the Wi-Fi button on its main screen (or
-Settings → Wi-Fi).
+over plain HTTP, to anything on the network. Without the PIN, a visitor gets
+the page itself, which is the same for every device and holds no settings, and
+a step that asks for the PIN. **Seeing the settings, saving and erasing all
+need a six-digit PIN** that only the device shows: tap the Wi-Fi button on its
+main screen (or Settings → Wi-Fi).
 
+- The page sends the PIN to `POST /unlock`, which answers with the non-secret
+  settings above (403 for a wrong PIN). `GET /config`, which serves them on the
+  setup hotspot, answers 403 on your network. The PIN travels in a request
+  body, never in a URL, and no answer may be cached.
+- The PIN step in the page is a convenience, not the protection: `/save` and
+  `/erase` check the PIN themselves on every request.
 - The PIN is drawn from the hardware RNG and kept in NVS, so it survives
-  restarts and a browser can remember it. **New PIN** on the same screen
-  replaces it; erasing the device removes it.
-- Five wrong PINs lock saving until someone opens that Wi-Fi screen on the
-  device again, which bounds guessing at five tries per visit to the device.
+  restarts. **New PIN** on the same screen replaces it; erasing the device
+  removes it.
+- Five wrong PINs, counted together across `/unlock`, `/save` and `/erase`,
+  lock all three until someone opens that Wi-Fi screen on the device again,
+  which bounds guessing at five tries per visit to the device. A right PIN does
+  not reset the count.
+- The browser keeps the PIN in its local storage for the device's address, so
+  the next visit goes straight in. A remembered PIN that has since been
+  replaced costs one of the five tries, and the page then forgets it. **Forget
+  the PIN on this browser**, at the bottom of the page, removes it: use it on a
+  shared computer.
 - The page is plain HTTP. On the LAN, the PIN and anything typed into the form
   (a new Wi-Fi password, a new API key) cross the network unencrypted. Change
   the key from the setup hotspot (Settings → Wi-Fi → **Setup hotspot**) if you
@@ -130,7 +146,7 @@ both the Wi-Fi password and the key in plaintext.
 
 | Attacker | Outcome |
 |---|---|
-| On your Wi-Fi network | Can read the non-secret settings. Cannot read the key or the Wi-Fi password: the page never sends them. Cannot change anything without the PIN from the device's screen. Can see what a save sends, since the page is plain HTTP. |
+| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout) or change anything, and gets five guesses per visit to the device. Cannot read the key or the Wi-Fi password even with the PIN: the page never sends them. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |

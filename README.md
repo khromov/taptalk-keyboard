@@ -78,20 +78,23 @@ it raises its own Wi-Fi network and shows a QR code.
 
 1. Scan the QR code, or join `TapTalk-XXXX` with the eight-digit password on
    screen. That password is regenerated from the hardware RNG every boot.
-2. A setup page opens by itself. Enter your Wi-Fi, transcription endpoint,
-   model, the keyboard layout your computer is set to, and (if required) an
-   API key.
+2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
+   type its name), paste an API key if your service needs one, and choose the
+   keyboard layout your computer is set to. The endpoint, model and language
+   are under **Service**, set to OpenAI's by default.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
 Once it is on your network, the same settings page is served at the device's
 address. Tap the **Wi-Fi** button on the main screen to see that address and
-the six-digit **PIN** that saving needs. The PIN stays the same across
-restarts, so your browser can remember it, and **New PIN** on that screen
-replaces it. **Setup hotspot** brings back the setup network above; while the
-device has a network to return to, the setup screen has a **Back** button.
-Erasing your details also erases the PIN, the device's own preferences and any
-Bluetooth pairings.
+the six-digit **PIN**. The page asks for the PIN before it shows any settings,
+and the device checks it again on every save and erase; five wrong PINs lock
+the page until you open that Wi-Fi screen again. The PIN stays the same across
+restarts, so your browser remembers it and goes straight in next time, and
+**New PIN** on that screen replaces it. **Setup hotspot** brings back the setup
+network above; while the device has a network to return to, the setup screen
+has a **Back** button. Erasing your details also erases the PIN, the device's
+own preferences and any Bluetooth pairings.
 
 ## Using it
 
@@ -167,7 +170,7 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
-| Settings page on the LAN, PIN-protected | ✅ on hardware |
+| Settings page on the LAN, PIN-protected | ✅ on hardware; the PIN-first page: hardware validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
@@ -292,6 +295,16 @@ The shipping build accepts no console input. Its console is a CDC interface of
 the keyboard itself, so any computer it is plugged into could otherwise drive
 the screen and read it, PIN included.
 
+### The settings page
+
+The page is a set of C string literals in `main/provisioning.c`.
+`tools/preview_portal.py` serves it on the computer from a mock device, in both
+of the ways the device serves it, with no board and no build:
+
+```sh
+python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)
+```
+
 ### Fonts and icons
 
 `tools/ui_assets.sh` regenerates `main/ui/src/halo_assets.{h,cpp}` from
@@ -347,7 +360,8 @@ test/host/         Makefile + a C compiler; no cmake needed
 tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
-                   keymap table), gen_keymap_mac.py
+                   keymap table), gen_keymap_mac.py, preview_portal.py (the
+                   settings page from a mock device)
 sdkconfig.bringup  the bring-up build's overrides
 web/               the installer page, published to GitHub Pages
 ```

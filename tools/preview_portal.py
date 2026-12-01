@@ -1,21 +1,56 @@
 #!/usr/bin/env python3
-"""Serve the device's setup page on a laptop, so it can be reviewed and tested
-without flashing a board.
+"""Serve the device's settings page on a computer, so it can be reviewed and
+tested without flashing a board.
 
-The page lives as a C string literal in main/provisioning.c. This extracts it,
-decodes the C escapes, and serves it with a mock /scan that includes the kind
-of SSIDs a hostile neighbour would broadcast.
+The page lives as C string literals in main/provisioning.c. This extracts them,
+decodes the C escapes, assembles them the way the firmware sends them, and
+answers the page's requests from a mock device. Both of the device's modes run
+at once:
 
-    python3 tools/preview_portal.py       # http://127.0.0.1:4174
+    python3 tools/preview_portal.py               # hotspot :4174, home network :4175
+    python3 tools/preview_portal.py --delay 600   # slow answers, to see the waits
+    python3 tools/preview_portal.py --pin 123456  # a known PIN, for scripted tests
+
+  http://127.0.0.1:4174  the setup hotspot: no PIN, a mock /scan that includes
+                         the kind of SSIDs a hostile neighbour would broadcast.
+                         Starts as a fresh device; a save there is remembered.
+  http://127.0.0.1:4175  the home network: the PIN step first, then the
+                         settings of an already set-up device. The PIN is
+                         printed at start; five wrong ones lock the page, as on
+                         the device.
+
+The mock answers as provisioning.c does: the same status codes, the same JSON,
+the same refusal texts (the PIN's read from the C file, post_save's copied into
+save() below: change both together), the same field limits (read from
+config_store.h) and the same "leave it blank to keep" rules. What it does not
+do is the captive-portal redirect, the radio, or anything after a save. What
+the device's own screen would do is a request away (GET or POST works, so a
+browser tab can do it):
+
+  /__device/wifi     open the device's Wi-Fi screen: shows the PIN (drawing
+                     one if there is none) and lifts a lock
+  /__device/new-pin  the screen's "New PIN" button (?pin=NNNNNN picks it)
+  /__reset           both mock devices back to how they started
+
+Checking a change by hand, on the home-network page: a wrong PIN says how
+many tries are left; the fifth locks it, and the right PIN is then refused too
+until /__device/wifi; a remembered PIN goes straight in; /__device/new-pin and
+then Save goes back to the PIN step with the form kept.
 """
+import argparse
 import json
+import random
 import re
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote_to_bytes
 
-SRC = Path(__file__).resolve().parent.parent / "main" / "provisioning.c"
-PORT = 4174
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "main" / "provisioning.c"
+CAPS = ROOT / "main" / "config_store.h"
 
 # What the device would send after json_escape(). The first two are the reason
 # the page must use textContent and never innerHTML.
@@ -27,10 +62,19 @@ MOCK_SCAN = [
     {"s": "openguest", "p": 0},
 ]
 
+FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
+         "layout": "", "sendkey": 0, "orient": 0}
+SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
+          "url": "https://api.openai.com/v1/audio/transcriptions",
+          "model": "gpt-4o-mini-transcribe", "lang": "", "layout": "se-mac",
+          "sendkey": 1, "orient": 4}
+
+
+# ---------------------------------------------------------------- the C file
 
 def decode_c_escapes(s: str) -> bytes:
     out, i = bytearray(), 0
-    simple = {"n": 10, "t": 9, "r": 13, '"': 34, "\\": 92, "'": 39, "0": 0}
+    simple = {"n": 10, "t": 9, "r": 13, '"': 34, "\\": 92, "'": 39, "0": 0, "?": 63}
     while i < len(s):
         c = s[i]
         if c != "\\":
@@ -39,51 +83,316 @@ def decode_c_escapes(s: str) -> bytes:
             continue
         nxt = s[i + 1]
         if nxt == "x":
+            # The file closes the literal after an escape followed by a hex
+            # digit, so every \x here has exactly two.
             out.append(int(s[i + 2:i + 4], 16))
             i += 4
         elif nxt in simple:
             out.append(simple[nxt])
             i += 2
         else:
-            # e.g. … inside the JS: C leaves the backslash for JS to read.
             out += c.encode()
             i += 1
     return bytes(out)
 
 
 def extract(name: str) -> str:
+    """The value of `static const char name[] = "..." "...";`, comments and all."""
     src = SRC.read_text()
-    m = re.search(rf"static const char {name}\[\]\s*=(.*?);\s*\n", src, re.S)
+    tok = r'(?:\s|/\*.*?\*/|"(?:[^"\\\n]|\\.)*")'
+    m = re.search(rf"static const char {name}\[\]\s*=({tok}+);", src, re.S)
     if not m:
         sys.exit(f"could not find {name} in {SRC}")
-    body = re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)  # drop C comments
-    parts = re.findall(r'"((?:[^"\\]|\\.)*)"', body)
-    if not parts:
-        sys.exit(f"{name} has no string literals")
+    parts = [t.group(1) for t in re.finditer(r'/\*.*?\*/|"((?:[^"\\\n]|\\.)*)"', m.group(1), re.S)
+             if t.group(1) is not None]
     return b"".join(decode_c_escapes(p) for p in parts).decode("utf-8")
 
 
+def define(path: Path, name: str) -> int:
+    m = re.search(rf"#define\s+{name}\s+(\d+)", path.read_text())
+    if not m:
+        sys.exit(f"could not find {name} in {path}")
+    return int(m.group(1))
+
+
+MAX_BODY = define(SRC, "MAX_BODY")
+PIN_MAX_FAILS = define(SRC, "PIN_MAX_FAILS")
+# Each field's buffer in app_config_t, terminator included, as form_get sees it.
+FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONFIG_PASS_CAP"),
+             "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
+             "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
+             "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "sendkey": 8,
+             "orient": 8, "pin": 8}
+
+
+def page(mode: str) -> bytes:
+    return (extract("PAGE_TOP_LAN" if mode == "lan" else "PAGE_TOP_AP") + extract("PAGE_FORM")).encode()
+
+
+def result(name: str) -> bytes:
+    return (extract("PAGE_MSG_TOP") + extract(name)).encode()
+
+
+def layouts() -> set:
+    return set(re.findall(r"<option value=([\w-]+)>", extract("PAGE_FORM").split("id=layout")[1].split("</select>")[0]))
+
+
+# ---------------------------------------------------------------- the device
+
+def form_get(body: bytes, name: str):
+    """core/formdec.c: the first whole-key match, '+' and %XX decoded. Returns
+    the value, None when absent, or False when malformed or too long."""
+    for pair in body.split(b"&"):
+        k, eq, v = pair.partition(b"=")
+        if eq and k == name.encode():
+            if re.search(rb"%(?![0-9A-Fa-f]{2})", v):
+                return False
+            raw = unquote_to_bytes(v.replace(b"+", b" "))
+            if len(raw) + 1 > FIELD_CAP.get(name, 8):
+                return False
+            return raw.decode("latin-1")
+    return None
+
+
+def printable(s: str) -> bool:
+    return all(0x21 <= ord(c) <= 0x7E for c in s)
+
+
+def new_pin() -> str:
+    return "".join(random.choice("0123456789") for _ in range(6))
+
+
+FIXED_PIN = ""  # --pin: the PIN at start and after /__reset
+
+
+class Device:
+    def __init__(self, mode: str):
+        self.mode = mode
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.cfg = dict(SET_UP if self.mode == "lan" else FRESH)
+        self.pin = FIXED_PIN or new_pin()
+        self.fails, self.locked = 0, False
+
+    def config_json(self) -> bytes:
+        c = self.cfg
+        return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
+                           "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
+                           "orient": c["orient"], "has_pass": int(bool(c["pass"])),
+                           "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan")},
+                          separators=(",", ":")).encode()
+
+    def try_pin(self, given) -> tuple:
+        """pin_try(): ("ok"|"wrong"|"locked", tries left)."""
+        if self.locked:
+            return "locked", 0
+        if self.pin and given == self.pin:
+            return "ok", 0
+        self.fails += 1
+        self.locked = self.fails >= PIN_MAX_FAILS
+        return ("locked", 0) if self.locked else ("wrong", PIN_MAX_FAILS - self.fails)
+
+
+DEVICES = {}
+
+
+def say(msg: str) -> None:
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, body: bytes, ctype: str) -> None:
-        self.send_response(200)
+    dev: Device = None
+    delay = 0.0
+
+    def _send(self, status: int, body: bytes, ctype: str) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        if self.path.startswith("/scan"):
-            self._send(json.dumps(MOCK_SCAN).encode(), "application/json")
+    def html(self, body: bytes, status: int = 200) -> None:
+        self._send(status, body, "text/html; charset=utf-8")
+
+    def text(self, status: int, msg: str) -> None:
+        # httpd_resp_send_err(): the message alone, labelled text/html.
+        self._send(status, msg.encode(), "text/html")
+
+    def json(self, status: int, body: bytes) -> None:
+        self._send(status, body, "application/json")
+
+    def body(self, cap: int):
+        """read_body(): None for an empty body or one of `cap` bytes or more."""
+        n = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(n) if n else b""
+        return data if 0 < n < cap else None
+
+    def device_hook(self) -> bool:
+        if not self.path.startswith("/__"):
+            return False
+        d = self.dev
+        if self.path.startswith("/__reset"):
+            for dev in DEVICES.values():
+                with dev.lock:
+                    dev.reset()
+            msg = "both mock devices reset; LAN PIN " + DEVICES["lan"].pin
+        elif self.path.startswith("/__device/wifi"):
+            with d.lock:  # provisioning_pin()
+                d.pin = d.pin or new_pin()
+                d.fails, d.locked = 0, False
+            msg = f"Wi-Fi screen opened: PIN {d.pin}, lock lifted"
+        elif self.path.startswith("/__device/new-pin"):
+            chosen = re.search(r"[?&]pin=(\d{6})\b", self.path)
+            with d.lock:  # provisioning_new_pin()
+                d.pin = chosen.group(1) if chosen else new_pin()
+                d.fails, d.locked = 0, False
+            msg = f"New PIN: {d.pin}"
         else:
-            self._send(extract("PAGE_FORM").encode(), "text/html; charset=utf-8")
+            self.text(404, "no such hook")
+            return True
+        say(f"[{d.mode}] {msg}")
+        self._send(200, (msg + "\n").encode(), "text/plain; charset=utf-8")
+        return True
+
+    def do_GET(self):
+        if self.device_hook():
+            return
+        d = self.dev
+        if self.path.startswith("/scan"):
+            time.sleep(self.delay)
+            self.json(200, json.dumps(MOCK_SCAN if d.mode == "ap" else []).encode())
+        elif self.path.startswith("/config"):
+            time.sleep(self.delay)
+            if d.mode == "lan":
+                self.json(403, b'{"error":"pin","lan":1}')
+            else:
+                self.json(200, d.config_json())
+        else:
+            self.html(page(d.mode))
 
     def do_POST(self):
-        self._send(extract("PAGE_SAVED").encode(), "text/html; charset=utf-8")
+        if self.device_hook():
+            return
+        time.sleep(self.delay)
+        d = self.dev
+        path = self.path.split("?")[0]
+        if path not in ("/unlock", "/save", "/erase"):
+            self.text(405, "Specified method is invalid for this resource")
+            return
+        # /save reads into MAX_BODY; /unlock and /erase into 64 bytes.
+        data = self.body(MAX_BODY if path == "/save" else 64)
+        with d.lock:
+            if path == "/unlock":
+                return self.unlock(d, data)
+            if d.mode == "ap" and path == "/erase":
+                d.cfg = dict(FRESH)
+                say("[ap] erased")
+                return self.html(result("PAGE_ERASED"))
+            if data is None:
+                return self.text(400, "The form arrived empty or too large.")
+            if d.mode == "lan":
+                verdict, _ = d.try_pin(form_get(data, "pin") or "")
+                if verdict != "ok":
+                    say(f"[lan] {path} refused: {verdict} PIN ({d.fails} wrong so far)")
+                    return self.text(403, extract("MSG_PIN_LOCKED" if verdict == "locked" else "MSG_PIN_WRONG"))
+            if path == "/erase":
+                d.cfg = dict(FRESH)
+                d.pin = ""
+                say("[lan] erased; the device would now open its setup hotspot")
+                return self.html(result("PAGE_ERASED_LAN"))
+            return self.save(d, data)
+
+    def unlock(self, d: Device, data):
+        if d.mode == "ap":
+            return self.json(200, d.config_json())
+        if data is None:
+            return self.text(400, "The form arrived empty or too large.")
+        verdict, left = d.try_pin(form_get(data, "pin") or "")
+        say(f"[lan] /unlock: {verdict}" + (f", {left} left" if verdict == "wrong" else ""))
+        if verdict == "ok":
+            return self.json(200, d.config_json())
+        if verdict == "locked":
+            return self.json(403, b'{"error":"locked"}')
+        return self.json(403, b'{"error":"pin","left":%d}' % left)
+
+    def save(self, d: Device, data: bytes):
+        """post_save(): the same checks, in the same order, with the same words."""
+        f = {k: form_get(data, k) for k in FIELD_CAP}
+        too_long = [("ssid", "The network name is too long."),
+                    ("pass", "The Wi-Fi password is too long."),
+                    ("key", "The API key is too long."), ("url", "The endpoint is too long."),
+                    ("model", "The model name is too long."),
+                    ("lang", "The language code is too long."),
+                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed.")]
+        for k, msg in too_long:
+            if f[k] is False:
+                return self.text(400, msg)
+        url, model, lang = f["url"] or "", f["model"] or "", f["lang"] or ""
+        if not f["ssid"]:
+            return self.text(400, "Enter the name of the Wi-Fi network.")
+        if not url or not printable(url) or "@" in url or not url.startswith(("https://", "http://")):
+            return self.text(400, "The endpoint must be an http:// or https:// address, with no spaces or @.")
+        if not model or not printable(model):
+            return self.text(400, "Enter a model name, with no spaces.")
+        if not printable(lang):
+            return self.text(400, "The language code must have no spaces, as in en or pt.")
+        if f["layout"] and f["layout"] not in layouts():
+            return self.text(400, "This firmware does not have that keyboard layout.")
+        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "")
+        try:
+            sk = int(f["sendkey"] or 0)
+            new["sendkey"] = sk if 0 <= sk < 4 else 0
+        except ValueError:
+            pass
+        try:
+            o = int(f["orient"] or 0)
+            new["orient"] = {2: 0, 3: 1}.get(o, o if o in (0, 1, 4) else 0)
+        except ValueError:
+            pass
+        old = d.cfg
+        new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] else "")
+        new["key"] = f["key"] or ("" if f["clearkey"] else old["key"])
+        changed = new["ssid"] != old["ssid"] or new["pass"] != old["pass"]
+        d.cfg = new
+        shown = {k: ("•" * len(v) if k in ("pass", "key") and v else v) for k, v in new.items()}
+        say(f"[{d.mode}] saved {shown}")
+        if d.mode == "ap":
+            return self.html(result("PAGE_SAVED"))
+        return self.html(result("PAGE_SAVED_LAN_NET" if changed else "PAGE_SAVED_LAN"))
 
     def log_message(self, *a):
         pass
 
 
+def serve(mode: str, port: int, delay: float) -> ThreadingHTTPServer:
+    # Threaded, unlike the device: a browser's idle preconnected socket would
+    # otherwise hold a single-threaded server. Each device's state has a lock.
+    DEVICES[mode] = Device(mode)
+    handler = type(f"Handler_{mode}", (Handler,), {"dev": DEVICES[mode], "delay": delay})
+    srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    srv.daemon_threads = True
+    return srv
+
+
 if __name__ == "__main__":
-    print(f"setup portal on http://127.0.0.1:{PORT}  (mock scan, {len(MOCK_SCAN)} networks)")
-    HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=4174, help="the hotspot's port; the LAN page is on the next one")
+    ap.add_argument("--delay", type=int, default=0, help="milliseconds before each answer")
+    ap.add_argument("--pin", default="", help="use this PIN instead of a random one (for scripted tests)")
+    a = ap.parse_args()
+    FIXED_PIN = a.pin
+    hot = serve("ap", a.port, a.delay / 1000)
+    lan = serve("lan", a.port + 1, a.delay / 1000)
+    sizes = ", ".join(f"{n} {len(extract(n).encode())}" for n in
+                      ("PAGE_FORM", "PAGE_MSG_TOP", "PAGE_SAVED", "PAGE_SAVED_LAN",
+                       "PAGE_SAVED_LAN_NET", "PAGE_ERASED", "PAGE_ERASED_LAN"))
+    print(f"bytes: {sizes}")
+    print(f"setup hotspot  http://127.0.0.1:{a.port}    (mock scan, {len(MOCK_SCAN)} networks; fresh device)")
+    print(f"home network   http://127.0.0.1:{a.port + 1}    PIN {DEVICES['lan'].pin}  "
+          f"(/__device/wifi, /__device/new-pin, /__reset)", flush=True)
+    threading.Thread(target=hot.serve_forever, daemon=True).start()
+    lan.serve_forever()
