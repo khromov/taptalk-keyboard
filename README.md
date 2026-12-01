@@ -39,9 +39,6 @@ runs on **V2** only.
 [docs/hardware.md](docs/hardware.md) has the details: which chip is driven by
 what, the boot order, and how to reflash.
 
-[**Buy the board on AliExpress**](https://s.click.aliexpress.com/e/_c349By9V) —
-affiliate link. It costs you nothing extra and sends a small commission my way.
-
 ## How it works
 
 ```
