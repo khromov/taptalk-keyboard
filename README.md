@@ -106,8 +106,9 @@ they do on the device, rather than on Save.
 
 ## Using it
 
-- **Talk:** hold the big button on the screen, or the **BOOT** button, and
-  speak. Release to transcribe and type. While you hold it, the button becomes
+- **Talk:** hold the big button on the screen (or the words above it, "Ready"
+  and the line under it: they are part of the button), or the **BOOT** button,
+  and speak. Release to transcribe and type. While you hold it, the button becomes
   a red wave that moves with your voice, and the ring around it fills over the
   two minutes a recording may last, turning amber for the last 15 seconds.
   BOOT works without looking: the tones confirm the press, the release, and

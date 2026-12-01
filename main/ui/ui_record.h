@@ -4,8 +4,9 @@
 //                  Ready                         what the device is doing
 //              USB keyboard                      and what it needs you to know: the host, a hint, an error
 //
-//      ( Undo )   (  mic  )   ( Send )           the big button is hold-to-talk; Undo and Send act on the dictation
-//                                                just typed and are dimmed when there is none
+//      ( Undo )   (  mic  )   ( Send )           the big button is hold-to-talk, and so are the two lines of text
+//                                                above it; Undo and Send act on the dictation just typed and are
+//                                                dimmed when there is none
 //                (   gear   )                    Settings (Wi-Fi, with the settings page's address and PIN, is its
 //                                                first row)
 //
@@ -23,6 +24,8 @@
 #define RC_STATUS_Y 30.0f  // the status icons
 #define RC_TITLE_Y 76.0f
 #define RC_SUB_Y 114.0f
+#define RC_TEXT_TOP 48.0f  // the two lines of text are the talk button too: from here down to the button's own
+#define RC_TEXT_HW 164.0f  // area, this far either side of the middle
 #define RC_SIDE_H 108.0f
 #define RC_SIDE_PAD 30.0f  // a side capsule is its cell minus this
 #define RC_SET_Y 362.0f  // the Settings button: alone under the row, in the middle, and big enough to hit without
@@ -206,6 +209,9 @@ static void record_update(float dt) {
     if (fabsf(f.y0 - CY) < 80)
       for (int i = 0; i < 3; i++)
         if (fabsf(f.x0 - x[i]) < w[i] / 2) rc_armed = i;
+    // "Ready" and the line under it are the big button as well: the words say what a press will do, and a thumb
+    // reaching for the button from above lands on them as often as on it. The status icons over them are not
+    if (f.y0 >= RC_TEXT_TOP && f.y0 < CY - 80 && fabsf(f.x0 - CX) < RC_TEXT_HW) rc_armed = 1;
     // Settings takes a touch a little outside its pill as well: nothing else is near it
     rc_set_armed = fabsf(f.x0 - CX) < RC_SET_W / 2 + 14 && fabsf(f.y0 - RC_SET_Y) < RC_SET_H / 2 + 12;
     if (rc_armed == 1) {
