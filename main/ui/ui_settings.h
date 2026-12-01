@@ -229,7 +229,7 @@ static void bt_update(float dt) {
     prefs.bluetooth = !on, prefs_changed(), job(JOB_BLE_SWITCH | JOB_INFO);
     bt_on_at = on ? 0 : halo_ms() | 1;
   }
-  if (button_update(bt_pair, dt, on && M.ble != BLE_KBD_PAIRABLE)) job(JOB_BLE_PAIR);
+  if (button_update(bt_pair, dt, on && M.ble == BLE_KBD_OFF)) job(JOB_BLE_PAIR);  // not connected, not already open
   if (button_update(bt_forget, dt, on && I.ble_bonded)) {  // forgetting cannot be undone from here: ask once
     if (bt_confirm > 0) job(JOB_BLE_FORGET | JOB_INFO), bt_confirm = 0;
     else bt_confirm = 3;
@@ -266,8 +266,11 @@ static void bt_layout(const HaloView &v0) {
   label(bt_state, v, t24, MID24, state, 166, linked ? C_ACCENT : TEXT);
   label(bt_note[0], v, t20, MID20, n0, 210, DIM);
   label(bt_note[1], v, t20, MID20, n1, 238, DIM);
+  // One connection at a time, and a connected board does not advertise: a new computer can only pair while the
+  // paired one is away, so with it connected the button has nothing to do
+  const bool can_pair = on && !linked && !pairing;
   button_layout(bt_pair, v, CX, 316, BTN_W, BTN_H, pairing ? "Pairing is open" : "Pair a computer",
-                on && !pairing ? CARD_HI : C_OFF, on && !pairing ? TEXT : C_ON_OFF);
+                can_pair ? CARD_HI : C_OFF, can_pair ? TEXT : C_ON_OFF);
   button_layout(bt_forget, v, CX, 390, BTN_W, BTN_H, bt_confirm > 0 ? "Tap again to forget" : "Forget computer",
                 bonded ? CARD_HI : C_OFF, bonded ? (bt_confirm > 0 ? C_WARN : TEXT) : C_ON_OFF);
 #else
@@ -331,9 +334,14 @@ static HaloItem so_head, so_label, so_value, so_note;
 static Slider so_slider;
 static char so_value_s[8];
 
+// The slider's step for a stored volume: step 0 is silence, so anything audible is at least step 1
+static int volume_step() {
+  const int step = (int)lroundf(prefs.beep_volume * VOL_STEPS / 100.0f);
+  return prefs.beep_volume > 0 && step == 0 ? 1 : step;
+}
 static void sound_enter() {
   slider_reset(so_slider);
-  slider_init(so_slider, VOL_STEPS, (int)lroundf(prefs.beep_volume * VOL_STEPS / 100.0f));
+  slider_init(so_slider, VOL_STEPS, volume_step());
 }
 static void sound_update(float dt) {
   if (slider_update(so_slider, dt)) {
@@ -471,5 +479,5 @@ static void settings_build() {
   cards_init(*cl_main, "Settings", SE_N, true, settings_row);
   text_fit(se_fw, sizeof(se_fw), t20, esp_app_get_description()->version, 190);
   slider_init(dp_slider, BRIGHT_STEPS, prefs.brightness);
-  slider_init(so_slider, VOL_STEPS, (int)lroundf(prefs.beep_volume * VOL_STEPS / 100.0f));
+  slider_init(so_slider, VOL_STEPS, volume_step());
 }

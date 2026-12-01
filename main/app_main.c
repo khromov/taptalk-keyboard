@@ -17,6 +17,7 @@
 #include "audio_capture.h"
 #include "beeper.h"
 #include "ble_kbd.h"
+#include "board.h"
 #include "config_store.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
@@ -66,12 +67,13 @@ void app_main(void)
 
     /* The panel, the touch chip and the shared I2C bus. If the display engine
      * refuses to start (it does that once after two crash resets in a row)
-     * there is no screen and no I2C bus, so no microphone or tones either;
-     * carry on regardless, so that the log and the radios are there to say
-     * what happened, and the next start is a normal one. */
+     * there is no screen; the I2C bus is then made here, so that the PMIC,
+     * the microphone, the buttons and the radios still work, and the next
+     * start is a normal one. */
     const bool have_ui = ui_init() == ESP_OK;
     if (!have_ui) {
         ESP_LOGE(TAG, "the display engine did not start; running without a screen");
+        (void)board_i2c_create(); /* the bus it would have made */
     }
     ESP_LOGI(TAG, "internal heap after display: %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));

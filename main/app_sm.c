@@ -41,6 +41,23 @@ static bool s_has_pending;
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
 static app_event_t s_deferred = EV_NONE;
 
+/* Where the dictation that Send and Undo would act on was typed. */
+static hid_host_t s_host = HID_HOST_NONE;
+
+/* What a stored setting changes outside s_cfg itself. */
+static void apply_config(void)
+{
+    hid_kbd_set_layout(config_kbd_layout(&s_cfg));
+    orient_set_mode(s_cfg.orientation);
+}
+
+/* Which of two parked events wins: entering setup (an erase) over a rejoin
+ * over a plain reload, each of which does everything the next one does. */
+static int deferred_rank(app_event_t ev)
+{
+    return ev == EV_ENTER_SETUP ? 3 : ev == EV_NET_CHANGED ? 2 : ev == EV_SETTINGS_CHANGED ? 1 : 0;
+}
+
 app_state_t app_sm_state(void) { return s_state; }
 bool app_sm_has_pending(void) { return s_has_pending; }
 
@@ -103,6 +120,10 @@ static void run_actions(uint32_t actions)
         }
     }
     if (actions & ACT_PROV_START) {
+        /* Setup is also where an erase from the settings page lands: read
+         * what is stored now, so that an erased device does not offer a way
+         * Back to a network it no longer knows. */
+        (void)config_load(&s_cfg);
         prov_info_t info;
         if (provisioning_start(&info) == ESP_OK) {
             /* Paint the setup screen BEFORE the network scan, so entering setup
@@ -125,14 +146,14 @@ static void run_actions(uint32_t actions)
         vTaskDelay(pdMS_TO_TICKS(400));
         provisioning_stop();
         (void)config_load(&s_cfg);
+        apply_config(); /* the setup page sets the layout and the orientation too */
     }
     if (actions & ACT_CONFIG_RELOAD) {
         /* Saved from the LAN settings page. Everything that reads s_cfg reads it
          * fresh per use (the STT request, the Send chord, the TLS guard), and the
          * typing task is idle -- the state machine only gets here when quiet. */
         (void)config_load(&s_cfg);
-        hid_kbd_set_layout(config_kbd_layout(&s_cfg));
-        orient_set_mode(s_cfg.orientation);
+        apply_config();
         ESP_LOGI(TAG, "settings reloaded");
     }
     if (actions & ACT_WIFI_RESTART) {
@@ -239,14 +260,26 @@ static void sm_task(void *arg)
              * because tud_mounted() is configured bus-powered and never reports
              * a cable unplug on a board that keeps running on battery -- so the
              * icon would otherwise stay lit forever. Two signals, two meanings. */
+            const bool vbus = pmic_vbus_present();
+            hid_kbd_set_usb_power(vbus); /* before asking who is there: it is part of the answer */
+            ui_set_usb(vbus);
+            ui_set_ble((int)ble_kbd_status());
             const bool usb_now = hid_kbd_mounted();
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
-            const bool vbus = pmic_vbus_present();
-            hid_kbd_set_usb_power(vbus);
-            ui_set_usb(vbus);
-            ui_set_ble((int)ble_kbd_status());
+            /* Send and Undo act on what was typed into one particular host. If
+             * that host has gone, or typing now goes somewhere else, they have
+             * nothing to act on: Undo would backspace over someone else's text. */
+            const hid_host_t host = hid_kbd_host();
+            if (host != s_host) {
+                s_host = host;
+                if (s_has_pending) {
+                    ESP_LOGI(TAG, "the host changed; the last dictation can no longer be sent or undone");
+                    s_has_pending = false;
+                    ui_set_pending(false);
+                }
+            }
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
@@ -262,9 +295,15 @@ static void sm_task(void *arg)
             error_ticks = 0;
         }
 
-        /* A LAN save never lands mid-dictation: park it until we are quiet. */
-        if ((ev == EV_SETTINGS_CHANGED || ev == EV_NET_CHANGED) && !sm_is_quiet(s_state)) {
-            if (s_deferred != EV_NET_CHANGED) {
+        /* A save or an erase from the settings page never lands mid-dictation:
+         * park it until we are quiet. (Entering setup is only parked during a
+         * dictation, where it would otherwise be ignored and an erased device
+         * would carry on with the credentials it still holds in RAM.) */
+        const bool dictating = s_state == ST_RECORDING || s_state == ST_UPLOADING ||
+                               s_state == ST_TYPING || s_state == ST_SENDING;
+        if (((ev == EV_SETTINGS_CHANGED || ev == EV_NET_CHANGED) && !sm_is_quiet(s_state)) ||
+            (ev == EV_ENTER_SETUP && dictating)) {
+            if (deferred_rank(ev) > deferred_rank(s_deferred)) {
                 s_deferred = ev;
             }
             ESP_LOGI(TAG, "holding %s until the current dictation finishes", sm_event_name(ev));

@@ -19,6 +19,7 @@
 #include <stdbool.h>
 #include "esp_wifi.h"
 #include "net_wifi.h"
+#include "ui.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -35,6 +36,10 @@ static const char *TAG = "prov";
 #define MAX_BODY 2300
 
 static httpd_handle_t s_httpd;
+
+/* What the setup screen shows, kept for a second ACT_PROV_START and for an
+ * erase, which puts the screen up again without its Back button. */
+static prov_info_t s_info;
 
 /* Portal lifecycle, shared between provisioning_start and provisioning_stop so
  * the AP->STA switch can happen in place (no reboot -- see provisioning_stop). */
@@ -797,6 +802,7 @@ static esp_err_t post_erase(httpd_req_t *req)
         }
         config_erase();
         ble_kbd_forget_all();
+        pin_set_cached(""); /* the stored PIN went with the rest; the next look draws a new one */
         send_html(req, PAGE_ERASED_LAN, sizeof(PAGE_ERASED_LAN) - 1);
         vTaskDelay(pdMS_TO_TICKS(500));
         /* Unprovisioned now: the hotspot is the only way back. */
@@ -806,6 +812,10 @@ static esp_err_t post_erase(httpd_req_t *req)
 
     config_erase();
     ble_kbd_forget_all(); /* a board being handed on must not keep typing to your computer */
+    pin_set_cached("");
+    /* If setup was entered from a working device its screen offers Back; there
+     * is no network to go back to any more. */
+    ui_show_setup(&s_info, false);
     send_html(req, PAGE_ERASED, sizeof(PAGE_ERASED) - 1);
     /* Stay in setup: an erased device is unprovisioned, which is exactly what
      * the portal is for. Posting EV_PROVISIONED here would try to associate
@@ -958,7 +968,6 @@ esp_err_t provisioning_start(prov_info_t *info)
      * the AP netif twice, re-binding the DNS socket, or starting an already
      * running HTTP server would each fail in its own way. (s_started lives at
      * file scope now, so provisioning_stop can clear it.) */
-    static prov_info_t s_info;
     if (s_started) {
         *info = s_info;
         ESP_LOGI(TAG, "setup already running");

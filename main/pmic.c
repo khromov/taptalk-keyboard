@@ -56,11 +56,19 @@ static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 
 bool pmic_vbus_present(void)
 {
-    uint8_t v;
-    if (s_dev == NULL || reg_read(REG_STATUS1, &v) != ESP_OK) {
+    /* A read that fails (the bus is shared with the touch chip, the codec and
+     * the accelerometer) says nothing about the cable: try once more, and then
+     * keep the last answer. Typing over USB stops when this turns false. */
+    static bool last;
+    if (s_dev == NULL) {
         return false;
     }
-    return (v & STATUS1_VBUS_GOOD) != 0;
+    uint8_t v;
+    if (reg_read(REG_STATUS1, &v) != ESP_OK && reg_read(REG_STATUS1, &v) != ESP_OK) {
+        return last;
+    }
+    last = (v & STATUS1_VBUS_GOOD) != 0;
+    return last;
 }
 
 static esp_err_t reg_write(uint8_t reg, uint8_t val)

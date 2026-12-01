@@ -34,6 +34,12 @@ extern "C" {
  * log) until ui_init() has created it; *out is then NULL. */
 esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out);
 
+/* Creates that bus here. Only for a start on which the display engine refused
+ * to come up (ui_init() failed) and so did not create it: the PMIC, the codec
+ * and the accelerometer are still needed for the device to work without its
+ * screen. Calling it when the bus exists is harmless. */
+esp_err_t board_i2c_create(void);
+
 /* I2S_NUM_1 as one duplex channel pair (16 kHz, 16-bit, mono, Philips) and the
  * codec data interface over it. Idempotent: later calls return ESP_OK without
  * touching the running channels. Called by the two getters below, so calling

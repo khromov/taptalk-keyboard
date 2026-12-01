@@ -31,6 +31,14 @@ static const char *TAG = "button";
  * tone is what tells the user to start speaking. */
 #define TAP_MS           350
 
+/* Send and Undo have something to act on: the same test as the screen's own
+ * two buttons, so a hardware button never clicks for what the screen shows as
+ * unavailable. */
+static bool can_act(void)
+{
+    return app_sm_has_pending() && app_sm_state() == ST_IDLE_READY;
+}
+
 /* PWR undoes the dictation just typed. With nothing to undo the state machine
  * would ignore it in silence, which without looking at the screen reads as a
  * dead button, so say so with the error tone instead. */
@@ -41,7 +49,7 @@ static void pwr_poll(void)
         return;
     }
     ui_note_hw_button();
-    if (!app_sm_has_pending()) {
+    if (!can_act()) {
         ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
         return;
@@ -103,7 +111,7 @@ static void button_task(void *arg)
 
         if (pressed) {
             ui_note_hw_button();
-            if (app_sm_has_pending()) {
+            if (can_act()) {
                 deciding = true;
                 down_us = esp_timer_get_time();
             } else {

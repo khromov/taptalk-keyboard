@@ -50,6 +50,9 @@ static void power_tick(float dt) {
     case PW_ACTIVE:
     case PW_FADING:
       if (f.down || hw || busy || M.setup) {  // in use: lit (a fade already under way turns back)
+        // A finger that lands while the screen is fading out is reaching for a screen that already looks dark: it
+        // wakes it and presses nothing, as on a dimmed one
+        if (pw_mode == PW_FADING && f.down) pw_swallow = true;
         pw_active_us = now, pw_mode = PW_ACTIVE, pw_power.target = 1;
       } else if (pw_mode == PW_ACTIVE) {
         if (prefs.dim_s && now - pw_active_us > (int64_t)prefs.dim_s * 1000000) pw_mode = PW_FADING, pw_power.target = 0;

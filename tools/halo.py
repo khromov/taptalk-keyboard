@@ -77,6 +77,16 @@ def shot(ser, path):
     if need is None or len(buf) < need:
         sys.exit("no screenshot: is this a bring-up build (CONFIG_TAPTALK_ENABLE_HID=n), and is the screen on?")
     raw = buf[:need]
+    # The device closes the picture with "\nSHOT END <sum of its pixels>\n": bytes lost on the way must not pass
+    # for a picture
+    tail = buf[need:]
+    while tail.count(b"\n") < 2 and time.time() < end:
+        tail += ser.read(256)
+    words = tail.split()
+    want = int(words[2]) if len(words) >= 3 and words[:2] == [b"SHOT", b"END"] and words[2].isdigit() else None
+    have = sum(raw[i] | (raw[i + 1] << 8) for i in range(0, need, 2)) & 0xFFFFFFFF
+    if want != have:
+        sys.exit("the screenshot arrived damaged (its checksum does not match); try again")
     img = Image.new("RGB", (W, H))
     px = img.load()
     for y in range(H):
@@ -109,6 +119,8 @@ def main():
         elif args[0] == "demo":
             # Taken at the start of the next frame, so the clock must run (resume) for it to come on or off
             arg = args[1] if len(args) > 1 else "status"
+            if arg not in ("on", "off", "status"):
+                sys.exit("demo on | off | status")
             if arg in ("on", "off"):
                 send(ser, "ui demo " + ("1" if arg == "on" else "0"))
                 send(ser, "resume")

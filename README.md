@@ -115,7 +115,9 @@ Bluetooth pairings.
   paired yet, it types over USB. Pair
   "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
   pair only while nothing is paired yet, in the first three minutes after
-  power-on, or for three minutes after **Pair a computer** on the device. The
+  power-on, or for three minutes after **Pair a computer** on the device.
+  There is one connection at a time, so a second computer can pair only while
+  the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
   paired computer is connected. **Forget computer** (tap it twice) deletes
   every pairing.

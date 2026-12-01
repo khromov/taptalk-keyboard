@@ -32,6 +32,7 @@ extern "C" {
 #include "esp_rom_sys.h"
 #include "hid_kbd.h"
 #include "net_wifi.h"
+#include "orient.h"
 #include "provisioning.h"
 #include "qrcode.h"
 }
@@ -133,6 +134,7 @@ static uint32_t info_seen;
 static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
                            .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL, .bluetooth = UI_PREFS_DEFAULT_BLUETOOTH};
 static volatile uint32_t prefs_save_at;  // halo_ms() | 1 when to save; 0 — nothing to save
+static volatile bool prefs_reload;       // read them again from flash (ui_show_setup)
 
 // ---------- Jobs for the worker ----------
 enum : uint32_t {
@@ -309,6 +311,8 @@ static void store_setting(int layout, int send_key, int orient) {
     ESP_LOGE(TAG, "could not store the setting");
     return;
   }
+  // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
+  if (orient >= 0) orient_set_mode(cfg.orientation);
   app_sm_post(EV_SETTINGS_CHANGED);
 }
 
@@ -397,6 +401,17 @@ static void worker_task(void *) {
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
     const bool stored = layout >= 0 || send_key >= 0 || orient >= 0;
     if (stored) store_setting(layout, send_key, orient);
+    // The setup screen came up, which is also where an erase from the settings page ends: the stored preferences
+    // may have been wiped back to their defaults, and what is held here must not be written over them later
+    if (__atomic_exchange_n(&prefs_reload, false, __ATOMIC_RELAXED) && !prefs_save_at) {
+      ui_prefs_t p = prefs;
+      if (config_load_ui_prefs(&p) == ESP_OK) {
+        const bool bt_changed = p.bluetooth != prefs.bluetooth;
+        prefs = p;
+        beeper_set_volume(p.beep_volume);
+        if (bt_changed) job(JOB_BLE_SWITCH);
+      }
+    }
     const uint32_t save_at = prefs_save_at;
     if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
       prefs_save_at = 0;
@@ -573,6 +588,7 @@ extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
   model.prov = *info;
   model.setup = true, model.setup_exit = can_exit, model.setup_gen++;
   portEXIT_CRITICAL(&model_mux);
+  prefs_reload = true;
 }
 
 extern "C" void ui_show_main(void) {

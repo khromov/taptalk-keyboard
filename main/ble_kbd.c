@@ -9,6 +9,7 @@
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -469,6 +470,19 @@ void ble_kbd_open_pairing(void)
 void ble_kbd_forget_all(void)
 {
     if (!s_started) {
+        /* Bluetooth was switched off at power-on, so NimBLE never started --
+         * but its pairings are still in flash, and the next start with
+         * Bluetooth on would reconnect to them. With the stack down its store
+         * is just an NVS namespace (ble_store_nvs.c's): wipe it there. */
+        nvs_handle_t h;
+        if (nvs_open("nimble_bond", NVS_READWRITE, &h) == ESP_OK) {
+            const esp_err_t err = nvs_erase_all(h);
+            if (err == ESP_OK) {
+                (void)nvs_commit(h);
+            }
+            nvs_close(h);
+            ESP_LOGW(TAG, "stored Bluetooth pairings erased (%s)", esp_err_to_name(err));
+        }
         return;
     }
     adv_lock();
