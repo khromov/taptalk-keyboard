@@ -55,7 +55,10 @@ static volatile bool s_dns_stop;   /* asks the dns task to close and exit */
 
 /* The page starts with its mode on the <html> tag, sent ahead of PAGE_FORM, so
  * the stylesheet picks the view before anything paints: the settings on the
- * setup hotspot, the PIN step first on the home network. */
+ * setup hotspot, the PIN step first on the home network.
+ *
+ * PAGE_FORM is generated: its source is tools/portal/form.html, and
+ * tools/portal_page.py writes it here. Edit the HTML, not the literal. */
 static const char PAGE_TOP_AP[]  = "<!doctype html><html lang=en class=ap>";
 static const char PAGE_TOP_LAN[] = "<!doctype html><html lang=en class=lan>";
 

@@ -303,11 +303,14 @@ the screen and read it, PIN included.
 
 ### The settings page
 
-The page is a set of C string literals in `main/provisioning.c`.
-`tools/preview_portal.py` serves it on the computer from a mock device, in both
-of the ways the device serves it, with no board and no build:
+The page the device serves is `tools/portal/form.html`. The firmware carries
+it as a C string literal in `main/provisioning.c`, which `tools/portal_page.py`
+writes from the HTML; CI fails if the two disagree. `tools/preview_portal.py`
+serves the result on the computer from a mock device, in both of the ways the
+device serves it, with no board and no build:
 
 ```sh
+python3 tools/portal_page.py      # after editing form.html: rewrite the literal (--check: only compare)
 python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :4175 (prints the PIN)
 ```
 
@@ -366,8 +369,10 @@ test/host/         Makefile + a C compiler; no cmake needed
 tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
-                   keymap table), gen_keymap_mac.py, preview_portal.py (the
-                   settings page from a mock device)
+                   keymap table), gen_keymap_mac.py, portal/form.html and
+                   portal_page.py (the settings page, and what turns it into the
+                   literal in provisioning.c), preview_portal.py (that page from
+                   a mock device)
 sdkconfig.bringup  the bring-up build's overrides
 web/               the installer page, published to GitHub Pages
 ```
