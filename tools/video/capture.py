@@ -234,7 +234,7 @@ def demo_on(dev):
     try:
         st = dev.status()
     except DeviceError:
-        raise DeviceError("the device does not answer `ui`: is this a bring-up build (CONFIG_TAPTALK_ENABLE_HID=n) "
+        raise DeviceError("the device does not answer `ui`: is this a bring-up build (CONFIG_VOCAKEY_ENABLE_HID=n) "
                           "with demo mode (main/ui/ui_debug.h)?")
     dev.send("ui grab off", "ui demo 1", "resume")
     deadline = time.time() + 5

@@ -1,6 +1,6 @@
 # Custom transcription endpoints
 
-TapTalk sends a `multipart/form-data` request compatible with OpenAI's
+VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 `POST /v1/audio/transcriptions` endpoint. The form contains:
 
 - `file`: a 16 kHz, 16-bit mono WAV named `audio.wav`
@@ -20,7 +20,7 @@ empty. This makes a local server without authentication usable.
 
 Use HTTPS for every endpoint outside your trusted home or office network. HTTP
 reveals both the recorded audio and any configured bearer token to other
-devices on that network. TapTalk permits HTTP only to support local servers;
+devices on that network. VocaKey permits HTTP only to support local servers;
 it does not make an HTTP connection safe on a public network.
 
 HTTPS requests wait for SNTP clock synchronization so ESP-IDF can validate the

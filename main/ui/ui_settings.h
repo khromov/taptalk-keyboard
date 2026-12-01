@@ -230,7 +230,7 @@ static void bt_enter() {
 static void bt_update(float dt) {
   bt_dt = dt;
   bt_confirm = fmaxf(0, bt_confirm - dt);
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
   const bool on = prefs.bluetooth;
   if (option_update(bt_switch, dt)) {
     prefs.bluetooth = !on, prefs_changed(), job(JOB_BLE_SWITCH | JOB_INFO);
@@ -247,7 +247,7 @@ static void bt_layout(const HaloView &v0) {
   const HaloView v = shifted(v0);
   bt_laid = true;
   label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 44, TEXT);
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
   const bool on = prefs.bluetooth, bonded = on && I.ble_bonded;
   const bool pairing = on && M.ble == BLE_KBD_PAIRABLE, linked = on && M.ble == BLE_KBD_CONNECTED;
   // Just switched on: the stack starts and a paired computer reconnects within a second or so. Say only that until
@@ -262,7 +262,7 @@ static void bt_layout(const HaloView &v0) {
                    : linked   ? "All typing goes here, with"
                    : starting ? ""
                    : bonded   ? (pairing ? "Pairing is open: another" : "The paired computer is away")
-                   : pairing  ? "Look for TapTalk Keyboard in"
+                   : pairing  ? "Look for VocaKey Keyboard in"
                               : "Pair a computer to type";
   const char *n1 = !on        ? ""
                    : linked   ? "or without a USB cable"
@@ -290,7 +290,7 @@ static void bt_layout(const HaloView &v0) {
 }
 static void bt_draw() {
   halo_item_draw(bt_head), halo_item_draw(bt_state), halo_item_draw(bt_note[0]), halo_item_draw(bt_note[1]);
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
   option_draw(bt_switch);
   button_draw(bt_pair), button_draw(bt_forget);
 #endif
@@ -425,7 +425,7 @@ static void settings_row(int k, CardRow &r) {
       break;
     case SE_BT:
       r.title = "Bluetooth", r.ifont = &ib24, r.icon = "\uf294", r.color = 0x78D9EC;
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
       r.sub = !prefs.bluetooth            ? "Off"
               : M.ble == BLE_KBD_CONNECTED  ? "Connected"
               : I.ble_bonded              ? "Not connected"

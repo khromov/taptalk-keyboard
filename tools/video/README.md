@@ -306,8 +306,8 @@ differences (count, bounding box).
 
 | file | what | takes |
 |---|---|---|
-| `taptalk-showcase.mp4` | 16:9 for social posts: 1920×1080, 60 fps, 31 s, H.264 High yuv420p, `+faststart`, a silent AAC track; ~4.8 MB. An opening line; a dictation with a drawn computer beside the device, where the words appear as the device types them and leave with Send; the settings tour; the name | `dictation`, `settings-tour` |
-| `taptalk-showcase.jpg` | its poster with a play button, linked from `README.md` | |
+| `vocakey-showcase.mp4` | 16:9 for social posts: 1920×1080, 60 fps, 31 s, H.264 High yuv420p, `+faststart`, a silent AAC track; ~4.8 MB. An opening line; a dictation with a drawn computer beside the device, where the words appear as the device types them and leave with Send; the settings tour; the name | `dictation`, `settings-tour` |
+| `vocakey-showcase.jpg` | its poster with a play button, linked from `README.md` | |
 | `hero.mp4`, `hero.webm` | the installer page's header: the screen alone at 2× (736×896), a seamless 9.9 s loop of the dictation; ~640 / ~460 KB. The page draws the case and the corners | `dictation` |
 | `hero-poster.jpg` | the loop's first frame ("Send or undo"): what the page shows before playback, and instead of it with reduced motion | |
 
@@ -351,7 +351,7 @@ change moves the marks with it. Where things are tied to the scenes:
 ## The firmware side
 
 Everything is in `main/ui/ui_debug.h` (bring-up builds only; its header comment is the reference), with a few hooks
-in `ui.cpp` and the screens that compile to the identical shipping code when `CONFIG_TAPTALK_ENABLE_HID=y`:
+in `ui.cpp` and the screens that compile to the identical shipping code when `CONFIG_VOCAKEY_ENABLE_HID=y`:
 
 | command | |
 |---|---|

@@ -4,7 +4,7 @@
 Halo (components/halo) accepts line commands on the console: `help` lists them, `tap X Y`, `press X Y MS`,
 `swipe up|down|left|right [edge]` and `back` work the touch screen without a finger, `shot` sends the frame as the
 panel would show it, `sys` prints tasks and heap. They are only accepted by a build made with
-CONFIG_TAPTALK_ENABLE_HID=n, where the console stays on the USB-Serial-JTAG port; the shipping build takes no input.
+CONFIG_VOCAKEY_ENABLE_HID=n, where the console stays on the USB-Serial-JTAG port; the shipping build takes no input.
 
   tools/halo.py shot out.png                 one screenshot
   tools/halo.py do "tap 184 224" "shot a.png" "back"   several steps in order (wait S = pause S seconds)
@@ -75,7 +75,7 @@ def shot(ser, path):
         if len(buf) >= need:
             break
     if need is None or len(buf) < need:
-        sys.exit("no screenshot: is this a bring-up build (CONFIG_TAPTALK_ENABLE_HID=n), and is the screen on?")
+        sys.exit("no screenshot: is this a bring-up build (CONFIG_VOCAKEY_ENABLE_HID=n), and is the screen on?")
     raw = buf[:need]
     # The device closes the picture with "\nSHOT END <sum of its pixels>\n": bytes lost on the way must not pass
     # for a picture

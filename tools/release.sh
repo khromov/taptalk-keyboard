@@ -11,7 +11,7 @@ cd "$REPO_ROOT"
 VERSION="1.0.0"
 BUILD="build"
 # For the V2 board (CO5300 + CST820); see docs/hardware.md.
-OUT="web/firmware/taptalk-v${VERSION}-esp32s3-merged.bin"
+OUT="web/firmware/vocakey-v${VERSION}-esp32s3-merged.bin"
 
 if [ -f main/secrets.h ]; then
   echo "error: main/secrets.h is present. A binary built from this tree would embed" >&2
@@ -63,7 +63,7 @@ esptool --chip esp32s3 merge-bin \
   0x0     ${BUILD}/bootloader/bootloader.bin \
   0x8000  ${BUILD}/partition_table/partition-table.bin \
   0xf000  ${BUILD}/ota_data_initial.bin \
-  0x20000 ${BUILD}/taptalk-keyboard.bin"
+  0x20000 ${BUILD}/vocakey.bin"
 
 echo
 ls -l "${OUT}"

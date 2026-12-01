@@ -1,7 +1,7 @@
 <meta charset=utf-8>
 <meta name=viewport content='width=device-width,initial-scale=1'>
 <meta name=color-scheme content=dark>
-<title>TapTalk setup</title>
+<title>VocaKey setup</title>
 //C The device's own look (main/ui/ui.cpp): black, warm white text, grey #2E3034 cards that are
 //C fully round pills, one emerald accent, amber for warnings, the settings list's disc colours.
 //C A system face, rounded where the platform has one: the phone on the setup hotspot has no
@@ -101,7 +101,7 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 @media(min-width:600px){body{padding-top:72px}}
 </style>
 <main>
-<h1>TapTalk <span class=a>setup</span><span class=l>settings</span></h1>
+<h1>VocaKey <span class=a>setup</span><span class=l>settings</span></h1>
 <div id=gate>
 <p class=sub><span class=c1>Enter the PIN the device shows.</span>
 <span class=c2>Checking the saved PIN…</span></p>
@@ -260,7 +260,8 @@ function $(i){return D.getElementById(i)}
 var ssid=$('ssid'),pi=$('pi'),sb=$('sb'),eb=$('eb'),bx=$('bx').children;
 //C The PIN is fixed until replaced on the device, so the browser keeps it. Storage can be
 //C missing or refuse writes (private windows, captive-portal sheets); the page works without
-//C it, the PIN is just asked for every time.
+//C it, the PIN is just asked for every time. The key keeps the project's old name, so browsers
+//C that remember the PIN from before the rename still go straight in.
 function got(){try{return localStorage.getItem('taptalk.pin')||''}catch(e){return ''}}
 function put(v){try{v?localStorage.setItem('taptalk.pin',v):localStorage.removeItem('taptalk.pin')}
 catch(e){}}
@@ -335,7 +336,7 @@ $('bs').textContent=!on?'Off. Typing goes over USB.':c?
 'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?
 'Pairing is open: another computer can pair now.':
 'The paired computer is away, or has Bluetooth off.':p?
-'Ready to pair. Find TapTalk Keyboard in your computer\u2019s Bluetooth settings.':
+'Ready to pair. Find VocaKey Keyboard in your computer\u2019s Bluetooth settings.':
 'Turning on\u2026';
 bp.disabled=!on||c||p;bp.textContent=on&&p?'Pairing is open':'Pair a computer';
 bf.disabled=!on||!b.bonded;clearTimeout(bw);
@@ -356,7 +357,7 @@ $('ef').onsubmit=function(){if(!arm){eb.textContent='Tap again to erase';eb.clas
 arm=setTimeout(function(){arm=0;eb.textContent=EL;eb.className='b x'},4000);return false}
 clearTimeout(arm);arm=0;eb.className='b x';return send(this,eb,'Erasing\u2026',EL,$('ee'))};
 $('fp').onclick=function(){put('');location.reload()};
-if(lan){D.title='TapTalk settings';sb.textContent='Save';
+if(lan){D.title='VocaKey settings';sb.textContent='Save';
 try{localStorage.length}catch(e){$('gr').hidden=true}
 var p=got();if(/^\d{6}$/.test(p)){C.add('chk');unlock(p,1)}else pi.focus()}
 else{

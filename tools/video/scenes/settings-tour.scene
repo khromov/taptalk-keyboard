@@ -5,7 +5,7 @@
 # Starts on the settled Ready screen that dictation.scene ends on (the showcase cuts from one to the other unseen).
 # In demo mode nothing reaches the radio or the stored settings; what the device would answer is scripted.
 
-hotspot TapTalk-5E1A 27183645       # world: the setup network the QR code joins (made up; not the board's own)
+hotspot VocaKey-5E1A 27183645       # world: the setup network the QR code joins (made up; not the board's own)
 
 0      state ready
 0.2    tap settings                 # the gear: the list opens

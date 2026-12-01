@@ -49,7 +49,7 @@ static bool s_held; /* the last report that went out had a key or modifier down 
  * makes the cable moved to another computer a new link. */
 static volatile uint32_t s_usb_mounts;
 
-#define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
+#define KEY_MS CONFIG_VOCAKEY_KEY_INTERVAL_MS
 /* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
  * them any faster only queues them up in the stack. */
 #define BLE_KEY_MS 12
@@ -63,7 +63,7 @@ static const keymap_layout_t *s_layout = &keymap_us;
 
 static void type_task(void *arg);
 
-#if CONFIG_TAPTALK_ENABLE_HID
+#if CONFIG_VOCAKEY_ENABLE_HID
 
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
@@ -128,11 +128,11 @@ static const tusb_desc_device_t s_desc_device = {
 
 static const char *s_str_desc[] = {
     (const char[]){0x09, 0x04}, /* 0: English (US) */
-    "TapTalk",                  /* 1 */
-    "TapTalk Keyboard",         /* 2 */
+    "VocaKey",                  /* 1 */
+    "VocaKey Keyboard",         /* 2 */
     "000001",                   /* 3 */
-    "TapTalk Console",          /* 4: CDC */
-    "TapTalk Keyboard",         /* 5: HID */
+    "VocaKey Console",          /* 4: CDC */
+    "VocaKey Keyboard",         /* 5: HID */
 };
 
 /* TinyUSB calls these from its own task. */
@@ -225,7 +225,7 @@ esp_err_t hid_kbd_start(void)
     return ESP_OK;
 }
 
-#else /* !CONFIG_TAPTALK_ENABLE_HID */
+#else /* !CONFIG_VOCAKEY_ENABLE_HID */
 
 /* Bring-up build: no TinyUSB, so the USB-Serial-JTAG console survives. Only
  * Bluetooth (if enabled) can type; with no host at all, transcripts are logged. */
@@ -234,7 +234,7 @@ static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return fa
 
 esp_err_t hid_kbd_start(void)
 {
-    ESP_LOGW(TAG, "USB HID disabled (CONFIG_TAPTALK_ENABLE_HID=n); typing over Bluetooth only");
+    ESP_LOGW(TAG, "USB HID disabled (CONFIG_VOCAKEY_ENABLE_HID=n); typing over Bluetooth only");
     return xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
                ? ESP_OK
                : ESP_FAIL;
@@ -354,7 +354,7 @@ static void type_out(const char *s)
      * and a dead-key accent is two strikes but a single character. */
     size_t units = chars - skipped;
 
-#if CONFIG_TAPTALK_TRAILING_SPACE
+#if CONFIG_VOCAKEY_TRAILING_SPACE
     /* Lets you dictate several phrases without them running together. Never
      * Enter: that would submit whatever form the cursor is sitting in -- Send
      * is the deliberate way to do that now. The space is part of what was
@@ -429,7 +429,7 @@ static void type_task(void *arg)
         s_link = link_of(s_host);
 
         if (s_host == HID_HOST_NONE) {
-#if !CONFIG_TAPTALK_ENABLE_HID
+#if !CONFIG_VOCAKEY_ENABLE_HID
             /* Bring-up build with nobody paired: say what would have happened. */
             if (s_op == OP_TYPE) {
                 ESP_LOGW(TAG, "no host; would have typed: \"%s\"", s_text);
@@ -475,7 +475,7 @@ static void type_task(void *arg)
 
 bool hid_kbd_mounted(void)
 {
-#if CONFIG_TAPTALK_ENABLE_HID
+#if CONFIG_VOCAKEY_ENABLE_HID
     return hid_kbd_host() != HID_HOST_NONE;
 #else
     return true; /* bring-up: record anyway; type_task logs what it would type */

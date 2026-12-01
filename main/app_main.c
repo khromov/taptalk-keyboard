@@ -1,4 +1,4 @@
-/* TapTalk Keyboard.
+/* VocaKey.
  *
  * Boot order is load-bearing.
  *
@@ -51,7 +51,7 @@ void app_main(void)
     }
 
     const esp_app_desc_t *app = esp_app_get_description();
-    ESP_LOGI(TAG, "TapTalk %s (idf %s)", app->version, app->idf_ver);
+    ESP_LOGI(TAG, "VocaKey %s (idf %s)", app->version, app->idf_ver);
     ESP_LOGI(TAG, "PSRAM free: %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
     vTaskDelay(pdMS_TO_TICKS(POWER_SETTLE_MS));
@@ -120,7 +120,7 @@ void app_main(void)
         ESP_LOGE(TAG, "BOOT button unavailable; use the on-screen button");
     }
 
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
     /* The Bluetooth keyboard, if it is switched on (Settings -> Bluetooth).
      * Before TinyUSB, so its bring-up still logs on the port you flashed from.
      * After NVS, because bonds live there. The controller takes internal RAM,
@@ -141,12 +141,12 @@ void app_main(void)
     }
 #endif
 
-#if CONFIG_TAPTALK_HID_DELAY_MS > 0
+#if CONFIG_VOCAKEY_HID_DELAY_MS > 0
     /* Debug: keep the USB-Serial-JTAG console alive a while longer, because the
      * next line takes it away and everything interesting happens before then. */
     ESP_LOGW(TAG, "holding TinyUSB back for %d ms so the boot console survives",
-             CONFIG_TAPTALK_HID_DELAY_MS);
-    vTaskDelay(pdMS_TO_TICKS(CONFIG_TAPTALK_HID_DELAY_MS));
+             CONFIG_VOCAKEY_HID_DELAY_MS);
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_VOCAKEY_HID_DELAY_MS));
 #endif
 
     /* Last, and deliberately so: this is the line that costs us the

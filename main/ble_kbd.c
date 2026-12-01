@@ -2,7 +2,7 @@
 
 #include "sdkconfig.h"
 
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
 
 #include <string.h>
 
@@ -23,7 +23,10 @@
 
 static const char *TAG = "ble";
 
-#define DEVICE_NAME "TapTalk Keyboard"
+/* advertise_locked() sends it whole in the 31-byte advertisement, beside the
+ * flags, the appearance and the HID UUID: that leaves room for 18 bytes. */
+#define DEVICE_NAME "VocaKey Keyboard"
+_Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the advertisement");
 #define APPEARANCE_KEYBOARD 0x03C1
 #define UUID16_HID 0x1812
 #define REPORT_ID_KBD 1
@@ -56,7 +59,7 @@ static esp_hid_device_config_t s_hid_cfg = {
     .product_id        = 0x4004,
     .version           = 0x0100,
     .device_name       = DEVICE_NAME,
-    .manufacturer_name = "TapTalk",
+    .manufacturer_name = "VocaKey",
     .serial_number     = "000001",
     .report_maps       = s_maps,
     .report_maps_len   = 1,
@@ -506,7 +509,7 @@ void ble_kbd_forget_all(void)
     adv_unlock();
 }
 
-#else /* !CONFIG_TAPTALK_ENABLE_BLE */
+#else /* !CONFIG_VOCAKEY_ENABLE_BLE */
 
 esp_err_t ble_kbd_start(void) { return ESP_OK; }
 void ble_kbd_set_enabled(bool on) { (void)on; }

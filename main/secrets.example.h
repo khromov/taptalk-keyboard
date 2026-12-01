@@ -11,8 +11,8 @@
  * See docs/security.md. */
 #pragma once
 
-#define TAPTALK_WIFI_SSID     "your-ssid"
-#define TAPTALK_WIFI_PASSWORD "your-password"
+#define VOCAKEY_WIFI_SSID     "your-ssid"
+#define VOCAKEY_WIFI_PASSWORD "your-password"
 
 /* Unused until the STT client lands in chunk 2. */
-#define TAPTALK_OPENAI_API_KEY "sk-..."
+#define VOCAKEY_OPENAI_API_KEY "sk-..."
