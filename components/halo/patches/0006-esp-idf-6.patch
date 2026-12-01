@@ -1,0 +1,43 @@
+diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
+index 159adc4..9907be9 100644
+--- a/libraries/Halo/src/halo_display.cpp
++++ b/libraries/Halo/src/halo_display.cpp
+@@ -26,7 +26,8 @@
+ #include <hal/dma_types.h>
+ #include <hal/gdma_ll.h>
+ #include <hal/spi_ll.h>
+-#include <soc/gdma_channel.h>
++#include <hal/gdma_channel.h>
++#include <soc/interrupts.h>
+ 
+ #define MAX_PX (HALO_ROWS * HALO_W)
+ #define MAX_BUFS 4
+@@ -510,7 +511,7 @@ bool hd_begin(uint32_t hz, int buffers, uint8_t brightness, int x_offset) {
+ 
+   hc_stage(3);
+   // The GDMA channel the driver connected to SPI2, and our own "all sent" interrupt
+-  for (int ch = 0; ch < SOC_GDMA_PAIRS_PER_GROUP; ch++)
++  for (int ch = 0; ch < GDMA_LL_AHB_PAIRS_PER_GROUP; ch++)
+     if (GDMA.channel[ch].out.peri_sel.sel == SOC_GDMA_TRIG_PERIPH_SPI2) dma_ch = ch;
+   if (dma_ch < 0 || esp_intr_alloc(ETS_DMA_OUT_CH0_INTR_SOURCE + dma_ch, ESP_INTR_FLAG_IRAM, dma_isr, nullptr,
+                                    &dma_intr) != ESP_OK) {
+diff --git a/libraries/Halo/src/halo_power.cpp b/libraries/Halo/src/halo_power.cpp
+index bb4f1f1..5aa67e9 100644
+--- a/libraries/Halo/src/halo_power.cpp
++++ b/libraries/Halo/src/halo_power.cpp
+@@ -192,13 +192,13 @@ static uint8_t sleep_now(uint32_t ms, bool motion) {
+   const int64_t t_wake = esp_timer_get_time();
+   // Who woke us — at once (a touch pulse is short)
+   const int lb = gpio_get_level(boot);
+-  const esp_sleep_wakeup_cause_t c = esp_sleep_get_wakeup_cause();
++  const uint32_t c = esp_sleep_get_wakeup_causes();  // a bitmap: the timer and a pin can both have fired
+   esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+   // gpio_wakeup_disable also switches the pin interrupt off: give the touch back its edges
+   gpio_wakeup_disable(tp), gpio_set_intr_type(tp, GPIO_INTR_NEGEDGE), gpio_intr_enable(tp);
+   gpio_wakeup_disable(boot);
+   ht_bus_unlock();
+-  uint8_t w = c == ESP_SLEEP_WAKEUP_TIMER ? HALO_WAKE_TIMER : !lb ? HALO_WAKE_BOOT : HALO_WAKE_TOUCH;
++  uint8_t w = (c & BIT(ESP_SLEEP_WAKEUP_TIMER)) ? HALO_WAKE_TIMER : !lb ? HALO_WAKE_BOOT : HALO_WAKE_TOUCH;
+   if (w == HALO_WAKE_TIMER && poll) {  // woke to look at the sensor
+     const uint32_t seen = imu_seen;
+     hp_motion_poll();

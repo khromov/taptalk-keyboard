@@ -14,7 +14,7 @@ TESTS   := test_wav test_textnorm test_keymap test_multipart test_sm test_formde
 # workflow. M_PI got through a green Mac build once already.
 test-linux:
 	@docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp \
-	  -v "$$(cd ../.. && pwd):/w" -w /w espressif/idf:v5.5 \
+	  -v "$$(cd ../.. && pwd):/w" -w /w espressif/idf:v6.1.1 \
 	  bash -lc 'make -C test/host clean && make -C test/host test'
 
 test: $(TESTS) gen_fixtures

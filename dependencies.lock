@@ -35,7 +35,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.6
+    version: 6.1.1
   waveshare/qmi8658:
     component_hash: b8cfbcc4147a4fbb8a5cc95c683c587dbdbe5a633f0cf5995dad02ac79cc665a
     dependencies:
@@ -52,6 +52,6 @@ direct_dependencies:
 - espressif/qrcode
 - idf
 - waveshare/qmi8658
-manifest_hash: 5132f30febaa55a6903e1073c6d52cf681bf36b8c3bacf19157dcb074edcdb07
+manifest_hash: 15f730bb65e7337761800c450d83352ed39d10ddd40d3af182fbf1b4f2fab3aa
 target: esp32s3
-version: 2.0.0
+version: 3.0.0

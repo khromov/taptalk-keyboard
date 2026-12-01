@@ -10,7 +10,7 @@
 # tools/flash.sh on the host.
 set -euo pipefail
 
-IMAGE="espressif/idf:v5.5.6"
+IMAGE="espressif/idf:v6.1.1"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # The component manager (2.5 and later) keeps IDF's own root-level
