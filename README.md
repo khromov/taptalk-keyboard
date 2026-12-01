@@ -119,6 +119,9 @@ they do on the device, rather than on Save.
   hardware buttons, a short tap of **BOOT** is Send, while holding it starts
   another recording, so you can dictate several phrases before sending; a tap
   of **PWR** is Undo, and plays the error tone when there is nothing to undo.
+  Undo takes the phrases back one at a time, newest first, as far back as the
+  last Send. Typing into another computer, or typing or an Undo being cut
+  short, starts the count again.
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.

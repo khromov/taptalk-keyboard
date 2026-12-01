@@ -39,9 +39,10 @@ static bool can_act(void)
     return app_sm_has_pending() && app_sm_state() == ST_IDLE_READY;
 }
 
-/* PWR undoes the dictation just typed. With nothing to undo the state machine
- * would ignore it in silence, which without looking at the screen reads as a
- * dead button, so say so with the error tone instead.
+/* PWR undoes the newest dictation not yet sent; tapped again, the one before
+ * it. With nothing to undo the state machine would ignore it in silence, which
+ * without looking at the screen reads as a dead button, so say so with the
+ * error tone instead.
  *
  * Only a tap is ours. A press of a second or more is a long press, the start
  * of holding PWR down to power the board off: ui_pwr_event() itself shows the

@@ -37,7 +37,7 @@ typedef enum {
     EV_BTN_RELEASE,
     EV_PRESS_LOST, /* finger slid off the button */
     EV_SEND,       /* Send: submit the last dictation with the configured chord */
-    EV_UNDO,       /* Undo: backspace the last dictation away */
+    EV_UNDO,       /* Undo: backspace the newest unsent dictation away */
     EV_REC_MAX,    /* hit the duration cap, finger may still be down */
     EV_STT_OK,
     EV_STT_EMPTY,
@@ -66,7 +66,7 @@ typedef struct {
     bool time_required; /* HTTPS needs a valid clock; LAN HTTP does not */
     bool usb_mounted;
     bool clip_usable; /* long enough, and not silence */
-    bool has_pending; /* a dictation was just typed and can be sent or undone */
+    bool has_pending; /* dictations typed since the last Send, so Send and Undo act */
     uint32_t wifi_retries;
 } sm_guards_t;
 
@@ -91,7 +91,7 @@ enum {
     ACT_PROV_STOP      = 1u << 14, /* tear the setup portal down and return to STA */
     ACT_HINT_QUIET     = 1u << 15, /* clip dropped: tell the user why */
     ACT_SEND_KEY       = 1u << 16, /* strike the configured Send chord */
-    ACT_UNDO           = 1u << 17, /* backspace the last dictation away */
+    ACT_UNDO           = 1u << 17, /* backspace the newest unsent dictation away */
     ACT_CONFIG_RELOAD  = 1u << 18, /* re-read the stored settings and apply them */
     ACT_WIFI_RESTART   = 1u << 19, /* stop the station and rejoin with the reloaded settings */
 };

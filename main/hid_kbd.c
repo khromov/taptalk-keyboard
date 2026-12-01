@@ -30,13 +30,17 @@ static TaskHandle_t s_task;
 static volatile bool s_abort;
 static volatile hid_op_t s_op;
 static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND strikes */
-static int s_last_typed_units;         /* cursor advances from the last OP_TYPE, for Undo */
+static int s_undo_chars;               /* the Backspaces OP_UNDO strikes */
+
+/* What the last OP_TYPE put on screen, and where: written by the typing task
+ * before it posts EV_TYPE_DONE, read by the state machine after it. */
+static int s_last_typed_units;
 
 /* Which host an operation goes to. Chosen once at the start of each operation
  * (hid_kbd_host()) and held to the end, so a dictation never straddles two
  * machines. */
 static hid_host_t s_host;
-static hid_host_t s_last_typed_host; /* where the text Undo would delete landed */
+static hid_host_t s_last_typed_host; /* where the text Send and Undo act on landed */
 
 #define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
 /* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
@@ -286,6 +290,8 @@ static void type_out(const char *s)
     const size_t len = strlen(s);
     size_t i = 0, skipped = 0, chars = 0;
 
+    s_last_typed_units = 0; /* until it has all landed */
+
     while (i < len) {
         if (s_abort || !host_up(s_host)) {
             ESP_LOGW(TAG, "typing aborted at byte %u/%u", (unsigned)i, (unsigned)len);
@@ -348,10 +354,10 @@ static void send_chord(uint8_t mod, uint8_t key)
     app_sm_post(EV_TYPE_DONE);
 }
 
-/* Undo: one Backspace per character the last dictation put on screen. */
+/* Undo: one Backspace per character the dictation being undone put on screen. */
 static void undo_backspaces(void)
 {
-    const int n = s_last_typed_units;
+    const int n = s_undo_chars;
     const hid_step_t press   = {.mod = 0, .key = HID_KEY_BACKSPACE};
     const hid_step_t release = {.mod = 0, .key = 0};
 
@@ -367,9 +373,6 @@ static void undo_backspaces(void)
         }
     }
 
-    /* A dictation can be undone once. Clearing the count keeps a second Undo
-     * from eating into whatever the user typed by hand afterwards. */
-    s_last_typed_units = 0;
     ESP_LOGI(TAG, "undid %d characters", n);
     app_sm_post(EV_TYPE_DONE);
 }
@@ -387,6 +390,7 @@ static void type_task(void *arg)
             /* Bring-up build with nobody paired: say what would have happened. */
             if (s_op == OP_TYPE) {
                 ESP_LOGW(TAG, "no host; would have typed: \"%s\"", s_text);
+                s_last_typed_units = 0; /* nothing landed, so nothing to undo */
                 app_sm_post(EV_TYPE_DONE);
                 continue;
             }
@@ -396,9 +400,10 @@ static void type_task(void *arg)
             continue;
         }
 
-        /* Send and Undo act on the dictation just typed. If it went to a
-         * different machine, Enter or a run of backspaces here would land
-         * somewhere the user never dictated into. Do nothing instead. */
+        /* Send and Undo act on what was dictated into one machine. If the
+         * last dictation went to a different one, Enter or a run of
+         * backspaces here would land somewhere the user never dictated into.
+         * Do nothing instead. */
         if ((s_op == OP_SEND || s_op == OP_UNDO) && s_host != s_last_typed_host) {
             ESP_LOGW(TAG, "last dictation went over %s, now on %s; ignoring %s",
                      host_name(s_last_typed_host), host_name(s_host),
@@ -468,11 +473,20 @@ esp_err_t hid_kbd_send(uint8_t mod, uint8_t key)
     return ESP_OK;
 }
 
-esp_err_t hid_kbd_undo(void)
+int hid_kbd_last_typed(hid_host_t *host)
+{
+    if (host != NULL) {
+        *host = s_last_typed_host;
+    }
+    return s_last_typed_units;
+}
+
+esp_err_t hid_kbd_undo(int chars)
 {
     if (s_task == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    s_undo_chars = chars;
     s_op    = OP_UNDO;
     s_abort = false;
     xTaskNotifyGive(s_task);

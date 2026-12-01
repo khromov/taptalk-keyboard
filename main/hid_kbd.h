@@ -59,11 +59,17 @@ esp_err_t hid_kbd_type(const char *utf8);
  * Send submits a dictation -- typically Enter, or a modifier + Enter. */
 esp_err_t hid_kbd_send(uint8_t mod, uint8_t key);
 
-/* Backspaces away exactly what the last hid_kbd_type() put on the host: one
- * Backspace per character that advanced the cursor, including any trailing
- * space. Reports back with EV_TYPE_DONE / EV_TYPE_ABORT. A no-op (still posts
- * EV_TYPE_DONE) if nothing has been typed since boot. */
-esp_err_t hid_kbd_undo(void);
+/* What the last hid_kbd_type() to finish put on screen: the characters that
+ * advanced the cursor, including any trailing space, so that this many
+ * Backspaces take it back exactly. *host (may be NULL) is where it landed.
+ * Read it after EV_TYPE_DONE; 0 if the typing was cut short or typed nothing. */
+int hid_kbd_last_typed(hid_host_t *host);
+
+/* Strikes `chars` Backspaces on the host the last dictation was typed into:
+ * how Undo takes one dictation back, given the count hid_kbd_last_typed()
+ * reported for it. Reports back with EV_TYPE_DONE / EV_TYPE_ABORT; does
+ * nothing (still EV_TYPE_DONE) if typing now goes to a different host. */
+esp_err_t hid_kbd_undo(int chars);
 
 void hid_kbd_abort(void);
 

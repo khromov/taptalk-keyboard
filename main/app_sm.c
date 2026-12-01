@@ -8,6 +8,7 @@
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
+#include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
 #include "esp_log.h"
@@ -35,16 +36,18 @@ static app_config_t s_cfg;
  * at the moment it is asked. Written only by the sm task. */
 static bool s_wifi_up, s_time_ok, s_usb;
 
-/* True from the moment a dictation finishes typing until it is sent, undone, or
- * superseded by the next recording. Gates the Send and Undo buttons. */
-static bool s_has_pending;
+/* The dictations typed since the last Send, newest on top, and the host they
+ * were all typed into. Each Undo takes one back; Send takes them all. Anything
+ * that leaves the screen not matching it -- typing, a Send or an Undo cut
+ * short, or typing now going to another host -- forgets them all, so an Undo
+ * never backspaces over text it did not type. Non-empty is what lights the
+ * Send and Undo buttons. Written only by the sm task. */
+static undo_stack_t s_undo;
+static hid_host_t s_undo_host = HID_HOST_NONE;
 
 /* A LAN settings save that arrived mid-dictation, held until the machine is
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
 static app_event_t s_deferred = EV_NONE;
-
-/* Where the dictation that Send and Undo would act on was typed. */
-static hid_host_t s_host = HID_HOST_NONE;
 
 /* What a refused press said was missing (ACT_HINT_NOT_READY), for as long as
  * that line is on the screen; NULL otherwise. An error reports something that
@@ -103,7 +106,7 @@ static int deferred_rank(app_event_t ev)
 }
 
 app_state_t app_sm_state(void) { return s_state; }
-bool app_sm_has_pending(void) { return s_has_pending; }
+bool app_sm_has_pending(void) { return undo_depth(&s_undo) > 0; }
 
 void app_sm_post(app_event_t event)
 {
@@ -128,7 +131,7 @@ static sm_guards_t current_guards(void)
         /* A host that has enumerated us, not merely a cable delivering power. */
         .usb_mounted  = s_usb,
         .clip_usable  = audio_clip_usable(),
-        .has_pending  = s_has_pending,
+        .has_pending  = undo_depth(&s_undo) > 0,
         .wifi_retries = net_wifi_retries(),
     };
     return g;
@@ -248,6 +251,8 @@ static void run_actions(uint32_t actions)
         hid_kbd_abort();
     }
     if (actions & ACT_SEND_KEY) {
+        /* Enter submits everything typed so far: none of it is Undo's now. */
+        undo_clear(&s_undo);
         uint8_t mod, key;
         send_key_chord(s_cfg.send_key, &mod, &key);
         if (hid_kbd_send(mod, key) != ESP_OK) {
@@ -255,7 +260,12 @@ static void run_actions(uint32_t actions)
         }
     }
     if (actions & ACT_UNDO) {
-        if (hid_kbd_undo() != ESP_OK) {
+        /* The newest dictation, and only that one: the next Undo takes the
+         * one before it. */
+        const int chars = undo_pop(&s_undo);
+        ESP_LOGI(TAG, "undo %d characters, %d more dictation(s) left to undo", chars,
+                 undo_depth(&s_undo));
+        if (hid_kbd_undo(chars) != ESP_OK) {
             app_sm_post(EV_TYPE_ABORT);
         }
     }
@@ -324,14 +334,11 @@ static void sm_task(void *arg)
             /* Send and Undo act on what was typed into one particular host. If
              * that host has gone, or typing now goes somewhere else, they have
              * nothing to act on: Undo would backspace over someone else's text. */
-            const hid_host_t host = hid_kbd_host();
-            if (host != s_host) {
-                s_host = host;
-                if (s_has_pending) {
-                    ESP_LOGI(TAG, "the host changed; the last dictation can no longer be sent or undone");
-                    s_has_pending = false;
-                    ui_set_pending(false);
-                }
+            if (undo_depth(&s_undo) > 0 && hid_kbd_host() != s_undo_host) {
+                ESP_LOGI(TAG, "the host changed; %d dictation(s) can no longer be sent or undone",
+                         undo_depth(&s_undo));
+                undo_clear(&s_undo);
+                ui_set_pending(false);
             }
 
             /* An error state clears itself so the device does not strand the
@@ -390,19 +397,30 @@ static void sm_task(void *arg)
         const app_state_t prev = s_state;
         s_state = out.next;
 
-        /* A dictation is Send/Undo-able from the moment it finishes typing
-         * until it is acted on or a new recording supersedes it. Typed-then-
-         * done is the only thing that arms it; entering send/undo or a fresh
-         * recording clears it. */
+        /* A dictation becomes Undo's the moment it finishes typing, on top of
+         * the ones before it: a new recording no longer pushes them out, so
+         * several phrases can be dictated, then undone one by one. Typing or
+         * keying cut short leaves an unknown amount on screen, so from there
+         * no count can be trusted. (Send and Undo themselves are taken off in
+         * run_actions, as they are issued.) */
+        const bool keying = prev == ST_TYPING || prev == ST_SENDING;
         if (ev == EV_TYPE_DONE && prev == ST_TYPING) {
-            s_has_pending = true;
-        } else if (out.next == ST_SENDING ||
-                   (out.next == ST_RECORDING && prev != ST_RECORDING)) {
-            s_has_pending = false;
+            hid_host_t where;
+            const int chars = hid_kbd_last_typed(&where);
+            if (chars > 0 && where != s_undo_host) {
+                undo_clear(&s_undo); /* typed somewhere new: the old ones are not here */
+                s_undo_host = where;
+            }
+            undo_push(&s_undo, chars);
+        } else if (keying && out.next != prev && ev != EV_TYPE_DONE) {
+            if (undo_depth(&s_undo) > 0) {
+                ESP_LOGI(TAG, "keying cut short; %d dictation(s) can no longer be undone",
+                         undo_depth(&s_undo));
+            }
+            undo_clear(&s_undo);
         }
 
         ui_set_state(s_state);
-        ui_set_pending(s_has_pending);
 
         /* Outcomes the action mask cannot express: a finished burst should
          * clear "Typing…", and a silent clip deserves to say so rather than
@@ -414,6 +432,7 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+        ui_set_pending(undo_depth(&s_undo) > 0); /* after run_actions: Send and Undo take from it */
 
         /* A hint is true only while the thing it names is missing. The moment
          * that changes -- the computer or the network is back, or something

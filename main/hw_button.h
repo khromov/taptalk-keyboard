@@ -7,11 +7,11 @@
  * strapping pin at reset; holding BOOT while the board RESETS still enters
  * download mode, which is how reflashing works.
  *
- * PWR undoes: one tap backspaces the dictation just typed. PWR belongs to the
- * AXP2101, not to a GPIO; the display engine polls the PMIC's latched flags
- * along with the battery and hands the taps over (ui_pwr_event). It cannot be
- * hold-to-talk: holding it powers the board off, and a dictation can run for
- * minutes.
+ * PWR undoes: each tap backspaces one dictation, the newest first, back as far
+ * as the last Send. PWR belongs to the AXP2101, not to a GPIO; the display
+ * engine polls the PMIC's latched flags along with the battery and hands the
+ * taps over (ui_pwr_event). It cannot be hold-to-talk: holding it powers the
+ * board off, and a dictation can run for minutes.
  *
  * Either button also brings a dimmed screen back to full brightness; the
  * tones are the confirmation when nobody is looking at it. */
