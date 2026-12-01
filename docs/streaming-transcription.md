@@ -203,8 +203,9 @@ responses are skipped silently, not errors.
 - Partial transcript text on screen as it arrives — this is the biggest UX
   win of mode 1 and costs one new `ui_set_partial(text)` in the existing
   mutex-struct-poll pattern.
-- The spectrum analyser keeps running; a subtle "N in flight" marker only if
-  hardware testing shows people wonder whether it is working.
+- The wave on the big button keeps following the microphone; a subtle "N in
+  flight" marker only if hardware testing shows people wonder whether it is
+  working.
 
 ### Configuration
 
@@ -230,9 +231,9 @@ default to `stream` later is a one-line change once validated.
 1. Real TLS upload throughput and per-request turnaround, OpenAI + local.
 2. Keep-alive reuse across sequential requests in `esp_http_client`, and
    recovery when the server closes the connection mid-dictation.
-3. Wi-Fi TX concurrent with I2S capture + LVGL flush: watch the diagnostics
-   heartbeat for capture overruns (core split already matches: net on 0,
-   audio/LVGL on 1, but PSRAM bandwidth is shared).
+3. Wi-Fi TX concurrent with I2S capture and the display's frames: watch the
+   diagnostics heartbeat for capture overruns (core split already matches:
+   net on 0, audio and the display on 1, but PSRAM bandwidth is shared).
 4. VAD thresholds against real rooms: fan noise, quiet speakers.
 5. Segment-boundary transcript quality with and without prompt chaining.
 

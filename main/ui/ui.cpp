@@ -1,0 +1,549 @@
+// ui.cpp — TapTalk's screens, on Halo (components/halo).
+//
+// One translation unit, the way the HaloWatch sketch is built: this file holds what every screen shares — the model
+// the other tasks write, the worker that does the slow things, the frame — and includes the screens themselves:
+//   ui_widgets.h   text placement, the press animation, button, slider, switch, card list
+//   ui_shape.h     the big button's wave and ring (HaloWatch's player rasteriser)
+//   ui_settings.h  Settings and the screens it opens
+//   ui_record.h    the main screen
+//   ui_setup.h     the setup hotspot's screen
+//   ui_power.h     brightness and dimming
+//   ui_debug.h     bring-up builds only: the `ui` console command
+//
+// Threads. Halo calls update() once per display refresh on its frame task (core 1) and draw() for every band of the
+// screen that changed; whatever a screen owns is touched only from those two. Other tasks reach the screen through
+// ui.h's setters, which write `model` under a spinlock; update() takes a copy, M, once a frame. Anything slow or
+// blocking that a tap asks for — NVS, the Wi-Fi API, Bluetooth — is handed to the worker task as a job, and what the
+// worker learns comes back the same way, as `info` / I.
+#include <Halo.h>
+
+#include "src/halo_assets.h"
+#include "ui.h"
+
+extern "C" {
+#include "app_sm.h"
+#include "audio_capture.h"
+#include "beeper.h"
+#include "ble_kbd.h"
+#include "config_store.h"
+#include "diagnostics.h"
+#include "esp_app_desc.h"
+#include "esp_log.h"
+#include "esp_rom_sys.h"
+#include "hid_kbd.h"
+#include "net_wifi.h"
+#include "provisioning.h"
+#include "qrcode.h"
+}
+#if !CONFIG_TAPTALK_ENABLE_HID
+#include "driver/usb_serial_jtag_vfs.h"
+#include "hal/usb_serial_jtag_ll.h"
+#endif
+
+static const char *TAG = "ui";
+
+#define W HALO_W
+#define H HALO_H
+#define CX HALO_CX
+#define CY HALO_CY
+#define DP 2.0f  // 1 Wear OS dp ≈ 2 pixels of this screen
+
+// ---------- Colours: the Wear OS dark scheme of HaloWatch, and its player's lavender ----------
+#define TEXT 0xFFF8EE           // warm white
+#define DIM 0x9E9E9E            // secondary text
+#define CARD_HI 0x2E3034        // cards and pills (surfaceContainerHigh)
+#define C_PRIMARY 0xE9DDFF      // the big button
+#define C_PRIMARY_DIM 0xD0BCFF  // the side buttons
+#define C_ON_PRIMARY 0x210F48   // icons on them
+#define C_RING 0xF0EFFF         // the ring: filled
+#define C_RING_TRACK 0x272430   // the ring: the rest
+#define C_ON_SURFACE 0xF6EDFF   // the main screen's text
+#define C_SMALL 0x3B393D        // the small buttons
+#define C_ACCENT 0xD0BCFF       // sliders, switches, check marks, the PIN
+#define C_ON_ACCENT 0x381E72
+#define C_TRACK 0x45474D        // an empty bar; a pressed "−" / "+"
+#define C_OUTLINE 0x8E9099
+#define C_ON_DISC 0x1B1B1F      // an icon on a card's coloured disc
+#define C_REC 0xFF5449          // recording
+#define C_ON_REC 0x410002
+#define C_WARN 0xFFB95C         // errors; the last seconds of a recording
+#define C_OFF 0x2B2930          // a button that would do nothing now
+#define C_ON_OFF 0x6C6874
+#define C_BUSY 0x6F6787         // the big button while a dictation is being transcribed or typed
+#define C_ICON_OFF 0x49454F     // a status icon: not connected
+#define C_PAIRING 0x8AB4F8      // the Bluetooth icon while pairing is open
+
+static HaloSpringK K_PRESS, K_RELEASE, K_GROUP_PRESS, K_M3_FAST, K_M3_DEFAULT, K_M3X_FAST, K_POWER, K_LEVEL;
+static HaloEase EASE_SHARP, EASE_EMPH;
+// The middle of the letters of each font (halo_text_mid), from a representative string: text is centred by it
+static float MID_TITLE, MID24, MID20, MID_N48, MID_IC18, MID_IC24, MID_IC32, MID_IC56;
+
+// ---------- The model: what the other tasks tell the screen ----------
+struct Model {
+  app_state_t state = ST_BOOT;
+  uint32_t clip_ms = 0;
+  bool wifi = false, usb = false, pending = false;
+  int ble = 0;
+  char status[48] = "", error[72] = "";
+  bool setup = false, setup_exit = false;
+  uint32_t setup_gen = 0;  // a new setup screen (ui_show_setup) — a new QR code to take
+  prov_info_t prov = {};
+};
+static Model model;  // written by ui.h's setters, under model_mux
+static Model M;      // the frame task's copy, taken at the start of update
+static portMUX_TYPE model_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int model_level;         // the microphone, 0..100, fifty times a second: no lock, the last one wins
+static volatile bool model_hw_button;    // BOOT or PWR was pressed
+// The setup screen's QR code: a row of modules per word, bit x — module x. [0] — as made (under model_mux), [1] — the
+// frame task's copy
+#define QR_MAX 64
+static uint64_t qr_rows[2][QR_MAX];
+static int qr_n[2];
+
+// ---------- What the worker learns for the screens ----------
+struct Info {
+  bool sta = false;  // joined a network and has an address
+  char ssid[33] = "", ip[16] = "";
+  char pin[8] = "";  // the settings page's PIN ("" — not fetched yet)
+  int host = 0;      // hid_host_t: where a keystroke would go now
+  bool ble_bonded = false;
+  int layout = 0, send_key = 0, orient = 0;  // the stored settings: an index into LAYOUTS, send_key_t, orient_t
+};
+static Info info;  // written by the worker, under info_mux
+static Info I;     // the frame task's copy
+static portMUX_TYPE info_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t info_gen;
+static uint32_t info_seen;
+
+// The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
+// moment after the last change
+static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
+                           .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL};
+static volatile uint32_t prefs_save_at;  // halo_ms() | 1 when to save; 0 — nothing to save
+
+// ---------- Jobs for the worker ----------
+enum : uint32_t {
+  JOB_PIN = 1 << 0,         // fetch the PIN (someone is at the device: this also lifts a lock left by wrong guesses)
+  JOB_PIN_NEW = 1 << 1,     // draw a new one
+  JOB_BLE_PAIR = 1 << 2,    // open the pairing window
+  JOB_BLE_FORGET = 1 << 3,  // forget the paired computer
+  JOB_BEEP = 1 << 4,        // the volume changed: apply it and let it be heard
+  JOB_INFO = 1 << 5,        // look again now
+};
+static volatile uint32_t jobs;
+static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
+static void job(uint32_t bits) {
+  __atomic_fetch_or(&jobs, bits, __ATOMIC_RELAXED);
+}
+static void prefs_changed() {
+  prefs_save_at = (halo_ms() + 800) | 1;
+}
+
+// The keyboard layouts, in the settings page's order: the stored name, and what the picker calls it. The font has
+// Latin letters only, so the two Ukrainian layouts are named in English here
+struct LayoutChoice {
+  const char *id, *label, *os;
+};
+static const LayoutChoice LAYOUTS[] = {
+    {"us", "English (US)", "Any computer"},
+    {"uk", "English (UK)", "Windows / Linux"},
+    {"us-intl", "English (US Intl)", "Windows / Linux"},
+    {"de", "Deutsch", "Windows / Linux"},
+    {"es", "Español (España)", "Windows / Linux"},
+    {"es-la", "Español (Latam)", "Windows / Linux"},
+    {"fr", "Français (AZERTY)", "Windows / Linux"},
+    {"it", "Italiano", "Windows / Linux"},
+    {"abnt2", "Português (Brasil)", "Windows / Linux"},
+    {"pt", "Português (Portugal)", "Windows / Linux"},
+    {"se", "Svenska", "Windows / Linux"},
+    {"ua", "Ukrainian", "Windows / Linux"},
+    {"se-mac", "Svenska", "macOS"},
+    {"ua-mac", "Ukrainian", "macOS"},
+};
+#define N_LAYOUTS (int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0]))
+
+// A bring-up build can show the screens in states the hardware is not in (ui_debug.h)
+#define UI_DEBUG (!CONFIG_TAPTALK_ENABLE_HID)
+#if UI_DEBUG
+#include "ui_debug.h"
+#endif
+
+// While the screen is dimmed the whole picture sits a few pixels off its place (ui_power.h sets by how much): every
+// screen's layout takes its view through this
+static float pw_shift_x, pw_shift_y;
+static HaloView shifted(const HaloView &v) {
+  HaloView s = v;
+  s.x += pw_shift_x, s.y += pw_shift_y;
+  return s;
+}
+
+#include "ui_widgets.h"
+
+#include "ui_shape.h"
+
+#include "ui_settings.h"
+
+#include "ui_record.h"
+
+#include "ui_setup.h"
+
+#include "ui_power.h"
+
+// ---------- The frame ----------
+enum { FR_NAV, FR_SETUP, FR_DARK };
+static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
+
+static void model_take() {
+  const uint32_t gen = M.setup_gen;
+  portENTER_CRITICAL(&model_mux);
+  M = model;
+  if (M.setup_gen != gen) memcpy(qr_rows[1], qr_rows[0], sizeof(qr_rows[0])), qr_n[1] = qr_n[0];
+  portEXIT_CRITICAL(&model_mux);
+  if (info_gen != info_seen) {
+    portENTER_CRITICAL(&info_mux);
+    I = info, info_seen = info_gen;
+    portEXIT_CRITICAL(&info_mux);
+  }
+#if UI_DEBUG
+  dbg_apply();
+#endif
+}
+
+static void update(float dt) {
+  halo_finger_update();  // the finger — once a frame, first
+  diag_beat_ui();
+  model_take();
+  power_tick(dt);   // dimming and brightness; hides a touch that only woke the screen
+  record_tick(dt);  // the main screen follows the state machine whatever is on top of it
+  const int mode = pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
+  if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
+  switch (mode) {
+    case FR_SETUP: setup_update(dt); break;
+    case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
+  }
+}
+
+static void draw() {  // for each band with changes, on a black background
+  switch (fr_mode) {
+    case FR_SETUP: setup_draw(); break;
+    case FR_NAV: halo_nav_draw(); break;
+  }
+}
+
+// ---------- The worker: Halo's own loop, and whatever must not run on the frame task ----------
+static void info_refresh(bool with_config) {
+  Info n;
+  portENTER_CRITICAL(&info_mux);
+  n = info;
+  portEXIT_CRITICAL(&info_mux);
+  n.sta = net_wifi_sta_info(n.ssid, sizeof(n.ssid), n.ip, sizeof(n.ip));
+  if (!n.sta) n.ssid[0] = n.ip[0] = 0;
+  n.host = (int)hid_kbd_host();
+#if CONFIG_TAPTALK_ENABLE_BLE
+  n.ble_bonded = ble_kbd_bonded();
+#endif
+  if (with_config) {
+    static app_config_t cfg;  // large: not on this task's stack
+    if (config_load(&cfg) == ESP_OK) {
+      n.layout = 0;
+      for (int i = 0; i < N_LAYOUTS; i++)
+        if (!strcmp(config_kbd_layout(&cfg), LAYOUTS[i].id)) n.layout = i;
+      n.send_key = (int)cfg.send_key, n.orient = (int)cfg.orientation;
+    }
+  }
+  portENTER_CRITICAL(&info_mux);
+  memcpy(n.pin, info.pin, sizeof(n.pin));  // the PIN is set by its own jobs
+  info = n;
+  portEXIT_CRITICAL(&info_mux);
+  info_gen = info_gen + 1;
+}
+
+static void info_pin(const char *pin) {
+  portENTER_CRITICAL(&info_mux);
+  strlcpy(info.pin, pin, sizeof(info.pin));
+  portEXIT_CRITICAL(&info_mux);
+  info_gen = info_gen + 1;
+}
+
+// A stored setting changed on the device: the same path as a save from the settings page — write it, then let the
+// state machine reload and apply everything when it is quiet
+static void store_setting(int layout, int send_key, int orient) {
+  static app_config_t cfg;
+  if (config_load(&cfg) != ESP_OK) return;
+  if (layout >= 0 && layout < N_LAYOUTS) strlcpy(cfg.kbd_layout, LAYOUTS[layout].id, sizeof(cfg.kbd_layout));
+  if (send_key >= 0 && send_key < SEND_KEY_COUNT) cfg.send_key = (send_key_t)send_key;
+  if (orient >= 0 && orient < ORIENT_COUNT) cfg.orientation = (orient_t)orient;
+  if (config_save(&cfg) != ESP_OK) {
+    ESP_LOGE(TAG, "could not store the setting");
+    return;
+  }
+  app_sm_post(EV_SETTINGS_CHANGED);
+}
+
+static SemaphoreHandle_t started;
+static volatile bool start_ok;
+
+static void worker_task(void *) {
+  // Before the first frame: springs, curves, text metrics, the screens' static parts, the stored preferences
+  K_PRESS = halo_spring(0.222f / 3, 0.70f);        // press: 3 times faster than expressive fast
+  K_RELEASE = halo_spring(HALO_M3X_SLOW);          // release — slow, with a slight bounce
+  K_GROUP_PRESS = halo_spring(0.222f / 2, 0.70f);  // the main screen's row of buttons
+  K_M3_FAST = halo_spring(HALO_M3_FAST);
+  K_M3_DEFAULT = halo_spring(HALO_M3_DEFAULT);
+  K_M3X_FAST = halo_spring(HALO_M3X_FAST);
+  K_POWER = halo_spring(0.25f, 1);
+  K_LEVEL = halo_spring(0.12f, 1);
+  halo_ease_make(EASE_SHARP, 0, 0, 0, 1);
+  halo_ease_make(EASE_EMPH, 0.4f, 0, 0.2f, 1);
+  MID_TITLE = halo_text_mid(t_title, "Settings");
+  MID24 = halo_text_mid(t24, "Ready");
+  MID20 = halo_text_mid(t20, "Ready");
+  MID_N48 = halo_text_mid(n48, "0123456789");
+  MID_IC18 = halo_text_mid(ic18, "\uf1eb");
+  MID_IC24 = halo_text_mid(ic24, "\uf013");
+  MID_IC32 = halo_text_mid(ic32, "\uf067");
+  MID_IC56 = halo_text_mid(ic56, "\uf130");
+  if (config_load_ui_prefs(&prefs) != ESP_OK) ESP_LOGW(TAG, "preferences not read; using the defaults");
+  beeper_set_volume(prefs.beep_volume);
+  settings_build();
+  record_build();
+  setup_build();
+  power_build();
+  halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
+#if UI_DEBUG
+  halo_command("ui", dbg_command);
+#endif
+
+  HaloConfig cfg;
+  cfg.name = "taptalk";
+  cfg.brightness = pw_start_level();
+  // One core draws. The second would be a helper task on core 0, the radio's core, and the frame task waits for its
+  // half of every wide band with no timeout: a busy Wi-Fi or Bluetooth stack would freeze the screen
+  cfg.two_cores = false;
+  // Two bands of 11.8 KB instead of three: one being drawn while the other goes out. They are internal DMA memory,
+  // which the radios need more than a third band helps a single drawing core
+  cfg.buffers = 2;
+#if CONFIG_TAPTALK_ENABLE_HID
+  cfg.report_ms = 0;  // the frame-rate line belongs to bring-up builds
+#endif
+  start_ok = halo_begin(update, draw, cfg);
+  if (start_ok) {
+    // The clock stays at full speed. Halo would drop it to 80 MHz whenever the screen is still, by writing the clock
+    // registers directly. HaloWatch does that with its radios off; with Wi-Fi and Bluetooth running it is untried,
+    // and a third of the speed would also slow an upload or a burst of typing that happens under a still screen
+    halo_cpu_scaling(false);
+  }
+  xSemaphoreGive(started);
+
+  uint32_t info_at = 0, config_at = 0;
+  bool config_seen = false;
+  for (;;) {
+    // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
+    // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
+    halo_loop();
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+
+    const uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
+    if (todo & (JOB_PIN | JOB_PIN_NEW)) {
+      char pin[8] = "";
+      if (todo & JOB_PIN_NEW) provisioning_new_pin(pin, sizeof(pin));
+      else provisioning_pin(pin, sizeof(pin));
+      info_pin(pin);
+    }
+#if CONFIG_TAPTALK_ENABLE_BLE
+    if (todo & JOB_BLE_FORGET) ble_kbd_forget_all();
+    if (todo & JOB_BLE_PAIR) ble_kbd_open_pairing();
+#endif
+    if (todo & JOB_BEEP) beeper_set_volume(prefs.beep_volume), beeper_play(BEEP_PRESS);
+    const int layout = __atomic_exchange_n(&job_layout, -1, __ATOMIC_RELAXED);
+    const int send_key = __atomic_exchange_n(&job_send_key, -1, __ATOMIC_RELAXED);
+    const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
+    const bool stored = layout >= 0 || send_key >= 0 || orient >= 0;
+    if (stored) store_setting(layout, send_key, orient);
+    const uint32_t save_at = prefs_save_at;
+    if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
+      prefs_save_at = 0;
+      const ui_prefs_t p = prefs;
+      if (config_save_ui_prefs(&p) != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
+    }
+
+    // Twice a second: the network, the host. The stored settings, which the settings page in a browser changes
+    // behind our back, only when a screen that shows them opens, and shortly after a change made here, once the
+    // state machine has reloaded them
+    if (stored) config_at = (now + 400) | 1;
+    const bool due = config_at && (int32_t)(now - config_at) >= 0;
+    if (todo || due || !config_seen || now - info_at >= 500) {
+      const bool with_config = (todo & JOB_INFO) || due || !config_seen;
+      info_refresh(with_config);
+      info_at = now;
+      if (with_config) config_seen = true, config_at = 0;
+    }
+  }
+}
+
+// ---------- Halo's port: commands only in a build that keeps the USB-Serial-JTAG console ----------
+// With the USB keyboard in (the shipping build) the console is a CDC interface of the keyboard itself, and whatever
+// computer it is plugged into could drive the screen and take screenshots of it — the PIN included. So no input there.
+#if CONFIG_TAPTALK_ENABLE_HID
+extern "C" int halo_serial_in(void) {
+  return -1;
+}
+#else
+// Straight from the USB-Serial-JTAG controller's receive FIFO: a non-blocking read() of the console returns nothing
+// unless that port's driver is installed, and the worker must never block here
+extern "C" int halo_serial_in(void) {
+  uint8_t c;
+  return usb_serial_jtag_ll_read_rxfifo(&c, 1) == 1 ? c : -1;
+}
+// Text goes out through stdio like every other log line. A dump (a screenshot is 330 KB of pixels) goes straight into
+// the controller's transmit FIFO, waiting for room: the console's own write gives up on a full FIFO after 50 ms and
+// drops what did not fit, which is right for a log and ruins a picture. While a dump runs Halo keeps the log quiet,
+// so nothing else is writing to the port
+extern "C" size_t halo_serial_out(const uint8_t *buf, size_t n) {
+  if (!halo_quiet) {
+    const size_t w = fwrite(buf, 1, n, stdout);
+    fflush(stdout);
+    return w;
+  }
+  size_t done = 0;
+  int64_t stalled = 0;
+  while (done < n) {
+    const int w = usb_serial_jtag_ll_write_txfifo(buf + done, n - done);
+    if (w > 0) {
+      done += w, stalled = 0;
+      continue;
+    }
+    // Full: hand the packet over. A reading host empties the FIFO within a fraction of a millisecond, so look again
+    // soon; only if it stays full give the CPU away, and after half a second of that give up
+    usb_serial_jtag_ll_txfifo_flush();
+    const int64_t now = esp_timer_get_time();
+    if (!stalled) stalled = now;
+    if (now - stalled > 500000) break;  // nobody is reading the port: let go rather than hang the worker
+    if (now - stalled > 2000) vTaskDelay(1);
+    else esp_rom_delay_us(40);
+  }
+  usb_serial_jtag_ll_txfifo_flush();
+  return n;  // never 0: Halo's sender loops until everything is "written"
+}
+#endif
+
+// ---------- ui.h ----------
+extern "C" esp_err_t ui_init(void) {
+#if !CONFIG_TAPTALK_ENABLE_HID
+  // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
+  usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);
+#endif
+  started = xSemaphoreCreateBinary();
+  if (!started) return ESP_ERR_NO_MEM;
+  // Core 1: Halo's interrupts (the panel's TE line, its DMA, the touch chip) land on the core that starts it, and
+  // core 0 is the radio's. Priority 2: above idle, below everything that has a deadline
+  if (xTaskCreatePinnedToCore(worker_task, "ui", 8192, nullptr, 2, nullptr, 1) != pdPASS) return ESP_ERR_NO_MEM;
+  xSemaphoreTake(started, portMAX_DELAY);
+  return start_ok ? ESP_OK : ESP_FAIL;
+}
+
+#define MODEL_SET(field, value)       \
+  do {                                \
+    portENTER_CRITICAL(&model_mux);   \
+    model.field = (value);            \
+    portEXIT_CRITICAL(&model_mux);    \
+  } while (0)
+
+extern "C" void ui_set_state(app_state_t state) {
+  MODEL_SET(state, state);
+}
+
+extern "C" void ui_set_level(int percent) {
+  model_level = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+}
+
+extern "C" void ui_set_clip(uint32_t ms, int peak) {
+  (void)peak;
+  MODEL_SET(clip_ms, ms);
+}
+
+extern "C" void ui_note_hw_button(void) {
+  model_hw_button = true;
+}
+
+extern "C" void ui_set_wifi(bool connected) {
+  MODEL_SET(wifi, connected);
+}
+
+extern "C" void ui_set_usb(bool connected) {
+  MODEL_SET(usb, connected);
+}
+
+extern "C" void ui_set_ble(int status) {
+  MODEL_SET(ble, status);
+}
+
+extern "C" void ui_set_flip(bool flipped) {
+  halo_flip(flipped);  // a request the frame task applies between frames
+}
+
+extern "C" void ui_set_pending(bool pending) {
+  MODEL_SET(pending, pending);
+}
+
+static void model_text(char *dst, size_t cap, const char *text) {
+  portENTER_CRITICAL(&model_mux);
+  strlcpy(dst, text ? text : "", cap);
+  portEXIT_CRITICAL(&model_mux);
+}
+
+extern "C" void ui_set_status(const char *text) {
+  model_text(model.status, sizeof(model.status), text);
+}
+
+extern "C" void ui_set_error(const char *text) {
+  model_text(model.error, sizeof(model.error), text);
+}
+
+extern "C" void ui_clear_msg(void) {
+  portENTER_CRITICAL(&model_mux);
+  model.status[0] = model.error[0] = 0;
+  portEXIT_CRITICAL(&model_mux);
+}
+
+// The QR code's modules, as the generator hands them over
+static uint64_t qr_new[QR_MAX];
+static int qr_new_n;
+static void qr_take(esp_qrcode_handle_t qr) {
+  const int n = esp_qrcode_get_size(qr);
+  if (n <= 0 || n > QR_MAX) return;
+  for (int y = 0; y < n; y++) {
+    uint64_t row = 0;
+    for (int x = 0; x < n; x++)
+      if (esp_qrcode_get_module(qr, x, y)) row |= 1ull << x;
+    qr_new[y] = row;
+  }
+  qr_new_n = n;
+}
+
+extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
+  // What a phone's camera reads to join the hotspot. Made here, on the caller's task: it takes a few milliseconds
+  char payload[96];
+  snprintf(payload, sizeof(payload), "WIFI:T:WPA;S:%s;P:%s;;", info->ssid, info->pass);
+  esp_qrcode_config_t qc = ESP_QRCODE_CONFIG_DEFAULT();
+  qc.display_func = qr_take;
+  qc.max_qrcode_version = 10;
+  qc.qrcode_ecc_level = ESP_QRCODE_ECC_MED;
+  qr_new_n = 0;
+  if (esp_qrcode_generate(&qc, payload) != ESP_OK || !qr_new_n) ESP_LOGE(TAG, "no QR code for the hotspot");
+  portENTER_CRITICAL(&model_mux);
+  memcpy(qr_rows[0], qr_new, sizeof(qr_rows[0])), qr_n[0] = qr_new_n;
+  model.prov = *info;
+  model.setup = true, model.setup_exit = can_exit, model.setup_gen++;
+  portEXIT_CRITICAL(&model_mux);
+}
+
+extern "C" void ui_show_main(void) {
+  MODEL_SET(setup, false);
+}
+
+extern "C" uint8_t ui_pwr_event(void) {
+  if (!start_ok) return 0;
+  const uint8_t ev = halo_pwr_event();
+  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
+}

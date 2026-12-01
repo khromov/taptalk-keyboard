@@ -1,0 +1,10 @@
+# Where the linker puts parts of this component that should not go to their default place.
+#
+# The screens (ui/ui.cpp) keep a few hundred drawing items and their strings as zero-initialised statics: about 20 KB
+# that only the display engine's frame task and the UI worker touch, never an interrupt handler. Internal RAM is the
+# pool this board runs out of first, so they go to PSRAM.
+[mapping:taptalk_ui]
+archive: libmain.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        ui (extram_bss)

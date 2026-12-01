@@ -49,9 +49,9 @@ void app_sm_post(app_event_t event)
     if (s_queue == NULL) {
         return;
     }
-    /* Never block: the caller may be the LVGL render task, a Wi-Fi event
-     * handler, or an HTTP worker, none of which may stall. A dropped event is
-     * recoverable; a stalled render task is not. */
+    /* Never block: the caller may be the UI task, a Wi-Fi event handler, or
+     * an HTTP worker, none of which may stall. A dropped event is
+     * recoverable; a stalled UI task is not. */
     if (xQueueSend(s_queue, &event, 0) != pdTRUE) {
         ESP_LOGW(TAG, "event queue full, dropped event %d", (int)event);
     }
@@ -213,9 +213,9 @@ static void run_actions(uint32_t actions)
     if (actions & ACT_SHOW_ERROR) {
         beeper_play(BEEP_ERROR);
         /* Prefer the real reason over a generic one. */
-        ui_set_error(!config_is_provisioned(&s_cfg) ? "Not configured - tap Setup"
+        ui_set_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Wi-Fi"
                    : stt_error()[0] != '\0'      ? stt_error()
-                                                 : "Error - tap Setup or wait");
+                                                 : "Error - wait, or open Wi-Fi");
     }
 }
 
@@ -334,6 +334,6 @@ void app_sm_start(const app_config_t *cfg)
 
     s_queue = xQueueCreate(EVENT_QUEUE_DEPTH, sizeof(app_event_t));
     configASSERT(s_queue != NULL);
-    /* Core 1, alongside LVGL and audio; core 0 belongs to the radio. */
+    /* Core 1, alongside audio; core 0 belongs to the radio. */
     xTaskCreatePinnedToCore(sm_task, "app_sm", 5120, NULL, 5, NULL, 1);
 }

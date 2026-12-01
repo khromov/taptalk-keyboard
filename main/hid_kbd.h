@@ -12,6 +12,10 @@
 
 #include "esp_err.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Installs TinyUSB and starts the typing task. Call once, late in boot: it
  * takes the console with it. */
 esp_err_t hid_kbd_start(void);
@@ -24,6 +28,18 @@ void hid_kbd_set_layout(const char *name);
 /* True once a host has enumerated us. There is no point recording with nobody
  * to type into, so this gates the record button. */
 bool hid_kbd_mounted(void);
+
+/* Where a keystroke would go if one were typed now: USB while a host has
+ * enumerated us there, otherwise Bluetooth while a paired host is connected
+ * and encrypted, otherwise nowhere. The same rule each typing operation uses
+ * to pick its host (once, at its start). Safe from any task. */
+typedef enum {
+    HID_HOST_NONE,
+    HID_HOST_USB,
+    HID_HOST_BLE,
+} hid_host_t;
+
+hid_host_t hid_kbd_host(void);
 
 /* Types `utf8` on the typing task and posts EV_TYPE_DONE, or EV_TYPE_ABORT if
  * the host went away mid-string. Safe to call from the state machine task. */
@@ -41,3 +57,7 @@ esp_err_t hid_kbd_send(uint8_t mod, uint8_t key);
 esp_err_t hid_kbd_undo(void);
 
 void hid_kbd_abort(void);
+
+#ifdef __cplusplus
+}
+#endif

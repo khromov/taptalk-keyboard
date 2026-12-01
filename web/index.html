@@ -119,10 +119,11 @@
   }
 
   /* --------------------------------------------------------------- device */
-  /* One clock for the whole scene, as on the device: hold -> the disc turns
-     red with a timer and the ring -> release -> "Transcribing..." over a dimmed
-     disc -> "Typing..." while the words land below -> Undo and Send appear.
-     Separate loops would drift apart and stop reading as cause and effect. */
+  /* One clock for the whole scene, as on the device: hold -> "Listening", the
+     button becomes a red wave and the ring starts to fill -> release ->
+     "Transcribing", then "Typing" while the words land below, with an arc
+     going round the ring -> "Send or undo", with Undo and Send lit. Separate
+     loops would drift apart and stop reading as cause and effect. */
   .stage {
     --cycle: 8s;
     display: flex; flex-direction: column; align-items: center;
@@ -130,63 +131,77 @@
     margin: 40px 0 38px;
   }
 
-  /* Portrait: the panel's native frame, and the firmware's default. */
+  /* Upright: the panel's native frame, and the firmware's default. */
   .device { width: min(300px, 74vw); height: auto; filter: drop-shadow(0 30px 60px rgba(0,0,0,.6)); }
 
-  .device .rec,
-  .device .ring { opacity: 0; animation: rec var(--cycle) linear infinite; }
+  /* Listening: the word, the timer, the red wave and its ring... */
+  .device .rec { opacity: 0; animation: rec var(--cycle) linear infinite; }
   @keyframes rec {
     0%, 7.5%   { opacity: 0 }
     8.5%, 45%  { opacity: 1 }
     46%, 100%  { opacity: 0 }
   }
-
-  /* The ring is one full turn per two-minute clip, so a few seconds of speech
-     is a short arc at 12 o'clock -- drawn to that scale, not exaggerated.
-     It rewinds while hidden. */
-  .device .arc { stroke-dasharray: 0 900; animation: arc var(--cycle) linear infinite; }
-  @keyframes arc {
-    0%, 8%     { stroke-dasharray: 0 900 }
-    45.5%, 100% { stroke-dasharray: 20.4 900 }
+  /* ...in place of the round button and its plain ring. */
+  .device .still { animation: still var(--cycle) linear infinite; }
+  @keyframes still {
+    0%, 7.5%   { opacity: 1 }
+    8.5%, 45%  { opacity: 0 }
+    46%, 100%  { opacity: 1 }
   }
 
-  /* Recording timer: one label per half second, each shown for its slot. */
+  /* The wave turns 36 degrees every 3 s; its shape repeats every 36. */
+  .device .turn { transform-box: fill-box; transform-origin: center; animation: turn 3s linear infinite; }
+  @keyframes turn { to { transform: rotate(-36deg) } }
+
+  /* The ring fills over the two minutes a recording may last, so a few
+     seconds of speech is a short red arc at 12 o'clock -- drawn to that scale,
+     not exaggerated. pathLength is 120, a unit a second. The offset keeps the
+     arc's start at 12 o'clock while the wave turns under it. */
+  .device .fill { stroke-dasharray: 0 120; animation: fill var(--cycle) linear infinite, follow 3s linear infinite; }
+  @keyframes fill {
+    0%, 8.5%   { stroke-dasharray: 0 120 }
+    45%, 100%  { stroke-dasharray: 2.9 120 }
+  }
+  @keyframes follow { to { stroke-dashoffset: -12 } }
+
+  /* The recording's length, under the word: one label a second. */
   .device .tm { opacity: 0; animation: tm var(--cycle) step-end infinite; }
-  @keyframes tm { 0% { opacity: 1 } 6.25%, 100% { opacity: 0 } }
+  @keyframes tm { 0% { opacity: 1 } 12.5%, 100% { opacity: 0 } }
 
-  /* The green disc steps aside while the red one shows (its glow would tint
-     the red one's), then comes back dimmed to 40% while busy (transcribing,
-     then typing), with the spinner in the mic's place. */
-  .device .idle { animation: busy var(--cycle) linear infinite; }
+  /* Transcribing, then typing: the button greys, and an arc goes round the
+     ring once every 1.2 s. */
+  .device .busy { opacity: 0; animation: busy var(--cycle) linear infinite; }
   @keyframes busy {
-    0%, 7.5%     { opacity: 1 }
-    8.5%, 45%    { opacity: 0 }
-    46%, 71.5%   { opacity: .4 }
-    72.5%, 100%  { opacity: 1 }
-  }
-  .device .mic { animation: mic var(--cycle) linear infinite; }
-  @keyframes mic {
-    0%, 7.5%     { opacity: 1 }
-    8.5%, 71.5%  { opacity: 0 }
-    72.5%, 100%  { opacity: 1 }
-  }
-  .device .spin { opacity: 0; animation: spinshow var(--cycle) linear infinite; }
-  @keyframes spinshow {
     0%, 45%      { opacity: 0 }
     46%, 71.5%   { opacity: 1 }
     72.5%, 100%  { opacity: 0 }
   }
-  .device .sarc { transform-box: fill-box; transform-origin: center; animation: spin 1s linear infinite; }
+  .device .sarc { transform-box: fill-box; transform-origin: center; animation: spin 1.2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg) } }
+  .device .mic { animation: mic var(--cycle) linear infinite; }
+  @keyframes mic {
+    0%, 7.5%     { fill: #210f48 }
+    8.5%, 45%    { fill: #410002 }
+    46%, 100%    { fill: #210f48 }
+  }
 
+  .device .w-ready,
+  .device .plain { animation: ready var(--cycle) linear infinite; }
+  @keyframes ready { 0%, 7.5% { opacity: 1 } 8.5%, 71.5% { opacity: 0 } 72.5%, 100% { opacity: 1 } }
+  .device .w-usb { animation: usb var(--cycle) linear infinite; }
+  @keyframes usb { 0%, 7.5% { opacity: 1 } 8.5%, 94% { opacity: 0 } 97%, 100% { opacity: 1 } }
   .device .st1 { opacity: 0; animation: st1 var(--cycle) linear infinite; }
   @keyframes st1 { 0%, 45% { opacity: 0 } 46%, 57.5% { opacity: 1 } 58%, 100% { opacity: 0 } }
   .device .st2 { opacity: 0; animation: st2 var(--cycle) linear infinite; }
   @keyframes st2 { 0%, 57.5% { opacity: 0 } 58%, 71.5% { opacity: 1 } 72.5%, 100% { opacity: 0 } }
 
-  /* Undo and Send appear once a dictation has landed. */
+  /* Undo and Send light up once a dictation has landed. */
   .device .act { opacity: 0; animation: act var(--cycle) ease infinite; }
   @keyframes act { 0%, 72% { opacity: 0 } 74%, 94% { opacity: 1 } 97%, 100% { opacity: 0 } }
+  .device .acb { animation: acb var(--cycle) ease infinite; }
+  @keyframes acb { 0%, 72% { fill: #2b2930 } 74%, 94% { fill: #d0bcff } 97%, 100% { fill: #2b2930 } }
+  .device .aci { animation: aci var(--cycle) ease infinite; }
+  @keyframes aci { 0%, 72% { fill: #6c6874 } 74%, 94% { fill: #210f48 } 97%, 100% { fill: #6c6874 } }
 
   /* ---- below: the words land on the computer ---- */
   .typed-out {
@@ -228,8 +243,10 @@
     html { scroll-behavior: auto; }
     .eyebrow .dot, .device *, .typed, .typed-out .field { animation: none !important; }
     /* A still frame: a dictation has just landed. */
-    .device .rec, .device .ring, .device .spin, .device .st1, .device .st2, .device .tm { opacity: 0; }
-    .device .idle, .device .mic, .device .act { opacity: 1; }
+    .device .rec, .device .busy, .device .st1, .device .st2, .device .tm, .device .w-usb { opacity: 0; }
+    .device .still, .device .plain, .device .w-ready, .device .act { opacity: 1; }
+    .device .acb { fill: #d0bcff; }
+    .device .aci { fill: #210f48; }
     .typed { width: 16ch; border-right-color: transparent; }
   }
 
@@ -440,10 +457,13 @@
 </header>
 
 <div class="stage">
-  <!-- The TapTalk main screen as the firmware draws it (main/ui.c), on the
-       368x448 portrait panel at (30,30): disc r98 centred 8px above the middle,
-       the ring r130 x 8, corner icons, Undo/Send in 96px corner targets. -->
-  <svg class="device" viewBox="0 0 432 508" role="img" aria-label="The TapTalk screen, upright, on a pure black background: a big green microphone button in the middle, USB and Bluetooth icons top-left, a Wi-Fi icon top-right, and two hardware buttons, BOOT and PWR, on the device's right edge. Holding the button turns it red, with a recording timer and a thin white ring around it. On release it reads Transcribing, then Typing, and once the words are typed, Undo and Send appear in the bottom corners.">
+  <!-- The TapTalk main screen as the firmware draws it (main/ui/ui_record.h), on
+       the 368x448 panel at (30,30): status icons along the top, the state and a
+       line under it, the hold-to-talk button (r64) in its ring (r76) between the
+       Undo and Send capsules, and the Settings and Wi-Fi buttons below.
+       Icons: Font Awesome Free 6 by @fontawesome, https://fontawesome.com,
+       license https://fontawesome.com/license/free (icons: CC BY 4.0). -->
+  <svg class="device" viewBox="0 0 432 508" role="img" aria-label="The TapTalk main screen, upright, on a pure black background: USB and Bluetooth icons top-left, Wi-Fi and battery top-right; the word Ready with USB keyboard under it; a big lavender microphone button in a thin ring, between dimmed Undo and Send buttons; and two small buttons below, Settings and Wi-Fi. The BOOT and PWR buttons are on the device's right edge. Holding the button turns it into a red wave that reads Listening, with a timer. On release it reads Transcribing, then Typing, with an arc going round the ring, and once the words are typed, Undo and Send light up.">
     <defs>
       <linearGradient id="caseFill" x1="0" y1="0" x2=".35" y2="1">
         <stop offset="0" stop-color="#2c3641"/><stop offset="1" stop-color="#11161c"/>
@@ -460,35 +480,9 @@
         <stop offset="0" stop-color="#fff" stop-opacity=".07"/>
         <stop offset=".36" stop-color="#fff" stop-opacity="0"/>
       </linearGradient>
-      <!-- The disc as tools/bake_button.py shades it: a lit dome with a soft
-           outer glow. -->
-      <radialGradient id="discIdle" cx=".5" cy=".36" r=".66">
-        <stop offset="0" stop-color="#c2ffe2"/>
-        <stop offset=".42" stop-color="#62efb1"/>
-        <stop offset="1" stop-color="#148a54"/>
-      </radialGradient>
-      <radialGradient id="discRec" cx=".5" cy=".36" r=".66">
-        <stop offset="0" stop-color="#ffd3cd"/>
-        <stop offset=".42" stop-color="#ff8576"/>
-        <stop offset="1" stop-color="#c12a1e"/>
-      </radialGradient>
-      <radialGradient id="glowIdle" cx=".5" cy=".5" r=".5">
-        <stop offset=".79" stop-color="#3ddc97" stop-opacity=".38"/>
-        <stop offset=".88" stop-color="#3ddc97" stop-opacity=".1"/>
-        <stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="glowRec" cx=".5" cy=".5" r=".5">
-        <stop offset=".79" stop-color="#ff6e5e" stop-opacity=".38"/>
-        <stop offset=".88" stop-color="#ff6e5e" stop-opacity=".1"/>
-        <stop offset="1" stop-color="#ff6e5e" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="spec" cx=".5" cy=".5" r=".5">
-        <stop offset="0" stop-color="#fff" stop-opacity=".5"/>
-        <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-      </radialGradient>
     </defs>
 
-    <!-- BOOT and PWR, on the right edge: under your right thumb in portrait. -->
+    <!-- BOOT and PWR, on the right edge: under your right thumb, upright. -->
     <rect x="414" y="150" width="12" height="50" rx="4" fill="url(#keyFill)"/>
     <rect x="414" y="214" width="12" height="50" rx="4" fill="url(#keyFill)"/>
 
@@ -498,94 +492,63 @@
     <rect x="20" y="20" width="388" height="468" rx="54" fill="#030405"/>
     <rect x="30" y="30" width="368" height="448" rx="44" fill="#000"/>
 
-    <!-- top-left: USB (grey: not plugged into a computer) -->
-    <g transform="translate(78 72)" stroke="#39434d" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M0 15V-11"/><path d="M-4.5 -6.5 0 -13l4.5 6.5"/>
-      <circle cx="0" cy="15" r="2.8" fill="#39434d" stroke="none"/>
-      <path d="M0 4-7.5 0v-4.5"/><rect x="-10" y="-9.5" width="5" height="5" rx="1" fill="#39434d" stroke="none"/>
-      <path d="M0 8.5 7.5 4.5V0"/><circle cx="7.5" cy="-2.5" r="2.6" fill="#39434d" stroke="none"/>
-    </g>
-    <!-- next to it: Bluetooth (green: a paired computer is connected) -->
-    <g transform="translate(114 72)" stroke="#3ddc97" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M-7 -6.5 7 6.5 0 13V-13l7 6.5L-7 6.5"/>
-    </g>
-    <!-- top-right: Wi-Fi; tapping it shows the settings address and PIN -->
-    <g transform="translate(350 70)" stroke="#3ddc97" stroke-width="2.6" fill="none" stroke-linecap="round">
-      <path d="M-6.4 2.6a9 9 0 0 1 12.8 0"/>
-      <path d="M-12 -3a17 17 0 0 1 24 0"/>
-      <path d="M-17.7 -8.7a25 25 0 0 1 35.4 0"/>
-      <circle cx="0" cy="9" r="2.7" fill="#3ddc97" stroke="none"/>
+    <!-- status: USB power and Bluetooth (lit: connected), Wi-Fi and the battery -->
+    <path transform="translate(64.8 50.6) scale(0.0352)" fill="#d0bcff" d="M642 268Q641 273 637 276L548 329Q546 330 543 330Q541 330 539 329Q535 327 534 322V286H296Q308 307 319 332Q329 356 340 374Q351 392 365 393H392V366Q393 358 401 357H490Q498 358 499 366V455Q498 463 490 464H401Q393 463 392 455V428H365Q334 427 315 400Q297 374 285 343Q275 319 265 303Q254 287 241 286H140Q134 309 115 324Q97 339 71 339Q41 339 21 318Q1 298 0 268Q1 238 21 218Q41 197 71 197Q97 197 115 212Q134 227 140 250Q147 250 153 250Q173 253 184 244Q196 234 215 190Q241 130 262 118Q283 105 313 108Q318 108 324 108Q337 74 374 72Q397 73 412 88Q427 103 428 126Q427 148 412 163Q397 179 374 179Q337 177 324 144H294Q280 144 269 162Q258 180 248 204Q237 229 224 250H535V215Q535 210 539 207Q544 205 548 207L637 261Q641 263 642 268Z"/>
+    <path transform="translate(102.4 50.6) scale(0.0352)" fill="#d0bcff" d="M196 272 289 169 196 272 289 169 143 12V218L57 132L26 164L134 272L26 380L57 412L143 326L146 524L294 375L196 272ZM237 169 187 219 237 169 187 219V119L237 169ZM187 325 237 375 187 325 237 375 187 425V325Z"/>
+    <path transform="translate(302.8 50.6) scale(0.0352)" fill="#d0bcff" d="M54 214Q106 164 174 136Q242 107 320 107Q398 107 466 136Q534 164 586 214Q596 223 609 223Q621 223 631 213Q640 203 640 190Q640 177 630 168Q569 109 490 76Q411 44 320 43Q229 44 150 76Q71 109 10 168Q0 177 0 190Q0 203 9 213Q19 223 31 223Q44 223 54 214ZM320 267Q407 269 468 323Q479 332 491 331Q504 330 513 320Q522 310 521 297Q521 284 511 275Q472 241 424 222Q375 203 320 203Q265 203 216 222Q168 241 130 275Q120 284 119 297Q118 310 127 320Q136 330 149 331Q161 332 172 323Q233 269 320 267ZM384 427Q383 391 352 372Q320 354 288 372Q257 391 256 427Q257 463 288 482Q320 500 352 482Q383 463 384 427Z"/>
+    <path transform="translate(341.9 50.6) scale(0.0352)" fill="#9e9e9e" d="M464 171Q479 172 480 187V347Q479 362 464 363H80Q65 362 64 347V187Q65 172 80 171H464ZM80 107Q46 108 23 130Q1 153 0 187V347Q1 381 23 404Q46 426 80 427H464Q498 426 521 404Q543 381 544 347V331Q558 331 567 322Q576 313 576 299V235Q576 221 567 212Q558 203 544 203V187Q543 153 521 130Q498 108 464 107H80ZM448 203H96H448H96V331H448V203Z"/>
+
+    <!-- what the device is doing, and under it what to know -->
+    <g font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-weight="600" text-anchor="middle">
+      <g font-size="34" fill="#f6edff">
+        <text class="w-ready" x="214" y="118">Ready</text>
+        <text class="rec" x="214" y="118">Listening</text>
+        <text class="st1" x="214" y="118">Transcribing</text>
+        <text class="st2" x="214" y="118">Typing</text>
+      </g>
+      <g font-size="24" fill="#9e9e9e">
+        <text class="w-usb" x="214" y="152.5">USB keyboard</text>
+        <g class="rec">
+          <text class="tm" x="214" y="152.5" style="animation-delay:.68s">0:00</text>
+          <text class="tm" x="214" y="152.5" style="animation-delay:1.68s">0:01</text>
+          <text class="tm" x="214" y="152.5" style="animation-delay:2.68s">0:02</text>
+        </g>
+        <text class="act" x="214" y="152.5">Send or undo</text>
+      </g>
     </g>
 
-    <!-- the button: green at rest, dimmed while busy -->
-    <g class="idle">
-      <circle cx="214" cy="246" r="124" fill="url(#glowIdle)"/>
-      <circle cx="214" cy="246" r="98" fill="url(#discIdle)"/>
-      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
-      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
+    <!-- Undo and Send: dark until a dictation is waiting, then lavender -->
+    <rect class="acb" x="49" y="200" width="74" height="108" rx="37" fill="#2b2930"/>
+    <rect class="acb" x="305" y="200" width="74" height="108" rx="37" fill="#2b2930"/>
+    <path class="aci" transform="translate(70.0 237.3) scale(0.0625)" fill="#6c6874" d="M126 171H176H126H176Q190 171 199 180Q208 189 208 203Q208 217 199 226Q190 235 176 235H48Q34 235 25 226Q16 217 16 203V75Q16 61 25 52Q34 43 48 43Q62 43 71 52Q80 61 80 75V126L98 109Q142 65 199 50Q256 36 313 50Q370 65 414 109Q458 153 473 210Q487 267 473 324Q458 381 414 425Q370 469 313 484Q256 498 199 484Q142 469 98 425Q88 416 88 403Q88 390 98 380Q107 371 120 371Q133 371 143 380Q192 427 256 427Q320 427 369 380Q416 331 416 267Q416 203 369 154Q320 107 256 107Q192 107 143 154L126 171Z"/>
+    <path class="aci" transform="translate(326.0 237.3) scale(0.0625)" fill="#6c6874" d="M498 17Q514 28 512 48L448 464Q445 479 432 487Q418 494 404 488L284 439L216 513Q200 528 180 521Q161 512 160 491V407Q160 401 164 397L332 214Q340 203 331 192Q321 183 309 191L106 372L18 328Q1 319 0 300Q0 281 16 271L464 15Q482 6 498 17Z"/>
+
+    <!-- the button at rest, and its ring -->
+    <circle class="plain" cx="214" cy="254" r="76" fill="none" stroke="#272430" stroke-width="8"/>
+    <circle class="still" cx="214" cy="254" r="64" fill="#e9ddff"/>
+    <!-- while it is transcribed and typed: greyed, an arc going round -->
+    <g class="busy">
+      <circle cx="214" cy="254" r="64" fill="#6f6787"/>
+      <g class="sarc" fill="none" stroke-width="8" stroke-linecap="round">
+        <circle cx="214" cy="254" r="76" stroke="#f0efff" stroke-dasharray="119.4 358.1"/>
+        <circle cx="214" cy="254" r="76" stroke="#272430" stroke-dasharray="336.6 140.9" stroke-dashoffset="-130.1"/>
+      </g>
     </g>
-    <!-- ...and red while you hold it -->
+    <!-- while you hold it: a wave of 10 lobes, and its ring filling from 12 o'clock -->
     <g class="rec">
-      <circle cx="214" cy="246" r="124" fill="url(#glowRec)"/>
-      <circle cx="214" cy="246" r="98" fill="url(#discRec)"/>
-      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
-      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
-    </g>
-
-    <!-- microphone glyph, the same shape tools/bake_mic.py bakes -->
-    <g class="mic" transform="translate(214 242.7) scale(1.333)" fill="#04150e">
-      <rect x="-15" y="-44" width="30" height="56" rx="15"/>
-      <path d="M-30 -8a30 30 0 0 0 60 0" fill="none" stroke="#04150e" stroke-width="6" stroke-linecap="round"/>
-      <rect x="-3.5" y="20" width="7" height="16" rx="3"/>
-      <rect x="-17" y="34" width="34" height="6" rx="3"/>
-    </g>
-
-    <!-- the recording timer, in place of the mic -->
-    <g fill="#fff" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="30" font-weight="600" text-anchor="middle">
-      <text class="tm" x="214" y="257" style="animation-delay:.64s">0.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:1.14s">0.5s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:1.64s">1.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:2.14s">1.5s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:2.64s">2.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:3.14s">2.5s</text>
-    </g>
-
-    <!-- the ring: a faint full track, and the arc filling clockwise from the
-         top. Rotated -90 because an SVG circle's dash starts at 3 o'clock. -->
-    <g class="ring" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" transform="rotate(-90 214 246)">
-      <circle cx="214" cy="246" r="130" stroke-opacity=".2"/>
-      <circle class="arc" cx="214" cy="246" r="130"/>
-    </g>
-
-    <!-- busy spinner, concentric with the button -->
-    <g class="spin" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round">
-      <circle cx="214" cy="246" r="43" stroke-opacity=".2"/>
-      <circle class="sarc" cx="214" cy="246" r="43" stroke-dasharray="150 270.2"/>
-    </g>
-
-    <!-- status line, bottom-left -->
-    <g fill="#8a97a3" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17">
-      <text class="st1" x="46" y="432">Transcribing...</text>
-      <text class="st2" x="46" y="432">Typing...</text>
-    </g>
-
-    <!-- bottom corners: Undo (amber) and Send (green), after a dictation -->
-    <g class="act" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17" font-weight="500" text-anchor="middle">
-      <g transform="translate(94 414)">
-        <text y="-14" fill="#f5b638">Undo</text>
-        <g transform="translate(0 14) scale(1.3) translate(0 -7)" stroke="#f5b638" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke-width="2.2" d="M-12 7-4 -.5H9.5a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H-4Z"/>
-          <path stroke-width="2" d="M-.5 3.5 6.5 10.5M6.5 3.5-.5 10.5"/>
-        </g>
-      </g>
-      <g transform="translate(334 414)">
-        <text y="-14" fill="#3ddc97">Send</text>
-        <g transform="translate(0 14) scale(1.3) translate(-1.5 -5.5)" stroke="#3ddc97" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M11 -2v9H-8"/>
-          <path d="M-2 1-8 7l6 6"/>
-        </g>
+      <g class="turn" stroke-width="8" stroke-linecap="round">
+        <path fill="none" stroke="#272430" d="M214 186.7 218.3 185.7 222.9 183.4 228 180.8 233.2 179.1 238.2 179.5 242.5 182.1 245.7 186.6 248.3 191.7 250.6 196.3 253.6 199.5 257.6 201.3 262.7 202.1 268.3 203 273.6 204.7 277.4 208 279.3 212.6 279.3 218.1 278.4 223.7 277.6 228.8 278 233.2 280.2 237 283.9 240.7 288 244.7 291.1 249.1 292.3 254 291.1 258.9 288 263.3 283.9 267.3 280.2 271 278 274.8 277.6 279.2 278.4 284.3 279.3 289.9 279.3 295.4 277.4 300 273.6 303.3 268.3 305 262.7 305.9 257.6 306.7 253.6 308.5 250.6 311.7 248.3 316.3 245.7 321.4 242.5 325.9 238.2 328.5 233.2 328.9 228 327.2 222.9 324.6 218.3 322.3 214 321.3 209.7 322.3 205.1 324.6 200 327.2 194.8 328.9 189.8 328.5 185.5 325.9 182.3 321.4 179.7 316.3 177.4 311.7 174.4 308.5 170.4 306.7 165.3 305.9 159.7 305 154.4 303.3 150.6 300 148.7 295.4 148.7 289.9 149.6 284.3 150.4 279.2 150 274.8 147.8 271 144.1 267.3 140 263.3 136.9 258.9 135.7 254 136.9 249.1 140 244.7 144.1 240.7 147.8 237 150 233.2 150.4 228.8 149.6 223.7 148.7 218.1 148.7 212.6 150.6 208 154.4 204.7 159.7 203 165.3 202.1 170.4 201.3 174.4 199.5 177.4 196.3 179.7 191.7 182.3 186.6 185.5 182.1 189.8 179.5 194.8 179.1 200 180.8 205.1 183.4 209.7 185.7Z"/>
+        <path class="fill" fill="none" stroke="#ff5449" pathLength="120" d="M214 186.7 218.3 185.7 222.9 183.4 228 180.8 233.2 179.1 238.2 179.5 242.5 182.1 245.7 186.6 248.3 191.7 250.6 196.3 253.6 199.5 257.6 201.3 262.7 202.1 268.3 203 273.6 204.7 277.4 208 279.3 212.6 279.3 218.1 278.4 223.7 277.6 228.8 278 233.2 280.2 237 283.9 240.7 288 244.7 291.1 249.1 292.3 254 291.1 258.9 288 263.3 283.9 267.3 280.2 271 278 274.8 277.6 279.2 278.4 284.3 279.3 289.9 279.3 295.4 277.4 300 273.6 303.3 268.3 305 262.7 305.9 257.6 306.7 253.6 308.5 250.6 311.7 248.3 316.3 245.7 321.4 242.5 325.9 238.2 328.5 233.2 328.9 228 327.2 222.9 324.6 218.3 322.3 214 321.3 209.7 322.3 205.1 324.6 200 327.2 194.8 328.9 189.8 328.5 185.5 325.9 182.3 321.4 179.7 316.3 177.4 311.7 174.4 308.5 170.4 306.7 165.3 305.9 159.7 305 154.4 303.3 150.6 300 148.7 295.4 148.7 289.9 149.6 284.3 150.4 279.2 150 274.8 147.8 271 144.1 267.3 140 263.3 136.9 258.9 135.7 254 136.9 249.1 140 244.7 144.1 240.7 147.8 237 150 233.2 150.4 228.8 149.6 223.7 148.7 218.1 148.7 212.6 150.6 208 154.4 204.7 159.7 203 165.3 202.1 170.4 201.3 174.4 199.5 177.4 196.3 179.7 191.7 182.3 186.6 185.5 182.1 189.8 179.5 194.8 179.1 200 180.8 205.1 183.4 209.7 185.7Z"/>
+        <path fill="#ff5449" stroke="none" d="M214 198.7 217.5 197.7 221.4 195.3 225.7 192.6 230.2 190.8 234.5 190.9 238 193.3 240.6 197.4 242.5 202.2 244.2 206.4 246.5 209.2 249.9 210.6 254.5 210.9 259.6 211.2 264.3 212.4 267.7 215 269.1 219 268.8 223.9 267.5 228.8 266.4 233.2 266.6 236.9 268.6 240 272.1 242.9 276 246.2 279.2 249.9 280.3 254 279.2 258.1 276 261.8 272.1 265.1 268.6 268 266.6 271.1 266.4 274.8 267.5 279.2 268.8 284.1 269.1 289 267.7 293 264.3 295.6 259.6 296.8 254.5 297.1 249.9 297.4 246.5 298.8 244.2 301.6 242.5 305.8 240.6 310.6 238 314.7 234.5 317.1 230.2 317.2 225.7 315.4 221.4 312.7 217.5 310.3 214 309.3 210.5 310.3 206.6 312.7 202.3 315.4 197.8 317.2 193.5 317.1 190 314.7 187.4 310.6 185.5 305.8 183.8 301.6 181.5 298.8 178.1 297.4 173.5 297.1 168.4 296.8 163.7 295.6 160.3 293 158.9 289 159.2 284.1 160.5 279.2 161.6 274.8 161.4 271.1 159.4 268 155.9 265.1 152 261.8 148.8 258.1 147.7 254 148.8 249.9 152 246.2 155.9 242.9 159.4 240 161.4 236.9 161.6 233.2 160.5 228.8 159.2 223.9 158.9 219 160.3 215 163.7 212.4 168.4 211.2 173.5 210.9 178.1 210.6 181.5 209.2 183.8 206.4 185.5 202.2 187.4 197.4 190 193.3 193.5 190.9 197.8 190.8 202.3 192.6 206.6 195.3 210.5 197.7Z"/>
       </g>
     </g>
+    <path class="mic" transform="translate(193.0 224.8) scale(0.1094)" fill="#210f48" d="M192 11Q151 12 124 39Q97 66 96 107V267Q97 308 124 335Q151 362 192 363Q233 362 260 335Q287 308 288 267V107Q287 66 260 39Q233 12 192 11ZM64 227Q62 205 40 203Q18 205 16 227V267Q17 335 60 383Q102 431 168 441V475H120Q98 477 96 499Q98 521 120 523H192H264Q286 521 288 499Q286 477 264 475H216V441Q282 431 324 383Q367 335 368 267V227Q366 205 344 203Q322 205 320 227V267Q319 321 283 358Q246 394 192 395Q138 394 101 358Q65 321 64 267V227Z"/>
+
+    <!-- Settings and Wi-Fi (the address and PIN of the settings page) -->
+    <rect x="87.5" y="356" width="88" height="64" rx="32" fill="#3b393d"/>
+    <rect x="252.5" y="356" width="88" height="64" rx="32" fill="#3b393d"/>
+    <path transform="translate(119.5 375.5) scale(0.0469)" fill="#f6edff" d="M496 178Q500 192 490 202L446 242Q448 254 448 267Q448 280 446 292L490 332Q500 342 496 356Q489 374 480 391L475 399Q465 415 453 430Q443 441 429 437L373 419Q353 435 329 444L317 502Q313 516 298 519Q278 523 256 523Q234 523 213 519Q199 516 195 502L183 444Q159 435 139 419L83 437Q69 441 59 430Q46 415 37 399L32 391Q23 374 16 357Q12 342 22 332L66 293Q64 280 64 267Q64 254 66 242L22 202Q12 192 16 178Q23 160 32 143L37 135Q46 119 59 104Q69 93 83 97L139 115Q159 99 183 89L195 32Q199 18 214 15Q234 11 256 11Q278 11 299 15Q313 18 317 32L329 89Q353 99 373 115L429 97Q443 93 453 104Q466 119 476 135L480 143Q489 160 496 178ZM256 347Q301 346 325 307Q347 267 325 227Q301 188 256 187Q211 188 187 227Q165 267 187 307Q211 346 256 347Z"/>
+    <path transform="translate(281.5 375.5) scale(0.0469)" fill="#f6edff" d="M54 214Q106 164 174 136Q242 107 320 107Q398 107 466 136Q534 164 586 214Q596 223 609 223Q621 223 631 213Q640 203 640 190Q640 177 630 168Q569 109 490 76Q411 44 320 43Q229 44 150 76Q71 109 10 168Q0 177 0 190Q0 203 9 213Q19 223 31 223Q44 223 54 214ZM320 267Q407 269 468 323Q479 332 491 331Q504 330 513 320Q522 310 521 297Q521 284 511 275Q472 241 424 222Q375 203 320 203Q265 203 216 222Q168 241 130 275Q120 284 119 297Q118 310 127 320Q136 330 149 331Q161 332 172 323Q233 269 320 267ZM384 427Q383 391 352 372Q320 354 288 372Q257 391 256 427Q257 463 288 482Q320 500 352 482Q383 463 384 427Z"/>
 
     <!-- a faint reflection on the glass -->
     <rect x="20" y="20" width="388" height="468" rx="54" fill="url(#glassSheen)"/>
@@ -614,13 +577,13 @@
     </div>
   </esp-web-install-button>
   <p class="beneath">About a minute · <strong>Chrome or Edge</strong> on a desktop · a <strong>USB-C data cable</strong></p>
-  <p class="beneath">Firmware v0.2.0 · one image for both board revisions, V1 and V2</p>
+  <p class="beneath">Firmware v0.2.0 · for the V2 board, <a href="#boards">not V1</a></p>
 </div>
 
 <div class="buy-banner">
   <div class="txt">
     <b>Don't have the board yet?</b>
-    <span>Waveshare ESP32-S3-Touch-AMOLED-1.8. Either revision, V1 or V2, works. <a href="#boards">More on that</a>.</span>
+    <span>Waveshare ESP32-S3-Touch-AMOLED-1.8, the V2 revision. <a href="#boards">More on that</a>.</span>
     <p class="disclosure">Affiliate link &mdash; I earn a small commission, at no extra cost to you.</p>
   </div>
   <a class="buy" href="https://s.click.aliexpress.com/e/_c349By9V" rel="nofollow sponsored noopener" target="_blank">
@@ -635,18 +598,15 @@
   <p class="lede">Four things worth knowing before you click Install.</p>
   <div class="cards two">
 
-    <div class="card good" id="boards">
+    <div class="card warn" id="boards">
       <h3>
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16.5 9.5"/></svg>
-        V1 or V2: one image runs on both
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+        It's for the V2 board
       </h3>
-      <p>Waveshare sells two revisions under this name: V1 (<code>SH8601</code>
-      display, <code>FT3168</code> touch) and V2 (<code>CO5300</code>,
-      <code>CST816</code>). The firmware tells them apart at boot by the touch
-      controller.</p>
-      <p>V2 is confirmed on hardware. V1 is supported: its display code is
-      Waveshare's own, from BSP 1.1.4, but it hasn't yet been run on a V1 board
-      since the switch to one image.</p>
+      <p>Waveshare sells two revisions under this name. This firmware runs on
+      V2 (<code>CO5300</code> display, <code>CST820</code> touch). V1
+      (<code>SH8601</code> display, <code>FT3168</code> touch) is not
+      supported.</p>
       <p class="more"><a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/hardware.md">Hardware notes</a></p>
     </div>
 
@@ -704,12 +664,15 @@
   <div class="card later">
     <h3>
       <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a10 10 0 0 1 14 0"/><path d="M8.5 16.3a5 5 0 0 1 7 0"/><circle cx="12" cy="19.6" r=".6" fill="currentColor"/></svg>
-      Change settings later, from your computer
+      Change settings later, on the device or from your computer
     </h3>
-    <p>Once the device is on your network, the same settings page is served at its
-    IP address. Tap the Wi-Fi icon on the device to see that address and a
-    6-digit PIN, which saving requires. The PIN stays the same across restarts,
-    so your browser can remember it, and the device has a <b>New PIN</b> button
+    <p>The device's own <b>Settings</b> cover the keyboard layout, the Send key,
+    Bluetooth pairing, the display and the tones. Anything that needs typing (the
+    Wi-Fi password, the endpoint, the API key) is on the settings page.</p>
+    <p>Once the device is on your network, that page is served at its IP
+    address. Tap the Wi-Fi button on the device to see the address and a 6-digit
+    PIN, which saving requires. The PIN stays the same across restarts, so your
+    browser can remember it, and the same screen has a <b>New PIN</b> button for
     when you want a fresh one.</p>
   </div>
 </section>
@@ -718,29 +681,32 @@
   <p class="kicker">Using it</p>
   <h2>Hold to talk, tap to send</h2>
   <p class="lede">Use the touch screen, or the two buttons on the side. The buttons
-  work with the screen dark; a short tone confirms each press.</p>
+  work without looking: a short tone confirms each press, and either one wakes a
+  dimmed screen.</p>
   <div class="cards three">
     <div class="card ctl">
       <div class="how"><kbd>BOOT</kbd> hold</div>
       <h3>Talk</h3>
       <p>Hold, speak, release, just like the big on-screen button. TapTalk
-      waits for the full transcript, then types it.</p>
+      waits for the full transcript, then types it. Hold again to add another
+      phrase before you send.</p>
+    </div>
+    <div class="card ctl">
+      <div class="how"><kbd>BOOT</kbd> tap</div>
+      <h3>Send</h3>
+      <p>Once a dictation is typed: presses Enter, or Cmd/Ctrl/Shift+Enter if
+      you set one, for chat apps. TapTalk never presses Enter on its own.</p>
     </div>
     <div class="card ctl">
       <div class="how"><kbd>PWR</kbd> tap</div>
-      <h3>Send</h3>
-      <p>Presses Enter, or Cmd/Ctrl/Shift+Enter if you set one, for chat
-      apps. TapTalk never presses Enter on its own.</p>
-    </div>
-    <div class="card ctl">
-      <div class="how"><kbd>PWR</kbd> double-tap</div>
       <h3>Undo</h3>
       <p>Deletes the dictation it just typed.</p>
     </div>
   </div>
   <p class="note">
     <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>
-    <span>Send and Undo are on the screen too, in the bottom corners.</span>
+    <span>Undo and Send are on the screen too, either side of the big button.
+    They light up while there is a dictation to act on.</span>
   </p>
 </section>
 
@@ -764,9 +730,11 @@
       </h3>
       <p>Pair <b>TapTalk Keyboard</b> in your computer's Bluetooth settings.
       Paired computers reconnect automatically.</p>
-      <p class="fine">A new computer can pair only while nothing is paired yet, or
-      in the first 3 minutes after power-on. That's deliberate, so strangers
-      can't pair with it.</p>
+      <p class="fine">A new computer can pair only while nothing is paired yet, in
+      the first 3 minutes after power-on, or for 3 minutes after you tap
+      <b>Pair a computer</b> in the device's Bluetooth settings. That's
+      deliberate, so strangers can't pair with it. <b>Forget computer</b>, on the
+      same screen, deletes every pairing.</p>
     </div>
   </div>
 </section>
@@ -802,24 +770,23 @@
   <div class="cards two">
     <div class="card">
       <dl class="facts">
-        <div><dt>Mic button</dt><dd>Big and green. Red while you hold it, with a timer and a thin ring around it.</dd></div>
-        <div><dt>Status icons</dt><dd>USB and Bluetooth top-left, Wi-Fi top-right. Tap Wi-Fi for the settings address and PIN.</dd></div>
-        <div><dt>Undo, Send</dt><dd>The bottom corners, once a dictation is typed.</dd></div>
-        <div><dt>Idle</dt><dd>The screen fades after 45 seconds.</dd></div>
+        <div><dt>Mic button</dt><dd>Big and lavender. While you hold it, it becomes a red wave that moves with your voice, and the ring around it fills over the two minutes a recording may last.</dd></div>
+        <div><dt>Status icons</dt><dd>USB and Bluetooth top-left, Wi-Fi and the battery top-right.</dd></div>
+        <div><dt>Undo, Send</dt><dd>Either side of the mic button. They light up once a dictation is typed.</dd></div>
+        <div><dt>Settings, Wi-Fi</dt><dd>The two small buttons below. Wi-Fi shows the settings page's address and PIN.</dd></div>
+        <div><dt>Always On</dt><dd>Left alone, the screen fades to near-dark and stays visible. A touch or either button brings it back, and the waking touch presses nothing. Switch it off, and the screen goes black instead.</dd></div>
       </dl>
     </div>
     <div class="card">
       <h3>Orientation</h3>
-      <p>Portrait by default, with both hardware buttons under your right
-      thumb. Settings offers:</p>
+      <p>Upright by default, with both hardware buttons under your right
+      thumb. The device's Display settings and the settings page both offer:</p>
       <ul class="chips" aria-label="Orientation options">
-        <li class="hl">Fixed vertical</li>
-        <li>Mirrored vertical</li>
-        <li>Fixed horizontal</li>
-        <li>Mirrored horizontal</li>
-        <li>Auto-rotate</li>
+        <li class="hl">Upright</li>
+        <li>Upside down</li>
+        <li>Automatic</li>
       </ul>
-      <p class="more" style="color:var(--fg-faint)">Auto-rotate follows the board's accelerometer.</p>
+      <p class="more" style="color:var(--fg-faint)">Automatic follows the board's accelerometer and keeps the screen the right way up.</p>
     </div>
   </div>
 </section>

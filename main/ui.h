@@ -1,29 +1,47 @@
-/* LVGL screen.
+/* The screen.
  *
- * The state machine never calls LVGL. It calls the ui_set_* functions below,
- * which take a mutex and update a plain struct. A single lv_timer, running
- * inside the BSP's LVGL task and therefore already holding the LVGL lock,
- * polls that struct and is the only place widgets are ever touched. */
+ * The display, the touch chip and every pixel belong to Halo (components/halo),
+ * and Halo is single-threaded: only its frame task may touch what is drawn.
+ * So nothing below draws. Each function writes a small model under a lock and
+ * returns at once; the frame task reads the model once a frame and the screens
+ * (main/ui/) follow it. Every function is safe from any task, none from an
+ * interrupt. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "core/sm.h"
 #include "esp_err.h"
+
+/* The screens are C++ (main/ui/ui.cpp); everything else here is C. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include "core/sm.h"
 #include "provisioning.h"
 
-/* Call after bsp_display_start(). Takes the LVGL lock internally. */
+/* Starts Halo: the I2C bus, the IO expander, the panel, the touch chip and
+ * the frame task. Blocks until the first of those are up (under a second).
+ *
+ * Must be the first thing to touch the hardware: Halo creates the I2C bus the
+ * PMIC, the codec and the accelerometer are on (board_i2c_bus()), and on its
+ * way up it switches the AXP2101's LDOs off -- so pmic_init() has to run after
+ * this to put the microphone's rail back.
+ *
+ * ESP_FAIL means Halo refused to start (it does that for one start after two
+ * crash resets in a row): there is then no screen and no I2C bus. */
 esp_err_t ui_init(void);
 
 void ui_set_state(app_state_t state);
 void ui_set_level(int percent);     /* live mic level, 0..100 */
 
+/* The clip being recorded: its length so far. */
 void ui_set_clip(uint32_t ms, int peak);
 
-/* The BOOT button was pressed. Safe from any task. On a lit screen it counts
- * as activity; on a dark one it keeps the screen dark for the dictation it
- * starts, until the next touch. */
+/* BOOT or PWR was pressed. On a lit screen it counts as activity; on a dimmed
+ * one it keeps the screen dimmed for the dictation it starts, until the next
+ * touch. */
 void ui_note_hw_button(void);
 
 void ui_set_wifi(bool connected);
@@ -33,28 +51,38 @@ void ui_set_usb(bool connected);
  * (ble_kbd_status_t's values). */
 void ui_set_ble(int status);
 
-/* Turns the whole UI to an lv_display_rotation_t value. Safe from any task;
- * it lands on the next UI tick. */
-void ui_set_rotation(int lv_rotation);
+/* Turns the picture and the touch screen upside down. It lands on the next
+ * frame. */
+void ui_set_flip(bool flipped);
 
-/* A dictation has been typed and can now be Sent or Undone. Lights the two
- * bottom-corner buttons; they are dimmed and inert otherwise. */
+/* A dictation has been typed and can now be Sent or Undone. Lights the Undo
+ * and Send buttons; they are dimmed and inert otherwise. */
 void ui_set_pending(bool pending);
 
-/* Transient, low-stakes: "Transcribing…", "Typing…". Dim text, no badge. */
+/* Transient, low-stakes: "No speech detected". Shown under the state. */
 void ui_set_status(const char *text);
 
-/* Something went wrong and the user needs to be able to read it. Raises a
- * warning badge; tapping the badge shows the full text, which is where a
- * message like "Rate limited or out of credit" actually earns its keep. The
- * badge stays until the next recording starts, so an error cannot flash past
- * while you are looking away. */
+/* Something went wrong and the user needs to be able to read it. Shown in
+ * place of the status, in the warning colour, until the next recording starts
+ * -- so an error cannot flash past while you are looking away. */
 void ui_set_error(const char *text);
 
 void ui_clear_msg(void);
 
-/* Swaps to the setup screen and shows how to reach the portal. */
+/* Covers everything with the setup screen: how to reach the portal. */
 void ui_show_setup(const prov_info_t *info, bool can_exit);
 
-/* Return to the main screen after setup, without a reboot. */
+/* Uncovers what was there before the setup screen, without a reboot. */
 void ui_show_main(void);
+
+/* The PWR key, which Halo reads from the AXP2101 along with the battery: what
+ * happened since the last call. A short press is reported after release; a
+ * long one after ~1.5 s, while still held (and holding on powers the board
+ * off, which is the PMIC's own doing). One caller only: the button task. */
+#define UI_PWR_CLICK (1u << 0)
+#define UI_PWR_LONG  (1u << 1)
+uint8_t ui_pwr_event(void);
+
+#ifdef __cplusplus
+}
+#endif

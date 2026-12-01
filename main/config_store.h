@@ -1,5 +1,11 @@
 /* Persistent configuration in NVS.
  *
+ * Thread-safe: every function that touches NVS takes one lock, so a load
+ * never sees half of a save. The settings page (HTTP server task), the state
+ * machine and the UI task all call in. The lock does not make a load, an edit
+ * and a save atomic together; two tasks doing that at once can each lose the
+ * other's change.
+ *
  * SECURITY: the transcription API key is stored in PLAINTEXT. Flash encryption is not
  * enabled (it burns eFuses irreversibly and breaks plaintext reflashing, which
  * the web-flasher story depends on). Anyone with physical access to the board
@@ -10,8 +16,13 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* 32 bytes is the 802.11 SSID limit; 64 is the WPA2 passphrase limit.
  * Provider keys and endpoint URLs can both be substantially longer. */
@@ -38,17 +49,27 @@ typedef enum {
     SEND_KEY_COUNT,
 } send_key_t;
 
-/* How the screen is turned. Stored as a small integer, so only ever append.
- * 0 is the default, which is also what a device with no stored value (or a
- * blank NVS) reads back. */
+/* Which way up the screen is. Stored as a small integer, so the values never
+ * change and new ones only ever append. 0 is the default, which is also what a
+ * device with no stored value (or a blank NVS) reads back.
+ *
+ * 2 and 3 are landscape values that older firmware may have stored. There is
+ * no landscape mode, so they are placeholders: config_load() (and
+ * config_orient_from_int()) turn them into ORIENT_UPRIGHT and ORIENT_FLIPPED,
+ * and the next save writes that back. Nothing else ever sees them. */
 typedef enum {
-    ORIENT_PORTRAIT = 0,  /* "Fixed vertical": upright, both buttons under the right thumb */
-    ORIENT_PORTRAIT_FLIP, /* "Mirrored vertical": the same, turned 180 degrees */
-    ORIENT_LANDSCAPE,     /* "Fixed horizontal": USB-C at the top (the original layout) */
-    ORIENT_LANDSCAPE_FLIP,/* "Mirrored horizontal": USB-C at the bottom */
-    ORIENT_AUTO,          /* follows the accelerometer */
+    ORIENT_UPRIGHT = 0,          /* the panel's native portrait frame */
+    ORIENT_FLIPPED = 1,          /* the same, turned 180 degrees */
+    ORIENT_LEGACY_LANDSCAPE = 2, /* reads back as ORIENT_UPRIGHT */
+    ORIENT_LEGACY_LANDSCAPE_FLIPPED = 3, /* reads back as ORIENT_FLIPPED */
+    ORIENT_AUTO = 4,             /* the accelerometer picks upright or flipped */
     ORIENT_COUNT,
 } orient_t;
+
+/* Any stored or submitted integer as one of ORIENT_UPRIGHT, ORIENT_FLIPPED or
+ * ORIENT_AUTO: the legacy values as above, anything out of range as
+ * ORIENT_UPRIGHT. */
+orient_t config_orient_from_int(int value);
 
 typedef struct {
     char wifi_ssid[CONFIG_SSID_CAP];
@@ -62,7 +83,7 @@ typedef struct {
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     send_key_t send_key;
-    orient_t orientation;
+    orient_t orientation; /* never a legacy value after config_load() */
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error.
@@ -85,6 +106,33 @@ bool config_stt_uses_tls(const app_config_t *cfg);
  * typing exactly as they did. */
 const char *config_kbd_layout(const app_config_t *cfg);
 
+/* Preferences set on the device itself, by the UI. Same namespace as the rest
+ * (so "Erase stored credentials" resets them too), but loaded and saved on
+ * their own: the settings page never reads or writes them, and saving one
+ * never rewrites the credentials. */
+#define UI_PREFS_BRIGHTNESS_MAX     8
+#define UI_PREFS_DIM_NEVER          0 /* dim_s: the screen never dims */
+#define UI_PREFS_DIM_MIN_S          15
+#define UI_PREFS_DIM_MAX_S          300
+#define UI_PREFS_DEFAULT_BRIGHTNESS 6
+#define UI_PREFS_DEFAULT_ALWAYS_ON  1
+#define UI_PREFS_DEFAULT_DIM_S      30
+#define UI_PREFS_DEFAULT_BEEP_VOL   65
+
+typedef struct {
+    uint8_t  brightness;  /* 0..8, a step index; default 6 */
+    uint8_t  always_on;   /* 0/1; default 1 */
+    uint16_t dim_s;       /* seconds idle before the screen dims; 15..300, or 0 for never; default 30 */
+    uint8_t  beep_volume; /* 0..100, 0 = silent; default 65 */
+} ui_prefs_t;
+
+/* Missing keys (or no namespace yet) yield the defaults; stored values are
+ * clamped into range. On an NVS error *out still holds the defaults. */
+esp_err_t config_load_ui_prefs(ui_prefs_t *out);
+
+/* Writes all four, clamped into range first. */
+esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs);
+
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,
  * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND
  * (and an empty string) when none has been drawn yet. */
@@ -97,3 +145,7 @@ esp_err_t config_erase(void);
 /* "sk-proj-…GH4a" — for logs and the on-screen status line. Never log the
  * key itself; ESP_LOG output goes over a serial console anyone can attach. */
 void config_mask_key(const char *key, char *out, size_t out_cap);
+
+#ifdef __cplusplus
+}
+#endif

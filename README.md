@@ -1,7 +1,8 @@
 # TapTalk Keyboard
 
-**Hold a button. Speak. Let go.** TapTalk turns the final transcript into USB
-keystrokes. To the connected host, it is simply a standard USB keyboard.
+**Hold a button. Speak. Let go.** TapTalk turns the final transcript into
+keystrokes, over USB or Bluetooth. To the connected host, it is simply a
+standard keyboard.
 
 ### [→ Install it from your browser](https://jrfferreira.github.io/taptalk-keyboard/)
 
@@ -11,6 +12,15 @@ software on the computer: plug it into any host that accepts a standard USB
 keyboard and it types there. Configure Wi-Fi and your own transcription endpoint
 (plus an API key when it needs one) on the device.
 
+| Ready | Listening | Transcribing | Send or undo |
+| :---: | :---: | :---: | :---: |
+| ![The main screen, ready to record](docs/screenshots/main.png) | ![Recording, 47 seconds in](docs/screenshots/listening.png) | ![Transcribing](docs/screenshots/transcribing.png) | ![A dictation waiting for Send or Undo](docs/screenshots/pending.png) |
+| **Settings** | **Keyboard layout** | **Display** | **Setup hotspot** |
+| ![The Settings list](docs/screenshots/settings.png) | ![The keyboard layout picker](docs/screenshots/layout.png) | ![Display settings](docs/screenshots/display.png) | ![The setup hotspot's QR code](docs/screenshots/setup.png) |
+
+Captured from the device itself with `tools/halo.py` (see
+[the bring-up build](#bring-up-build)).
+
 ---
 
 ## The board
@@ -18,16 +28,16 @@ keyboard and it types there. Configure Wi-Fi and your own transcription endpoint
 Firmware for the **Waveshare ESP32-S3-Touch-AMOLED-1.8** — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
-Waveshare ships **two different boards under this one name**. One firmware
-image runs on both: it tells them apart at boot by their touch controller and
-brings each display up the way Waveshare's own BSP for that revision does.
+Waveshare ships **two different boards under this one name**. This firmware
+runs on **V2** only.
 
 | | Display | Touch | This firmware |
 |---|---|---|---|
-| **V1** | SH8601 | FT3168 | ✅ supported (display path from Waveshare's BSP 1.1.4) |
-| **V2** | CO5300 | CST816 | ✅ supported, confirmed on hardware |
+| **V2** | CO5300 | CST820 | ✅ supported, confirmed on hardware |
+| **V1** | SH8601 | FT3168 | ❌ not supported |
 
-[docs/hardware.md](docs/hardware.md) has the details, and the quirks of each.
+[docs/hardware.md](docs/hardware.md) has the details: which chip is driven by
+what, the boot order, and how to reflash.
 
 [**Buy the board on AliExpress**](https://s.click.aliexpress.com/e/_c349By9V) —
 affiliate link. It costs you nothing extra and sends a small commission my way.
@@ -35,9 +45,9 @@ affiliate link. It costs you nothing extra and sends a small commission my way.
 ## How it works
 
 ```
-hold the on-screen button   →  16 kHz mono WAV into PSRAM
+hold the button             →  16 kHz mono WAV into PSRAM
 release                     →  multipart HTTP(S) POST to a transcription endpoint
-transcript comes back       →  typed as USB HID keystrokes
+transcript comes back       →  typed as USB or Bluetooth HID keystrokes
 ```
 
 It types only after the final transcript arrives. Streaming speech-to-text
@@ -73,29 +83,53 @@ it raises its own Wi-Fi network and shows a QR code.
    on this board a software reset powers it off.
 
 Once it is on your network, the same settings page is served at the device's
-address. Tap the **Wi-Fi icon** (top-right) to see that address and the
-six-digit **PIN** that saving needs. The PIN stays the same across restarts,
-so your browser can remember it, and the sheet's **New PIN** button replaces
-it. The sheet's **Setup hotspot** button brings back the setup network above.
-Erasing your details also erases the PIN and any Bluetooth pairings.
+address. Tap the **Wi-Fi** button on the main screen to see that address and
+the six-digit **PIN** that saving needs. The PIN stays the same across
+restarts, so your browser can remember it, and **New PIN** on that screen
+replaces it. **Setup hotspot** brings back the setup network above; while the
+device has a network to return to, the setup screen has a **Back** button.
+Erasing your details also erases the PIN, the device's own preferences and any
+Bluetooth pairings.
 
 ## Using it
 
-- **Talk:** hold the on-screen button, or the **BOOT** button, and speak.
-  Release to transcribe and type. BOOT works with the screen dark and leaves it
-  dark; the tones confirm the press, the release, and any error.
-- **Send / Undo:** after a dictation has been typed, tap **PWR** to send it
-  (Enter, or the chord chosen in settings), or double-tap PWR to undo it.
-  There are on-screen buttons for both too.
+- **Talk:** hold the big button on the screen, or the **BOOT** button, and
+  speak. Release to transcribe and type. While you hold it, the button becomes
+  a red wave that moves with your voice, and the ring around it fills over the
+  two minutes a recording may last, turning amber for the last 15 seconds.
+  BOOT works without looking: the tones confirm the press, the release, and
+  any error.
+- **Send / Undo:** once a dictation has been typed, the Undo and Send buttons
+  either side of the big button light up. Send strikes Enter (or the chord
+  chosen in settings); Undo backspaces the dictation just typed. On the
+  hardware buttons, a short tap of **BOOT** is Send, while holding it starts
+  another recording, so you can dictate several phrases before sending; a tap
+  of **PWR** is Undo, and plays the error tone when there is nothing to undo.
+  Holding PWR powers the board off.
 - **USB or Bluetooth:** it types over USB while a computer has it plugged in,
   and over Bluetooth otherwise (on a charger, a power bank or a battery). Pair
   "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
-  pair only while nothing is paired yet, or in the first three minutes after
-  power-on. The Bluetooth icon next to USB is blue while pairing is open and
-  green while a paired computer is connected.
-- **Orientation:** portrait by default, with both buttons under your right
-  thumb. Settings offers the other fixed orientations, and Auto-rotate using
-  the board's accelerometer.
+  pair only while nothing is paired yet, in the first three minutes after
+  power-on, or for three minutes after **Pair a computer** on the device. The
+  Bluetooth icon next to USB is blue while pairing is open and lavender while a
+  paired computer is connected. **Forget computer** (tap it twice) deletes
+  every pairing.
+- **Settings on the device:** the gear button opens Settings — Wi-Fi,
+  Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
+  how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
+  About (firmware, battery, network). A swipe from the left edge goes back.
+  Whatever needs typing (the Wi-Fi password, the endpoint, the model, the
+  language, the API key) is on the settings page.
+- **Always On:** left alone for the time set in Display → Dim after (15
+  seconds to 5 minutes, or never), the screen fades to near-dark and stays
+  there, the same screen at a very low brightness, nudged a few pixels once a
+  minute so nothing burns in. A touch or either hardware button brings it back
+  to full brightness; the touch that wakes it presses nothing. Only the screen
+  rests: Wi-Fi, Bluetooth and USB stay up. With Always On switched off, the
+  screen goes black instead.
+- **Orientation:** upright by default, with both buttons under your right
+  thumb. Display → Rotation also offers upside down, and Automatic, which uses
+  the board's accelerometer to pick between the two.
 
 > [!WARNING]
 > The endpoint and API key are stored **unencrypted**. Sixty seconds with the
@@ -112,7 +146,9 @@ typed into the host.**
 
 | | |
 |---|---|
-| Display, touch, LVGL UI | ✅ on hardware |
+| Display, touch and UI (Halo) | ✅ on hardware |
+| Settings on the device | ✅ on hardware |
+| Dimming and Always On | ✅ implemented; hardware validation pending |
 | PMIC, Wi-Fi, SNTP, microphone capture | ✅ on hardware |
 | Setup portal (SoftAP + captive portal) | ✅ on hardware |
 | Transcription over HTTPS (multipart, OpenAI) | ✅ on hardware |
@@ -122,10 +158,10 @@ typed into the host.**
 | Driver or companion software on the host | ✅ none required |
 | Confirmation beeps, diagnostics heartbeat | ⚠️ shipped, not yet re-tested on the board |
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
-| BOOT hold-to-talk, PWR Send / double-tap Undo | ✅ on hardware |
+| BOOT hold-to-talk | ✅ on hardware |
+| BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
 | Settings page on the LAN, PIN-protected | ✅ on hardware |
-| Fixed orientations and auto-rotate (QMI8658) | ✅ on hardware |
-| One image for V1 and V2, detected at boot | ✅ V2 on hardware; V1 path is BSP 1.1.4's, not yet run on a V1 |
+| Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
 
@@ -148,11 +184,37 @@ Microsoft's layout definitions by `tools/gen_keymap.py`. macOS places its
 Option layer differently (on Swedish - Pro, `{ [ ] } \ |` and `€` all move),
 so the macOS tables come from macOS itself: `tools/gen_keymap_mac.py` types
 every key through an installed layout with `UCKeyTranslate`. Adding a layout is
-one generator run plus an `<option>` in the portal. Chinese and Japanese cannot
-be typed by any driverless keyboard: those scripts need an IME on the host,
-which composes text interactively on screen.
+one generator run, an `<option>` in the portal and an entry in the device's
+picker (`LAYOUTS` in `main/ui/ui.cpp`). Chinese and Japanese cannot be typed by
+any driverless keyboard: those scripts need an IME on the host, which composes
+text interactively on screen.
 
 ## Develop
+
+### Get the source
+
+The display engine comes from a git submodule, so clone with it:
+
+```sh
+git clone --recurse-submodules https://github.com/khromov/taptalk-keyboard.git
+```
+
+In a clone made without it, run `git submodule update --init` once.
+
+`third_party/HaloWatch` is [HaloWatch](https://github.com/khromov/HaloWatch)
+(MIT), whose Halo library drives the display, the touch screen and the UI. The
+submodule is never edited: `components/halo/` copies the library's sources into
+the build directory, applies `components/halo/patches/*.patch` to that copy in
+name order, and compiles it with a small Arduino-API shim
+(`components/halo/shim/`). If the submodule moves and a patch stops applying,
+the build stops and names the patch. The patches:
+
+| Patch | What it does |
+|---|---|
+| `0001-flip-180` | Turns the picture and the touch screen 180° at run time (`halo_flip`) |
+| `0002-keep-log-levels` | Keeps the app's per-tag log levels while Halo streams a screenshot |
+| `0003-safe-mode-one-start` | Halo's no-display safe mode after two crash resets lasts one start, not until power is cut |
+| `0004-dma-prefill-and-priority` | Starts each band's SPI clock only once the DMA has data ready, and gives the display's DMA channel priority |
 
 ### Build
 
@@ -162,6 +224,8 @@ in.
 ```sh
 tools/idf.sh build
 ```
+
+The application image is about 1.9 MB, in a 4 MB slot.
 
 ### Test
 
@@ -192,12 +256,51 @@ tools/flash.sh
 > reset it into the bootloader on its own. To flash: **hold BOOT, tap PWR,
 > release BOOT.**
 
+### Bring-up build
+
+`sdkconfig.bringup` leaves the USB keyboard out. The console then stays on the
+USB-Serial-JTAG port for the whole run, esptool can reset the board into the
+bootloader by itself (no BOOT + PWR), and the display engine accepts commands
+on the console. Transcripts are typed over Bluetooth only.
+
+```sh
+tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
+    -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+BUILD_DIR=build-bringup tools/flash.sh
+```
+
+`tools/halo.py` drives those commands from the computer: taps and swipes
+without a finger, and screenshots of what the panel shows. The firmware adds a
+`ui` command that shows the screens in states the hardware is not in
+(`main/ui/ui_debug.h` lists them).
+
+```sh
+python3 -m pip install --user pyserial pillow    # once
+tools/halo.py shot main.png
+tools/halo.py do "tap 101 358" "shot settings.png" "back"
+tools/halo.py do "ui pending 1" "shot pending.png" "ui off"
+```
+
+The shipping build accepts no console input. Its console is a CDC interface of
+the keyboard itself, so any computer it is plugged into could otherwise drive
+the screen and read it, PIN included.
+
+### Fonts and icons
+
+`tools/ui_assets.sh` regenerates `main/ui/src/halo_assets.{h,cpp}` from
+`main/ui/assets/halo.conf` with HaloWatch's own generator, downloading the
+fonts on first use. The output is committed, so a normal build does not need
+it.
+
 ## Layout
 
 ```
-components/waveshare_amoled_1_8/
-                   Waveshare's BSP 2.0.3, changed to detect the board revision
-                   and drive either panel; see its README.md
+third_party/HaloWatch/
+                   git submodule: HaloWatch, whose Halo library is the display
+                   driver, the touch driver and the UI engine (MIT); never edited
+components/halo/   builds Halo from the submodule: stages its sources in the
+                   build directory and applies patches/*.patch there; shim/ is
+                   the few Arduino functions it calls, over ESP-IDF
 components/core/   pure C, no esp_* headers, host-testable
   sm.c             transition function: (state, event, guards) -> (next, actions)
   keymap*.c        codepoint -> HID keystroke sequence (dead keys need two);
@@ -210,29 +313,51 @@ components/core/   pure C, no esp_* headers, host-testable
   wav.c  multipart.c  jsonesc.c
 
 main/              hardware. app_sm.c runs the actions sm.c returns.
-  pmic.c           AXP2101; the BSP never touches it
-  config_store.c   Wi-Fi and transcription settings in NVS, plaintext (see docs/security.md)
-  provisioning.c   SoftAP + captive portal + form
+  app_main.c       the boot order, and why it is that order
+  board.c          I2S and the ES8311 codec: the microphone and the speaker
+  pmic.c           AXP2101: the microphone's rail, which Halo switches off
+  ui.h             the screen's C interface: setters any task may call
+  ui/              the screens, C++ on Halo: ui.cpp (the model, the frame, the
+                   worker), ui_record.h (main screen), ui_settings.h,
+                   ui_setup.h (setup hotspot), ui_power.h (dimming, Always On),
+                   ui_shape.h (the big button's wave, from HaloWatch),
+                   ui_widgets.h, ui_debug.h (bring-up builds only)
+  ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
+                   generated from it by tools/ui_assets.sh
+  linker.lf        puts the screens' statics in PSRAM
+  hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo
+  orient.c         upright, upside down, or picked by the QMI8658 accelerometer
+  config_store.c   settings in NVS, plaintext (see docs/security.md)
+  provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
   audio_capture.c  16 kHz mono into one static PSRAM clip
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
+  ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
 
 test/host/         Makefile + a C compiler; no cmake needed
-tools/             idf.sh (docker build), flash.sh (native esptool), release.sh,
-                   gen_keymap.py (Windows .klc -> keymap table)
+tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
+                   picks the build), release.sh, halo.py (taps and screenshots,
+                   bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->
+                   keymap table), gen_keymap_mac.py
+sdkconfig.bringup  the bring-up build's overrides
 web/               the installer page, published to GitHub Pages
 ```
 
 ## Docs
 
-- [docs/hardware.md](docs/hardware.md) — V1 vs V2, the pin map, the boot
-  order, and the two ways this board bites during bring-up
+- [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
+  drives which chip, the boot order, internal RAM, and reflashing
 - [docs/security.md](docs/security.md) — where the key lives, who can read it,
   and the threat model stated plainly
+- [docs/custom-endpoints.md](docs/custom-endpoints.md) — the request the device
+  sends, and when HTTP is acceptable
+- [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design
+  exploration for transcribing while you speak; not shipped
 
 ## License
 
 Original source is [CC0](LICENSE) — public domain. Binaries built from this repo
-statically link Apache-2.0 and MIT components; see [NOTICE](NOTICE).
+statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
+the SIL Open Font License and icons under CC BY 4.0; see [NOTICE](NOTICE).

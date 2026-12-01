@@ -5,7 +5,6 @@
 #include "app_sm.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "ble_kbd.h"
@@ -21,9 +20,10 @@ void diag_beat_ui(void) { s_ui++; }
 void diag_beat_audio(void) { s_audio++; }
 void diag_beat_sm(void) { s_sm++; }
 
-/* The LVGL timer runs at 60 ms and the audio task at 20 ms, so over a 5 s
- * window they should tick ~83 and ~250 times. Zero means wedged, and wedged is
- * the failure that hides behind a healthy-looking log. */
+/* The UI beats once a frame (60 a second, 15 in Always On) and the audio task
+ * every 20 ms, so over a 5 s window they should tick ~300 (~75) and ~250
+ * times. Zero means wedged, and wedged is the failure that hides behind a
+ * healthy-looking log. */
 static void report_task(void *arg)
 {
     (void)arg;
@@ -42,9 +42,6 @@ static void report_task(void *arg)
         const size_t in_free  = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         const size_t in_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
         const size_t ps_free  = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-        /* The SPI driver allocates its transaction buffers from here. When this
-         * runs dry, esp_lcd_panel_draw_bitmap() fails, lv_display_flush_ready()
-         * is never called, and the LVGL task waits forever holding the lock. */
         static const char *const ble_name[] = {"off", "pairable", "connected"};
         const size_t dma_free  = heap_caps_get_free_size(MALLOC_CAP_DMA);
         const size_t dma_block = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
@@ -59,7 +56,7 @@ static void report_task(void *arg)
         /* Name the wedged task rather than leaving it to be inferred from
          * timestamps thirty minutes later. */
         if (d_ui == 0) {
-            ESP_LOGE(TAG, "LVGL HAS NOT RENDERED FOR %d ms -- touch is dead, the screen is frozen",
+            ESP_LOGE(TAG, "THE UI HAS NOT RUN A FRAME FOR %d ms -- touch is dead, the screen is frozen",
                      REPORT_MS);
         }
         if (d_audio == 0) {
@@ -75,23 +72,6 @@ static void report_task(void *arg)
 
 esp_err_t diag_start(void)
 {
-#if CONFIG_TAPTALK_WATCH_LVGL
-    /* Subscribe the render task to the task watchdog WITHOUT ever feeding it.
-     * A healthy LVGL task loops every few ms; a wedged one sits in one call.
-     * Either way the WDT fires -- but the point is the backtrace it prints,
-     * which names the exact function the task is stuck in. Decode it with:
-     *   xtensa-esp32s3-elf-addr2line -pfiaC -e build/taptalk-keyboard.elf <addrs>
-     * Debug builds only: this floods the log on purpose. */
-    TaskHandle_t lvgl = xTaskGetHandle("taskLVGL");
-    if (lvgl != NULL) {
-        esp_task_wdt_add(lvgl);
-        ESP_LOGW(TAG, "taskLVGL subscribed to the WDT; expect a backtrace every %d s",
-                 CONFIG_ESP_TASK_WDT_TIMEOUT_S);
-    } else {
-        ESP_LOGE(TAG, "no taskLVGL handle -- the render task was never created!");
-    }
-#endif
-
     /* Priority 1: below everything it watches, so a busy system starves this
      * task rather than the work it is reporting on. */
     const BaseType_t ok = xTaskCreatePinnedToCore(report_task, "diag", 3072, NULL, 1, NULL, 0);

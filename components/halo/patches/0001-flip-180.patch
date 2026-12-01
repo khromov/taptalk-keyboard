@@ -1,0 +1,173 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index 4bf5511..ef8a864 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -67,6 +67,13 @@ bool halo_display_is_on();
+ // fully on or off (a channel at half or more is on), so no anti-aliasing and no greys. For Always On in white text;
+ // applied between frames
+ void halo_display_idle(bool on);
++// The picture turned 180° (the board held the other way up): the sketch draws and gets the finger in the same
++// coordinates as before — the engine turns the bands on their way to the panel and the touches on their way back.
++// From any task; applied between frames, with the whole screen redrawn (asking for what is already set — nothing).
++// shot and rec keep the sketch's picture, unturned; the synthetic finger (tap, drag…) is in the sketch's coordinates.
++// Command flip 1 / flip 0
++void halo_flip(bool on);
++bool halo_flipped();
+ // The CPU clock: by default the engine runs at full speed while it draws and drops to 80 MHz after half a second with
+ // nothing to draw (halo_frame.cpp). false — it leaves the clock alone (to set it yourself: setCpuFrequencyMhz)
+ void halo_cpu_scaling(bool on);
+diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
+index 21f9cfa..cd13b97 100644
+--- a/libraries/Halo/src/halo_display.cpp
++++ b/libraries/Halo/src/halo_display.cpp
+@@ -186,6 +186,7 @@ static void take_free() {
+     portEXIT_CRITICAL(&q_mux);
+     if (y < 0) continue;
+     xSemaphoreGive(free_sem);
++    if (hf_flip) y = HALO_H - HALO_ROWS - y;  // the band went out turned: its rows in the picture
+     halo_damage(0, y, HALO_W - 1, y + HALO_ROWS - 1);
+     if (++stalls == 1 || stalls % 100 == 0) LOG("display: DMA stalled %lu times (SPI ended first), queue restarted\n",
+                                                 (unsigned long)stalls);
+diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
+index e3584fd..2bbef89 100644
+--- a/libraries/Halo/src/halo_frame.cpp
++++ b/libraries/Halo/src/halo_frame.cpp
+@@ -290,6 +290,32 @@ static uint32_t split_seq[HALO_BANDS], frame_seq;
+ static float band_cost[HALO_BANDS];
+ static float us_per_px;  // sending a pixel over the bus: QSPI — 4 bits per clock, 2 bytes per pixel
+ 
++// ---------- The picture turned 180° (halo_flip) ----------
++// The sketch draws a band as always; then its w × rows pixels are reversed in place — a reversed band IS the band
++// turned 180° — and it goes to the mirrored rows and columns of the panel. The panel scans its memory top to bottom
++// whichever way the picture is turned: the bands go out in the panel's order (turned — from the picture's last band
++// up, each band's own rows top to bottom as well), and "ahead of the scan" / "behind the scan" are worked out for the
++// rows a band lands on. HALO_W is even and a band's columns run from an even one to an odd one: mirrored, they still
++// do (hd_send adds the panel's column offset after). shot and rec take the band before it is turned
++static volatile bool flip_want;  // asked for, from any task; hf_flip — what the frames are sent with (between frames)
++volatile bool hf_flip;
++
++static inline int flip_band(int i) {  // the i-th band down the panel
++  return hf_flip ? HALO_BANDS - 1 - i : i;
++}
++static inline int flip_y(int y, int rows) {  // the panel row where the picture's rows y… start
++  return hf_flip ? HALO_H - y - rows : y;
++}
++static void flip_px(uint16_t *buf, int n) {  // n is even: two pixels a word, the word's halves swapped
++  typedef uint32_t __attribute__((may_alias)) px2;
++  px2 *a = (px2 *)buf, *b = a + n / 2 - 1;
++  for (; a < b; a++, b--) {
++    const uint32_t l = *a, r = *b;
++    *a = r >> 16 | r << 16, *b = l >> 16 | l << 16;
++  }
++  if (a == b) *a = *a >> 16 | *a << 16;
++}
++
+ // Will the frame make it ahead of the scan: every band must go out on the bus before the scan reaches it. A band waits
+ // for a free buffer (drawing runs ahead of the bus by at most as many bands as there are buffers), is drawn (cost from
+ // past frames × k) and queues for the bus. start — how many us have passed from TE to the start of the frame
+@@ -297,15 +323,17 @@ static bool fits_ahead(const int16_t *fx0, const int16_t *fx1, float start, floa
+   const int nb = hd_buffers();
+   float draw = start + 100, bus = draw, ends[4] = {};  // ends — when the buffer of each of the last bands frees up
+   int n = 0;
+-  for (int b = 0; b < HALO_BANDS; b++) {
++  for (int i = 0; i < HALO_BANDS; i++) {
++    const int b = flip_band(i);
+     if (fx0[b] > fx1[b]) continue;
+     const int x0 = max(fx0[b] & ~1, (int)chord_x0[b]), x1 = min(fx1[b] | 1, (int)chord_x1[b]);
+     if (x0 > x1) continue;
++    const int rows = min(HALO_ROWS, HALO_H - b * HALO_ROWS);
+     if (n >= nb) draw = fmaxf(draw, ends[n % nb]);
+     draw += band_cost[b] * k + 20;
+     const float go = fmaxf(draw, bus);
+-    if (go + 250 > blank + b * HALO_ROWS * row_us) return false;
+-    bus = go + (x1 - x0 + 1) * min(HALO_ROWS, HALO_H - b * HALO_ROWS) * us_per_px + 10;
++    if (go + 250 > blank + flip_y(b * HALO_ROWS, rows) * row_us) return false;
++    bus = go + (x1 - x0 + 1) * rows * us_per_px + 10;
+     ends[n++ % nb] = bus;
+   }
+   return true;
+@@ -400,6 +428,7 @@ static void frame_task(void *) {
+       if (lit) halo_damage_all();  // nothing was drawn while it was off: the whole picture again
+     }
+     if (idle_req >= 0) hd_command(idle_req ? 0x39 : 0x38), idle_req = -1;
++    if (flip_want != hf_flip) hf_flip = !hf_flip, halo_damage_all();  // the panel holds the picture the other way up
+ 
+     int16_t fx0[HALO_BANDS], fx1[HALO_BANDS];
+     bool work = false;
+@@ -432,7 +461,8 @@ static void frame_task(void *) {
+     const bool light = chase && fits_ahead(fx0, fx1, 0, blank, row_us, 1.5f);  // would make it ahead with room to spare
+     rec_cur = rec_left > 0 && (frame_new || rec_first) && !rec_over && rec_len[1] + 64 < rec_cap;
+     frame_seq++;
+-    for (int b = 0; b < HALO_BANDS; b++) {
++    for (int i = 0; i < HALO_BANDS; i++) {
++      const int b = flip_band(i);
+       if (fx0[b] > fx1[b]) continue;
+       const int x0 = max(fx0[b] & ~1, (int)chord_x0[b]), x1 = min(fx1[b] | 1, (int)chord_x1[b]);
+       if (x0 > x1) continue;
+@@ -472,10 +502,12 @@ static void frame_task(void *) {
+         if (rec_cur) rec_band(1);
+         trace_span(TR_BAND, c0, b);
+       }
++      if (hf_flip) flip_px(buf, w * rows);  // both parts drawn (and recorded): the band turned
+       band_cost[b] = band_cost[b] * 0.5f + 0.5f * (float)(trace_now() - c0);
+       // The current scan has passed the band
+-      if (chase) wait_until(scan + (uint32_t)((y + rows) * row_us) + 40, period + 1000);
+-      hd_send(x0, y, w, rows);
++      const int py = flip_y(y, rows);
++      if (chase) wait_until(scan + (uint32_t)((py + rows) * row_us) + 40, period + 1000);
++      hd_send(hf_flip ? HALO_W - 1 - x1 : x0, py, w, rows);
+       bands++, px += w * rows;
+     }
+     uint32_t frame_us = 0, missed = 0;
+@@ -694,6 +726,14 @@ void halo_display_idle(bool on) {
+   idle_req = on;
+ }
+ 
++void halo_flip(bool on) {
++  flip_want = on;
++}
++
++bool halo_flipped() {
++  return flip_want;
++}
++
+ bool halo_display_is_on() {
+   return disp_on;
+ }
+@@ -755,6 +795,7 @@ bool halo_begin(HaloUpdate update, HaloDraw draw, const HaloConfig &c) {
+   halo_command("clock", [](const char *a) { vt_fixed = !strcmp(a, "fixed"); });
+   halo_command("slow", [](const char *a) { slowmo = 1 / constrain(atof(a), 1.0f, 100.0f); });
+   halo_command("bright", [](const char *a) { halo_brightness(atoi(a)); });
++  halo_command("flip", [](const char *a) { halo_flip(atoi(a)); });
+   halo_command("boot", [](const char *) { boot_cmd = true; });
+   halo_command("redraw", [](const char *) { halo_damage_all(); });
+   halo_command("prof", [](const char *) { hp_on = !hp_on; });
+diff --git a/libraries/Halo/src/halo_internal.h b/libraries/Halo/src/halo_internal.h
+index ea3c3d5..fe11d63 100644
+--- a/libraries/Halo/src/halo_internal.h
++++ b/libraries/Halo/src/halo_internal.h
+@@ -70,6 +70,9 @@ void hd_panel_setup(bool on);
+ void hd_te_irq(bool on);
+ void hd_state(int *fly, int *queued, int *free_bufs);  // the output queue — for sys (who is waiting for what)
+ void hd_regs(char *out, int n);  // DMA channel and SPI2 registers — for sys (debugging hangs)
++// The picture is turned 180° (halo_flip) — as the frames are being sent: the frame task sets it between frames. Rows
++// sent to the panel (the queue watchdog) and touch points are turned back with it
++extern volatile bool hf_flip;
+ 
+ // The touch I2C bus (halo_touch.cpp): one more device on it (400 kHz), nullptr — did not answer or there is no bus
+ struct i2c_master_dev_t;
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index 13417d6..3a8d047 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -114,6 +114,10 @@ int halo_touch_samples(HaloTouchSample *out, int max) {
+   const int n = min(max, hist_n);
+   for (int i = 0; i < n; i++) out[i] = hist[(hist_head - i + HIST) % HIST];
+   portEXIT_CRITICAL(&hist_mux);
++  // The picture turned (halo_flip): the points with it — here, all of them by one state, so a velocity never mixes the
++  // two ways up (the reports are kept, and logged, as the panel has them)
++  if (hf_flip)
++    for (int i = 0; i < n; i++) out[i].x = HALO_W - 1 - out[i].x, out[i].y = HALO_H - 1 - out[i].y;
+   return n;
+ }
+ 

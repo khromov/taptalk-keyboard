@@ -1,42 +1,32 @@
 #include "orient.h"
 
 #include <math.h>
+#include <stdbool.h>
 
-#include "bsp/esp-bsp.h"
+#include "board.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+/* qmi8658.h defines its own M_PI, which <math.h> already has. */
+#undef M_PI
 #include "qmi8658.h"
 #include "ui.h"
 
 static const char *TAG = "orient";
 
-/* Each fixed setting as an LVGL display rotation. The panel's native frame is
- * portrait (368x448); 270 is the original landscape layout, USB-C at the top. */
-static lv_display_rotation_t rotation_of(orient_t mode)
-{
-    switch (mode) {
-    case ORIENT_PORTRAIT_FLIP:  return LV_DISPLAY_ROTATION_180;
-    case ORIENT_LANDSCAPE:      return LV_DISPLAY_ROTATION_270;
-    case ORIENT_LANDSCAPE_FLIP: return LV_DISPLAY_ROTATION_90;
-    case ORIENT_PORTRAIT:
-    default:                    return LV_DISPLAY_ROTATION_0;
-    }
-}
-
-/* Auto-rotate: gravity's dominant in-plane axis picks the rotation. A reading
- * counts only when it is unambiguous -- the board tilted at least ~35 degrees
- * from flat, one axis clearly ahead of the other -- and it must hold for
- * STABLE_SAMPLES in a row, so walking with it does not flip the screen.
- * Lying flat keeps whatever was last chosen. */
+/* Auto-flip: gravity along the panel's long axis (the IMU's X) picks upright
+ * or flipped. A reading counts only when it is unambiguous -- the board tilted
+ * at least ~35 degrees from flat, X clearly ahead of Y -- and it must hold for
+ * STABLE_SAMPLES in a row, so walking with it does not flip the screen. Lying
+ * flat, or on its side (gravity along Y), keeps whatever was last chosen. */
 #define POLL_MS         200
 #define STABLE_SAMPLES  3
 #define MIN_TILT_MG     550.0f
 #define MIN_LEAD_MG     250.0f
 /* A sensor that answers but never samples reads exactly 0, 0, 0 -- which is
- * what it did until it was soft-reset at boot. Report that once, with its
- * registers, rather than silently never rotating. */
+ * what it does until it is soft-reset at boot. Report that once, with its
+ * registers, rather than silently never flipping. */
 #define ZERO_REPORT_SAMPLES 25
 
 /* The real soft reset, from Waveshare's own QMI8658 example. Not
@@ -49,6 +39,18 @@ static lv_display_rotation_t rotation_of(orient_t mode)
 #define QMI_CTRL1_AI      0x60 /* address auto-increment, as the component sets it */
 
 static qmi8658_dev_t s_imu;
+static bool s_imu_ok;
+
+/* The setting. Written by orient_set_mode() from any task; only the orient
+ * task acts on it, so ui_set_flip() has one caller and a setting change can
+ * never cross an auto-flip on its way to the screen. */
+static volatile orient_t s_mode = ORIENT_UPRIGHT;
+static TaskHandle_t volatile s_task;
+
+static const char *mode_name(orient_t m)
+{
+    return m == ORIENT_FLIPPED ? "flipped" : m == ORIENT_AUTO ? "auto-flip" : "upright";
+}
 
 /* What the chip itself says: configuration, data-ready status, raw sample. */
 static void dump_imu(const char *when)
@@ -62,38 +64,54 @@ static void dump_imu(const char *when)
              when, ctrl[0], ctrl[1], ctrl[2], ctrl[3], ctrl[4], ctrl[5], ctrl[6], ctrl[7], ctrl[8],
              status, raw[1], raw[0], raw[3], raw[2], raw[5], raw[4]);
 }
-static bool s_imu_ok;
-static volatile orient_t s_mode = ORIENT_PORTRAIT;
 
-/* Which rotation each "this IMU axis points up" reading selects, measured on a
- * V2 board: upright in portrait (Fixed vertical) reads +1 g on X; landscape
- * with USB-C at the top (Fixed horizontal, 270) reads +1 g on Y. The rest
- * follow by symmetry. */
-static bool rotation_from_gravity(float ax, float ay, lv_display_rotation_t *out)
+/* Which way up a reading means, measured on a V2 board: held upright (the
+ * panel's native portrait frame) the IMU reads +1 g on X, so -1 g on X is the
+ * same hold turned 180 degrees. Gravity along Y means the board is on its
+ * side, which is neither. */
+static bool flip_from_gravity(float ax, float ay, bool *flipped)
 {
     const float fx = fabsf(ax), fy = fabsf(ay);
-    if (fx < MIN_TILT_MG && fy < MIN_TILT_MG) {
-        return false; /* close to flat: no opinion */
+    if (fx < MIN_TILT_MG) {
+        return false; /* close to flat, or on its side: no opinion */
     }
-    if (fabsf(fx - fy) < MIN_LEAD_MG) {
+    if (fx - fy < MIN_LEAD_MG) {
         return false; /* near a diagonal: no opinion */
     }
-    if (fx > fy) {
-        *out = ax > 0 ? LV_DISPLAY_ROTATION_0 : LV_DISPLAY_ROTATION_180;
-    } else {
-        *out = ay > 0 ? LV_DISPLAY_ROTATION_270 : LV_DISPLAY_ROTATION_90;
-    }
+    *flipped = ax < 0;
     return true;
 }
 
 static void orient_task(void *arg)
 {
     (void)arg;
-    lv_display_rotation_t shown = rotation_of(s_mode), candidate = shown;
+    orient_t applied = ORIENT_COUNT; /* nothing on screen from us yet */
+    bool shown = false, candidate = false;
     int stable = 0, zeros = 0;
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        const orient_t mode = s_mode;
+        if (mode != applied) {
+            const bool first = applied == ORIENT_COUNT;
+            applied = mode;
+            /* Auto keeps what is on screen until the sensor has a settled
+             * opinion -- except at start, when nothing is known yet. */
+            if (mode != ORIENT_AUTO || !s_imu_ok || first) {
+                shown = mode == ORIENT_FLIPPED;
+                ui_set_flip(shown);
+            }
+            candidate = shown;
+            stable = 0;
+        }
+
+        /* A setting change wakes this at once; otherwise it is the sensor's
+         * poll. Without a sensor there is nothing to poll. */
+        const uint32_t woken =
+            ulTaskNotifyTake(pdTRUE, s_imu_ok ? pdMS_TO_TICKS(POLL_MS) : portMAX_DELAY);
+        if (woken != 0 || !s_imu_ok) {
+            continue;
+        }
+
         float ax, ay, az;
         /* In mg (set in orient_start). Not qmi8658_read_accel_mg(): the
          * component declares it but never defines it. */
@@ -102,54 +120,58 @@ static void orient_task(void *arg)
         }
         if (ax == 0 && ay == 0 && az == 0) {
             if (++zeros == ZERO_REPORT_SAMPLES) {
-                ESP_LOGW(TAG, "accelerometer reads only zeros; auto-rotate cannot work");
+                ESP_LOGW(TAG, "accelerometer reads only zeros; auto-flip cannot work");
                 dump_imu("reads zero");
             }
             continue;
         }
         zeros = 0;
-        if (s_mode != ORIENT_AUTO) {
+        if (applied != ORIENT_AUTO) {
             stable = 0;
             continue;
         }
 
-        lv_display_rotation_t r;
-        if (!rotation_from_gravity(ax, ay, &r)) {
+        bool f;
+        if (!flip_from_gravity(ax, ay, &f)) {
             stable = 0;
             continue;
         }
-        if (r != candidate) {
-            candidate = r;
+        if (f != candidate) {
+            candidate = f;
             stable = 1;
             continue;
         }
         if (++stable >= STABLE_SAMPLES && candidate != shown) {
             shown = candidate;
-            ESP_LOGI(TAG, "auto-rotate to %d degrees", (int)shown * 90);
-            ui_set_rotation(shown);
+            ESP_LOGI(TAG, "auto-flip: %s", shown ? "flipped" : "upright");
+            ui_set_flip(shown);
         }
     }
 }
 
 void orient_set_mode(orient_t mode)
 {
-    if (mode >= ORIENT_COUNT) {
-        mode = ORIENT_PORTRAIT;
-    }
-    if (mode == ORIENT_AUTO && !s_imu_ok) {
-        ESP_LOGW(TAG, "no accelerometer; auto-rotate falls back to fixed vertical");
-        mode = ORIENT_PORTRAIT;
+    mode = config_orient_from_int((int)mode);
+    if (mode == ORIENT_AUTO && s_task != NULL && !s_imu_ok) {
+        ESP_LOGW(TAG, "no accelerometer; auto-flip shows upright");
     }
     s_mode = mode;
-    if (mode != ORIENT_AUTO) {
-        ui_set_rotation(rotation_of(mode));
+    ESP_LOGI(TAG, "orientation: %s", mode_name(mode));
+
+    /* Before orient_start() there is nothing to wake: it applies its own
+     * argument. */
+    TaskHandle_t task = s_task;
+    if (task != NULL) {
+        xTaskNotifyGive(task);
     }
-    ESP_LOGI(TAG, "orientation mode %d", (int)mode);
 }
 
 esp_err_t orient_start(orient_t mode)
 {
-    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    i2c_master_bus_handle_t bus = NULL;
+    if (board_i2c_bus(&bus) != ESP_OK) {
+        bus = NULL; /* logged; fixed orientations still work */
+    }
     const uint8_t addrs[] = {QMI8658_ADDRESS_HIGH, QMI8658_ADDRESS_LOW};
     for (size_t i = 0; bus != NULL && i < sizeof(addrs) && !s_imu_ok; i++) {
         if (i2c_master_probe(bus, addrs[i], 50) != ESP_OK) {
@@ -177,16 +199,25 @@ esp_err_t orient_start(orient_t mode)
         }
     }
     if (!s_imu_ok) {
-        ESP_LOGW(TAG, "QMI8658 not found; fixed orientations only");
+        ESP_LOGW(TAG, "QMI8658 not found; upright and flipped only");
     }
 
-    orient_set_mode(mode);
+    s_mode = config_orient_from_int((int)mode);
+    if (s_mode == ORIENT_AUTO && !s_imu_ok) {
+        ESP_LOGW(TAG, "no accelerometer; auto-flip shows upright");
+    }
+    ESP_LOGI(TAG, "orientation: %s", mode_name(s_mode));
 
-    if (s_imu_ok) {
-        /* Core 1 with the UI. Small: it reads six bytes five times a second. */
-        ESP_RETURN_ON_FALSE(
-            xTaskCreatePinnedToCore(orient_task, "orient", 3072, NULL, 3, NULL, 1) == pdPASS,
-            ESP_FAIL, TAG, "task");
+    /* Core 1, away from the radio. Small: it reads six bytes five times a
+     * second. It runs without a sensor too, to apply setting changes. The
+     * handle is written before the task first runs, so a setting changed from
+     * now on always wakes it. */
+    if (xTaskCreatePinnedToCore(orient_task, "orient", 3072, NULL, 3, (TaskHandle_t *)&s_task, 1) !=
+        pdPASS) {
+        s_task = NULL;
+        ui_set_flip(s_mode == ORIENT_FLIPPED);
+        ESP_LOGE(TAG, "task did not start; orientation is fixed until restart");
+        return ESP_FAIL;
     }
     return ESP_OK;
 }

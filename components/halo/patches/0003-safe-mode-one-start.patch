@@ -1,0 +1,16 @@
+diff --git a/libraries/Halo/src/halo_core.cpp b/libraries/Halo/src/halo_core.cpp
+index b33bfbd..a8cd00d 100644
+--- a/libraries/Halo/src/halo_core.cpp
++++ b/libraries/Halo/src/halo_core.cpp
+@@ -198,7 +198,10 @@ void hc_loop() {
+     run_command(line);
+   }
+   hc_trace_tick();
+-  if (!safe && rtc_stage != 7 && millis() - boot_ms > 5000) rtc_stage = 7, rtc_crashes = 0;  // 5 s without crashes
++  // 5 s without crashes. In safe mode too: it then lasts for this one start. Otherwise a reset that itself counts as a
++  // crash (a watchdog reset, which is how some flashing tools restart the board) would keep even a fixed firmware in
++  // safe mode until the power is cut
++  if (rtc_stage != 7 && millis() - boot_ms > 5000) rtc_stage = 7, rtc_crashes = 0;
+ }
+ 
+ void hc_begin(const char *name) {

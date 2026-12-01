@@ -13,7 +13,9 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="${REPO_ROOT}/build"
+# BUILD_DIR picks another build directory, e.g. the bring-up build's (sdkconfig.bringup).
+BUILD="${BUILD_DIR:-build}"
+[ "${BUILD#/}" != "${BUILD}" ] || BUILD="${REPO_ROOT}/${BUILD}"
 
 command -v esptool.py >/dev/null 2>&1 || python3 -m esptool version >/dev/null 2>&1 || {
   echo "error: esptool not found. Run: python3 -m pip install --user esptool" >&2

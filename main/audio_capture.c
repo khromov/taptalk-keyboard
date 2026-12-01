@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "app_sm.h"
-#include "bsp/esp-bsp.h"
+#include "board.h"
 #include "core/wav.h"
 #include "esp_check.h"
 #include "esp_codec_dev.h"
@@ -17,6 +17,11 @@
 #include "ui.h"
 
 static const char *TAG = "audio";
+
+/* board.c runs the I2S pair at one fixed rate; the WAV header and the clip
+ * arithmetic below assume it is this one. */
+_Static_assert(AUDIO_SAMPLE_RATE == BOARD_AUDIO_SAMPLE_RATE,
+               "audio_capture.h and board.h disagree on the sample rate");
 
 #define CHUNK_SAMPLES 320 /* 20 ms at 16 kHz */
 #define CHUNK_BYTES   (CHUNK_SAMPLES * sizeof(int16_t))
@@ -133,24 +138,10 @@ esp_err_t audio_capture_start(void)
     ESP_RETURN_ON_FALSE(s_clip != NULL, ESP_ERR_NO_MEM, TAG, "no PSRAM for %u byte clip",
                         (unsigned)(WAV_HEADER_SIZE + AUDIO_MAX_PCM_BYTES));
 
-    /* bsp_audio_init(NULL) would default to 22050 Hz. It also no-ops on a
-     * second call, so this must run before bsp_audio_codec_microphone_init(),
-     * which calls it with NULL if I2S is not already up. */
-    const i2s_std_config_t cfg = {
-        .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
-        .gpio_cfg = {
-            .mclk = BSP_I2S_MCLK,
-            .bclk = BSP_I2S_SCLK,
-            .ws   = BSP_I2S_LCLK,
-            .dout = BSP_I2S_DOUT,
-            .din  = BSP_I2S_DSIN,
-            .invert_flags = {false, false, false},
-        },
-    };
-    ESP_RETURN_ON_ERROR(bsp_audio_init(&cfg), TAG, "bsp_audio_init @ %d Hz", AUDIO_SAMPLE_RATE);
-
-    s_mic = bsp_audio_codec_microphone_init();
+    /* I2S at 16 kHz/16-bit/mono, then the ES8311 as a microphone. Each step
+     * logs its own failure in detail. */
+    ESP_RETURN_ON_ERROR(board_audio_init(), TAG, "I2S");
+    s_mic = board_codec_microphone();
     ESP_RETURN_ON_FALSE(s_mic != NULL, ESP_FAIL, TAG, "microphone init failed");
 
     esp_codec_dev_sample_info_t fs = {
@@ -182,7 +173,8 @@ esp_err_t audio_capture_start(void)
 
 void audio_record_begin(void)
 {
-    s_trim_bytes = beeper_available() ? TRIM_BYTES : 0;
+    /* Muted, there is no tone to swallow, and trimming would cut speech. */
+    s_trim_bytes = beeper_audible() ? TRIM_BYTES : 0;
     ESP_LOGI(TAG, "record: begin (discarding %u bytes = %u ms of press tone)",
              (unsigned)s_trim_bytes, (unsigned)(s_trim_bytes / 32));
     s_cursor    = 0;

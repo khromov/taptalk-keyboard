@@ -1,16 +1,28 @@
 /* AXP2101 power management.
  *
- * The Waveshare BSP never touches this chip — grep its source for "axp" and
- * you get nothing — yet per the board schematic ALDO1 supplies the ES8311's
- * analog rail and the microphone. If the PMU's power-on defaults happen to
- * leave ALDO1 off, the codec enumerates on I2C and records pure silence, with
- * nothing in any log to explain why. So we assert the rail ourselves. */
+ * Per the board schematic, ALDO1 supplies the ES8311's analog rail and the
+ * microphone. With ALDO1 off the codec still enumerates on I2C and records
+ * pure silence, with nothing in any log to explain why.
+ *
+ * Halo's board bring-up, inside ui_init(), writes register 0x90 = 0x00: every
+ * LDO off, ALDO1 included. (Halo's own audio module would switch ALDO1 back on
+ * around each sound it plays; that module is never started here.) So
+ * pmic_init() runs after ui_init() and before the codec is opened, and puts
+ * ALDO1 back at 3.3 V itself.
+ *
+ * Halo also owns the PWR key: it enables the key's interrupt flags (0x41),
+ * reads and clears them (0x49) every 100 ms, and hands presses to the UI. This
+ * file never touches those registers -- a second reader would steal presses. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef struct {
     bool present;      /* chip answered on I2C with a plausible ID */
@@ -19,14 +31,18 @@ typedef struct {
     uint16_t aldo1_mv; /* after our write */
 } pmic_status_t;
 
-/* Probes the AXP2101, dumps its rail configuration to the log, then ensures
- * ALDO1 is enabled at 3.3 V. Every write is read-modify-write.
+/* Probes the AXP2101 on the shared I2C bus, dumps its rail configuration to
+ * the log, then ensures ALDO1 is enabled at 3.3 V. Every write is
+ * read-modify-write.
  *
- * Calls bsp_i2c_init() itself, so it is safe (and intended) to run before the
- * display comes up.
+ * The bus is Halo's (board_i2c_bus()), so this must run after ui_init();
+ * before it, it returns ESP_ERR_INVALID_STATE. Returns ESP_ERR_NOT_FOUND if
+ * the chip does not answer or is not an AXP2101, in which case no write is
+ * attempted.
  *
- * Returns ESP_ERR_NOT_FOUND if the chip does not answer, in which case no
- * write is attempted. */
+ * Idempotent: the first success is cached, and later calls (the state
+ * machine's first action) return that result without touching the chip. A
+ * failed call is not cached, so a later one tries again. */
 esp_err_t pmic_init(pmic_status_t *out);
 
 /* Is USB-C delivering power right now?
@@ -39,18 +55,6 @@ esp_err_t pmic_init(pmic_status_t *out);
  * bit 5 is VBUS-good. Returns false if the chip is absent or the read fails. */
 bool pmic_vbus_present(void);
 
-/* The PWR key, as events latched by the AXP2101 (it is wired to the PMIC, not
- * to a GPIO). Holding PWR still powers the board off, which is the PMIC's
- * own policy and is left alone; a short tap only raises PMIC_PWRKEY_SHORT. */
-#define PMIC_PWRKEY_RELEASED (1u << 0)
-#define PMIC_PWRKEY_PRESSED  (1u << 1)
-#define PMIC_PWRKEY_LONG     (1u << 2)
-#define PMIC_PWRKEY_SHORT    (1u << 3)
-
-/* Logs the key's configuration, clears stale events, and enables the
- * short-press flag. Call after pmic_init(). */
-esp_err_t pmic_pwrkey_init(void);
-
-/* The key events since the last call (PMIC_PWRKEY_* bits), cleared as read.
- * 0 if none, or if the PMIC is absent. */
-uint8_t pmic_pwrkey_poll(void);
+#ifdef __cplusplus
+}
+#endif

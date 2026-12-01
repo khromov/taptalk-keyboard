@@ -1,9 +1,13 @@
 #include "config_store.h"
 
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "esp_check.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -20,6 +24,11 @@ static const char *TAG = "config";
 #define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
 #define K_LAN_PIN "lan_pin"
+/* The UI's own preferences. NVS keys are at most 15 characters. */
+#define K_UI_BRIGHT "ui_bright"
+#define K_UI_AON "ui_aon"
+#define K_UI_DIM "ui_dim_s"
+#define K_UI_BEEP "ui_beep_vol"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -28,6 +37,46 @@ static const char *TAG = "config";
 #include "secrets.h"
 #define HAVE_SECRETS_SEED 1
 #endif
+
+/* One lock for everything below that touches NVS. Created on first use, from
+ * whichever task gets here first; the loser of a race to create it deletes its
+ * own copy. */
+static SemaphoreHandle_t s_lock;
+static portMUX_TYPE s_lock_init = portMUX_INITIALIZER_UNLOCKED;
+
+static void lock(void)
+{
+    SemaphoreHandle_t m = s_lock;
+    if (m == NULL) {
+        SemaphoreHandle_t fresh = xSemaphoreCreateMutex();
+        configASSERT(fresh != NULL);
+        taskENTER_CRITICAL(&s_lock_init);
+        if (s_lock == NULL) {
+            s_lock = fresh;
+            fresh  = NULL;
+        }
+        m = s_lock;
+        taskEXIT_CRITICAL(&s_lock_init);
+        if (fresh != NULL) {
+            vSemaphoreDelete(fresh);
+        }
+    }
+    xSemaphoreTake(m, portMAX_DELAY);
+}
+
+static void unlock(void) { xSemaphoreGive(s_lock); }
+
+orient_t config_orient_from_int(int value)
+{
+    switch (value) {
+    case ORIENT_FLIPPED:
+    case ORIENT_LEGACY_LANDSCAPE_FLIPPED: return ORIENT_FLIPPED;
+    case ORIENT_AUTO:                     return ORIENT_AUTO;
+    case ORIENT_UPRIGHT:
+    case ORIENT_LEGACY_LANDSCAPE:
+    default:                              return ORIENT_UPRIGHT;
+    }
+}
 
 static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 {
@@ -43,7 +92,9 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
     return err;
 }
 
-esp_err_t config_load(app_config_t *cfg)
+static esp_err_t save_locked(const app_config_t *cfg);
+
+static esp_err_t load_locked(app_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
 
@@ -70,11 +121,13 @@ esp_err_t config_load(app_config_t *cfg)
         }
         cfg->send_key = (send_key_t)sk;
 
-        uint8_t orient = ORIENT_PORTRAIT;
-        if (nvs_get_u8(h, K_ORIENT, &orient) != ESP_OK || orient >= ORIENT_COUNT) {
-            orient = ORIENT_PORTRAIT;
+        /* Absent means upright; a legacy landscape value becomes its portrait
+         * counterpart here, so nothing downstream ever sees one. */
+        uint8_t orient = ORIENT_UPRIGHT;
+        if (nvs_get_u8(h, K_ORIENT, &orient) != ESP_OK) {
+            orient = ORIENT_UPRIGHT;
         }
-        cfg->orientation = (orient_t)orient;
+        cfg->orientation = config_orient_from_int(orient);
 
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
@@ -89,7 +142,7 @@ esp_err_t config_load(app_config_t *cfg)
         if (strcmp(TAPTALK_OPENAI_API_KEY, "sk-...") != 0) {
             snprintf(cfg->api_key, sizeof(cfg->api_key), "%s", TAPTALK_OPENAI_API_KEY);
         }
-        (void)config_save(cfg);
+        (void)save_locked(cfg);
     }
 #endif
 
@@ -102,7 +155,15 @@ esp_err_t config_load(app_config_t *cfg)
     return ESP_OK;
 }
 
-esp_err_t config_save(const app_config_t *cfg)
+esp_err_t config_load(app_config_t *cfg)
+{
+    lock();
+    const esp_err_t err = load_locked(cfg);
+    unlock();
+    return err;
+}
+
+static esp_err_t save_locked(const app_config_t *cfg)
 {
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
@@ -115,13 +176,21 @@ esp_err_t config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(h, K_STT_LANG, cfg->stt_language);
     if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
-    if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)cfg->orientation);
+    if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);
     ESP_RETURN_ON_ERROR(err, TAG, "save");
     ESP_LOGI(TAG, "configuration saved");
     return ESP_OK;
+}
+
+esp_err_t config_save(const app_config_t *cfg)
+{
+    lock();
+    const esp_err_t err = save_locked(cfg);
+    unlock();
+    return err;
 }
 
 bool config_is_provisioned(const app_config_t *cfg) { return cfg->wifi_ssid[0] != '\0'; }
@@ -146,18 +215,90 @@ const char *config_kbd_layout(const app_config_t *cfg)
     return cfg->kbd_layout[0] ? cfg->kbd_layout : "us";
 }
 
+/* ------------------------------------------------------------- UI prefs */
+
+static ui_prefs_t clamp_ui_prefs(ui_prefs_t p)
+{
+    if (p.brightness > UI_PREFS_BRIGHTNESS_MAX) p.brightness = UI_PREFS_BRIGHTNESS_MAX;
+    p.always_on = p.always_on ? 1 : 0;
+    if (p.dim_s != UI_PREFS_DIM_NEVER) {
+        if (p.dim_s < UI_PREFS_DIM_MIN_S) p.dim_s = UI_PREFS_DIM_MIN_S;
+        if (p.dim_s > UI_PREFS_DIM_MAX_S) p.dim_s = UI_PREFS_DIM_MAX_S;
+    }
+    if (p.beep_volume > 100) p.beep_volume = 100;
+    return p;
+}
+
+esp_err_t config_load_ui_prefs(ui_prefs_t *out)
+{
+    ui_prefs_t p = {
+        .brightness  = UI_PREFS_DEFAULT_BRIGHTNESS,
+        .always_on   = UI_PREFS_DEFAULT_ALWAYS_ON,
+        .dim_s       = UI_PREFS_DEFAULT_DIM_S,
+        .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL,
+    };
+    *out = p;
+
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
+    if (err == ESP_OK) {
+        /* Each key on its own: a missing one keeps its default. */
+        (void)nvs_get_u8(h, K_UI_BRIGHT, &p.brightness);
+        (void)nvs_get_u8(h, K_UI_AON, &p.always_on);
+        (void)nvs_get_u16(h, K_UI_DIM, &p.dim_s);
+        (void)nvs_get_u8(h, K_UI_BEEP, &p.beep_volume);
+        nvs_close(h);
+    }
+    unlock();
+
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK; /* nothing stored yet: all defaults */
+    }
+    ESP_RETURN_ON_ERROR(err, TAG, "open ui prefs");
+    *out = clamp_ui_prefs(p);
+    return ESP_OK;
+}
+
+esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs)
+{
+    const ui_prefs_t p = clamp_ui_prefs(*prefs);
+
+    lock();
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(h, K_UI_BRIGHT, p.brightness);
+        if (err == ESP_OK) err = nvs_set_u8(h, K_UI_AON, p.always_on);
+        if (err == ESP_OK) err = nvs_set_u16(h, K_UI_DIM, p.dim_s);
+        if (err == ESP_OK) err = nvs_set_u8(h, K_UI_BEEP, p.beep_volume);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    unlock();
+
+    ESP_RETURN_ON_ERROR(err, TAG, "save ui prefs");
+    ESP_LOGI(TAG, "ui prefs saved: brightness %u, always on %u, dim after %u s, beep %u%%",
+             p.brightness, p.always_on, p.dim_s, p.beep_volume);
+    return ESP_OK;
+}
+
+/* ------------------------------------------------------------------ PIN */
+
 esp_err_t config_load_lan_pin(char *out, size_t cap)
 {
     out[0] = '\0';
+    lock();
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READONLY, &h);
-    if (err != ESP_OK) {
-        return ESP_ERR_NOT_FOUND; /* no namespace yet: nothing stored */
+    if (err == ESP_OK) {
+        size_t len = cap;
+        err = nvs_get_str(h, K_LAN_PIN, out, &len);
+        nvs_close(h);
     }
-    size_t len = cap;
-    err = nvs_get_str(h, K_LAN_PIN, out, &len);
-    nvs_close(h);
+    unlock();
     if (err != ESP_OK) {
+        /* No namespace yet, or no PIN in it: nothing stored. */
         out[0] = '\0';
         return ESP_ERR_NOT_FOUND;
     }
@@ -166,23 +307,32 @@ esp_err_t config_load_lan_pin(char *out, size_t cap)
 
 esp_err_t config_save_lan_pin(const char *pin)
 {
+    lock();
     nvs_handle_t h;
-    ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
-    esp_err_t err = nvs_set_str(h, K_LAN_PIN, pin);
-    if (err == ESP_OK) err = nvs_commit(h);
-    nvs_close(h);
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, K_LAN_PIN, pin);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    unlock();
     return err;
 }
 
 esp_err_t config_erase(void)
 {
+    lock();
     nvs_handle_t h;
-    ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
-    esp_err_t err = nvs_erase_all(h);
-    if (err == ESP_OK) err = nvs_commit(h);
-    nvs_close(h);
+    esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_erase_all(h);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    unlock();
+    ESP_RETURN_ON_ERROR(err, TAG, "erase");
     ESP_LOGW(TAG, "credentials erased");
-    return err;
+    return ESP_OK;
 }
 
 void config_mask_key(const char *key, char *out, size_t out_cap)

@@ -29,10 +29,18 @@ jobs:
     needs: host-tests
     container: espressif/idf:v5.5.6
     steps:
+      # The container runs as root and the workspace belongs to the runner's
+      # user, so git refuses it as "dubious ownership" -- and the build runs git
+      # for its version stamp (CMakeLists.txt), whose `git status` also reads
+      # the submodule. A throwaway container can trust every path.
       - name: Trust the workspace
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        run: git config --global --add safe.directory '*'
 
+      # The display engine (Halo) is built from the third_party/HaloWatch
+      # submodule, at the commit this tree records.
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       # A published binary must never carry anyone's credentials. secrets.h is
       # gitignored, so this should be impossible -- which is exactly why it is

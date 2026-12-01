@@ -29,8 +29,10 @@ That is not a bug. It is the consequence of a deliberate choice:
 
 - **Treat the board as you would treat the key itself.** Do not lend it,
   leave it in a shared office, or sell it without erasing first.
-- **Use "Erase stored credentials"** in the setup portal before the board
-  leaves your hands. It clears the whole NVS namespace.
+- **Use "Erase stored credentials"** on the settings page before the board
+  leaves your hands. It clears the whole NVS namespace (credentials, endpoint,
+  settings PIN, the device's own preferences) and forgets every paired
+  Bluetooth computer.
 - **Never distribute a firmware binary built from a tree containing
   `main/secrets.h`.** That file is gitignored, and `config_store.c` only reads
   it to seed NVS on a development build, but a binary built with it has your
@@ -41,8 +43,9 @@ That is not a bug. It is the consequence of a deliberate choice:
 
 ## The setup portal
 
-When the device has no stored SSID it raises a Wi-Fi access point and serves a
-form. Your Wi-Fi password, endpoint, and API key cross that link.
+When the device has no stored SSID, or when you ask for it (Settings → Wi-Fi →
+Setup hotspot), it raises a Wi-Fi access point and serves a form. Your Wi-Fi
+password, endpoint, and API key cross that link.
 
 - The AP is **WPA2-PSK**, not open. The passphrase is **regenerated from the
   hardware RNG on every boot** and shown only on the device's screen. It is
@@ -53,19 +56,18 @@ form. Your Wi-Fi password, endpoint, and API key cross that link.
   link is the confidentiality boundary.
 - At most **two clients** may associate.
 - Reopening setup prefills the form from the stored configuration (`GET
-  /config`). It serves **non-secrets only** — SSID, endpoint, model, language —
-  plus two booleans saying whether a password and a key exist. The stored
-  Wi-Fi password and API key are never sent to the browser. Leaving those
-  fields blank keeps the stored values: the password only while the SSID is
+  /config`). It serves **non-secrets only** — SSID, endpoint, model, language,
+  keyboard layout, Send key, orientation, firmware version — plus two booleans
+  saying whether a password and a key exist. The stored Wi-Fi
+  password and API key are never sent to the browser. Leaving those fields
+  blank keeps the stored values: the password only while the SSID is
   unchanged, the key until the "Forget the stored API key" box is ticked.
-- The portal is only reachable while the device is in setup mode. It does not
-  run during normal operation.
 
 ### What the portal parses
 
-Everything the portal reads is untrusted input from whatever joined the AP, so
-the parsers are pure functions in `components/core/`, tested on the host rather
-than trusted on the device:
+Everything the portal reads is untrusted input from whatever joined the AP (or,
+on your network, whatever loaded the page), so the parsers are pure functions in
+`components/core/`, tested on the host rather than trusted on the device:
 
 | Code | Test | Guards against |
 |---|---|---|
@@ -76,14 +78,49 @@ than trusted on the device:
 rather than silently clipped into a credential that then fails to authenticate
 for reasons nobody can see.
 
+## The settings page on your network
+
+Once the device has joined your Wi-Fi, the same page is served at its address,
+over plain HTTP, to anything on the network. Loading it and reading the
+non-secrets above needs nothing. **Saving or erasing needs a six-digit PIN**
+that only the device shows: tap the Wi-Fi button on its main screen (or
+Settings → Wi-Fi).
+
+- The PIN is drawn from the hardware RNG and kept in NVS, so it survives
+  restarts and a browser can remember it. **New PIN** on the same screen
+  replaces it; erasing the device removes it.
+- Five wrong PINs lock saving until someone opens that Wi-Fi screen on the
+  device again, which bounds guessing at five tries per visit to the device.
+- The page is plain HTTP. On the LAN, the PIN and anything typed into the form
+  (a new Wi-Fi password, a new API key) cross the network unencrypted. Change
+  the key from the setup hotspot (Settings → Wi-Fi → **Setup hotspot**) if you
+  do not trust the other devices on your network.
+
+## Bluetooth
+
+A paired computer receives every dictation typed while USB is not connected,
+so pairing is gated. A new computer can pair only while nothing is paired yet,
+in the first three minutes after power-on, or for three minutes after **Pair a
+computer** in the device's Bluetooth settings. Outside that window the board is
+not discoverable, and a computer that tries anyway is dropped. **Forget
+computer** on the same screen (tap it twice) deletes every pairing; so does
+erasing the device.
+
 ## What is not logged
 
 The API key is never written to the log. `config_mask_key()` renders it as
 `sk-proj-…4a9f` for the status line and for `ESP_LOGI`. Serial console output
 is readable by anyone with the board, so this matters.
 
-The setup AP's own passphrase *is* logged — it is already displayed in 28-point
-type on the front of the device.
+The setup AP's own passphrase *is* logged — it is already displayed on the
+front of the device, in words and in the QR code.
+
+The console takes no input on the shipping build. The display engine has
+commands for taps, swipes and screenshots, and they only work on a bring-up
+build (`sdkconfig.bringup`), whose console is the USB-Serial-JTAG port. On the
+shipping build the console is a CDC interface of the keyboard itself, and any
+computer it is plugged into could otherwise drive the screen and take
+screenshots of it, the settings PIN included.
 
 The POST body is zeroed with `memset` immediately after parsing, since it holds
 both the Wi-Fi password and the key in plaintext.
@@ -92,13 +129,13 @@ both the Wi-Fi password and the key in plaintext.
 
 | Attacker | Outcome |
 |---|---|
-| On your Wi-Fi network | Cannot reach the key. The device runs no server in normal mode. |
+| On your Wi-Fi network | Can read the non-secret settings. Cannot read the key or the Wi-Fi password: the page never sends them. Cannot change anything without the PIN from the device's screen. Can see what a save sends, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 
 ## If a key leaks
 
-Revoke it with the provider. Then erase the device via the setup portal and
+Revoke it with the provider. Then erase the device via the settings page and
 provision a new key. The Wi-Fi password is the other sensitive value worth
 rotating.

@@ -6,17 +6,26 @@
  * frames go out unchanged.
  *
  * Pairing is gated. A NEW host can pair only while the pairing window is open:
- * whenever nothing is paired yet, and for BLE_PAIR_WINDOW_S after power-on.
- * Outside it the board is not discoverable, and a host that tries anyway is
- * dropped. A host that is already paired can always reconnect. Without the gate
- * anyone nearby could pair while your computer is away and receive the next
- * dictation. */
+ * whenever nothing is paired yet, for BLE_PAIR_WINDOW_S after power-on, and for
+ * BLE_PAIR_WINDOW_S after ble_kbd_open_pairing(). Outside it the board is not
+ * discoverable, and a host that tries anyway is dropped. A host that is already
+ * paired can always reconnect. Without the gate anyone nearby could pair while
+ * your computer is away and receive the next dictation.
+ *
+ * There is one connection slot: while a host is connected the board does not
+ * advertise at all, so a second host can pair only once the first lets go.
+ *
+ * Every function here is safe from any task. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define BLE_PAIR_WINDOW_S 180
 
@@ -35,10 +44,25 @@ bool ble_kbd_ready(void);
 
 ble_kbd_status_t ble_kbd_status(void);
 
+/* At least one host is paired (a bond is stored). */
+bool ble_kbd_bonded(void);
+
 /* Sends one 8-byte keyboard report. Blocks briefly while the stack's buffers
  * drain; returns false if the host went away or the stack stayed full. Call
- * from one task only (hid_kbd.c's typing task). */
+ * from one task only (hid_kbd.c's typing task) -- the one exception to "any
+ * task" above. */
 bool ble_kbd_send_report(uint8_t mod, uint8_t key);
 
-/* Deletes every bond, drops any connection, and reopens pairing. */
+/* Opens the pairing window for BLE_PAIR_WINDOW_S from now, even with hosts
+ * already paired, and advertises as discoverable straight away -- or, if a host
+ * is connected, as soon as it disconnects, if the window is still open then.
+ * Calling it again restarts the window. */
+void ble_kbd_open_pairing(void);
+
+/* Deletes every bond, drops any connection, and reopens pairing (open until a
+ * host pairs, since none is paired). Returns once the bonds are gone. */
 void ble_kbd_forget_all(void);
+
+#ifdef __cplusplus
+}
+#endif

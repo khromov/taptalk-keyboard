@@ -40,7 +40,7 @@ static httpd_handle_t s_httpd;
  * the AP->STA switch can happen in place (no reboot -- see provisioning_stop). */
 static bool          s_started;    /* the portal is up */
 /* The same server, run on the home network once the device has joined it: the
- * settings page. Saving there needs the PIN shown on the device's Wi-Fi sheet,
+ * settings page. Saving there needs the PIN shown on the device's Wi-Fi screen,
  * because anyone on the LAN can reach the page. */
 static bool          s_lan;
 static esp_netif_t  *s_ap_netif;   /* the SoftAP netif, destroyed on stop */
@@ -149,18 +149,17 @@ static const char PAGE_FORM[] =
     "<button type=button class=ghost id=tk>Show</button></div>"
     "<label id=ck><input type=checkbox name=clearkey value=1>Forget the stored API key</label>"
 
-    /* What the on-screen Send button strikes. The value is the send_key_t index,
-     * so these options must stay in the enum's order. */
-    /* The orient_t index, so these must stay in the enum's order. */
-    "<label for=orient>Screen orientation</label>"
+    /* The values are orient_t's stored integers (2 and 3 are retired; the
+     * server reads them back as 0 and 1). */
+    "<label for=orient>Which way up</label>"
     "<select id=orient name=orient>"
-    "<option value=0>Fixed vertical</option>"
-    "<option value=1>Mirrored vertical</option>"
-    "<option value=2>Fixed horizontal</option>"
-    "<option value=3>Mirrored horizontal</option>"
-    "<option value=4>Auto-rotate</option>"
+    "<option value=0>Upright</option>"
+    "<option value=1>Upside down (turned 180\xc2\xb0)</option>"
+    "<option value=4>Automatic \xe2\x80\x94 turns to match how it is held</option>"
     "</select>"
 
+    /* What the on-screen Send button strikes. The value is the send_key_t index,
+     * so these options must stay in the enum's order. */
     "<label for=sendkey>Send button types</label>"
     "<select id=sendkey name=sendkey>"
     "<option value=0>Enter</option>"
@@ -174,7 +173,7 @@ static const char PAGE_FORM[] =
     "<div id=pinbox style='display:none'>"
     "<label for=pin>Device PIN</label>"
     "<input id=pin name=pin inputmode=numeric autocomplete=one-time-code maxlength=6>"
-    "<p class=help>Tap the Wi-Fi icon on the device to show it. This browser "
+    "<p class=help>Tap the Wi-Fi button on the device to show it. This browser "
     "remembers it.</p></div>"
 
     "<button type=submit id=sb>Save and restart</button></form>"
@@ -277,7 +276,7 @@ static const char PAGE_SAVED_LAN_NET[] =
     "<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#101418;"
     "color:#e8e8e8}</style>"
     "<h1>Saved</h1><p>The device is joining the new Wi-Fi network, so this page will stop "
-    "responding. If it cannot join, tap the Wi-Fi icon on the device to open its setup "
+    "responding. If it cannot join, tap the Wi-Fi button on the device and start its setup "
     "hotspot.</p>";
 
 static const char PAGE_ERASED_LAN[] =
@@ -437,8 +436,8 @@ static esp_err_t get_scan(httpd_req_t *req)
 }
 
 /* Scratch for handlers that need the stored configuration. File-scope rather
- * than a local: the struct is ~700 bytes and post_save's frame already holds
- * the 2.3 KB body on the default 4 KB httpd stack. esp_http_server runs every
+ * than a local: the struct is ~700 bytes, too much for the httpd task's
+ * stack alongside everything else post_save holds. esp_http_server runs every
  * handler on its single server task, so nothing races it. It briefly holds
  * both secrets, hence the wipe after every use. */
 static app_config_t s_stored;
@@ -534,7 +533,7 @@ static bool valid_stt_url(const char *url)
 /* ------------------------------------------------------------------- PIN
  *
  * Anyone on the home network can load the LAN settings page, so a save there
- * needs the PIN shown on the device's Wi-Fi sheet: whoever changes the
+ * needs the PIN shown on the device's Wi-Fi screen: whoever changes the
  * endpoint (and with it, where your audio goes) must have seen the device.
  *
  * The PIN is drawn once and kept in NVS, so it survives restarts and a browser
@@ -650,16 +649,16 @@ static bool pin_check(httpd_req_t *req, const char *body, size_t len)
     }
     ESP_LOGW(TAG, "settings change refused: %s", locked ? "locked after wrong PINs" : "wrong PIN");
     httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-                        locked ? "Too many wrong PINs. Tap the Wi-Fi icon on the device to "
+                        locked ? "Too many wrong PINs. Tap the Wi-Fi button on the device to "
                                  "unlock saving, then try again."
-                               : "Wrong PIN. Tap the Wi-Fi icon on the device to see it.");
+                               : "Wrong PIN. Tap the Wi-Fi button on the device to see it.");
     return false;
 }
 
 static esp_err_t post_save(httpd_req_t *req)
 {
-    /* static, not on the stack: 2300 bytes of body plus a ~700-byte config below
-     * overflowed the httpd task stack and reset the board on Save. The AP serves
+    /* static, not on the stack: 2.3 KB of body plus a ~700-byte config below
+     * overflow the httpd task stack and reset the board on Save. The AP serves
      * one client and httpd handles requests serially, so a single shared buffer
      * is safe. */
     static char body[MAX_BODY];
@@ -706,13 +705,11 @@ static esp_err_t post_save(httpd_req_t *req)
             cfg.send_key = (send_key_t)v;
         }
     }
-    /* Same rule: a missing or bogus value is the default, never a reason to
-     * refuse the save. */
+    /* Same rule: a missing or bogus value is the default (upright), never a
+     * reason to refuse the save. A retired landscape value from a page cached
+     * by older firmware becomes its portrait counterpart. */
     if (nor > 0) {
-        const int v = atoi(orbuf);
-        if (v >= 0 && v < ORIENT_COUNT) {
-            cfg.orientation = (orient_t)v;
-        }
+        cfg.orientation = config_orient_from_int(atoi(orbuf));
     }
 
     if (nssid <= 0) {
@@ -825,11 +822,11 @@ static esp_err_t start_http_server(void)
     cfg.max_uri_handlers = 6;
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
-    /* The default 4 KB is not enough for post_save once the endpoint/model
-     * fields grew MAX_BODY to 2300 and app_config_t past 700 bytes: the handler
-     * frame overflowed the task stack and the board reset on Save (looked like a
-     * power-off). Give it real headroom; the buffers are also moved off the
-     * stack (see post_save), but a comfortable stack is the belt to that brace. */
+    /* The default 4 KB is not enough for post_save with MAX_BODY at 2.3 KB and
+     * app_config_t past 700 bytes: the handler frame overflows the task stack
+     * and the board resets on Save (looks like a power-off). Give it real
+     * headroom; the buffers are also off the stack (see post_save), but a
+     * comfortable stack is the belt to that brace. */
     cfg.stack_size = 8192;
     /* The AP is ours alone; a short timeout keeps a stalled phone from
      * holding the single worker. */
