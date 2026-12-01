@@ -217,8 +217,11 @@ static Button bt_pair, bt_forget;
 static float bt_confirm;  // seconds left in which a second tap on Forget does it
 static float bt_dt;
 static uint32_t bt_on_at;  // when the switch went on (halo_ms | 1): the link takes a moment to come up
+static bool bt_laid;     // laid out since ui.cpp's bt_show_tick last looked: this screen is open
+static bool bt_entered;  // it has just been entered
 
 static void bt_enter() {
+  bt_entered = true;
   option_reset(bt_switch);
   button_reset(bt_pair), button_reset(bt_forget);
   bt_confirm = 0, bt_on_at = 0;
@@ -242,6 +245,7 @@ static void bt_update(float dt) {
 }
 static void bt_layout(const HaloView &v0) {
   const HaloView v = shifted(v0);
+  bt_laid = true;
   label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 44, TEXT);
 #if CONFIG_TAPTALK_ENABLE_BLE
   const bool on = prefs.bluetooth, bonded = on && I.ble_bonded;

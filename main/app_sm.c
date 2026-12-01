@@ -77,6 +77,17 @@ static const char *not_ready_reason(void)
                                                        : NULL;
 }
 
+/* Bluetooth is switched on and a computer is paired: typing has somewhere to
+ * go as soon as that computer is in range. */
+static bool bluetooth_has_a_computer(void)
+{
+#if CONFIG_TAPTALK_ENABLE_BLE
+    return ble_kbd_enabled() && ble_kbd_bonded();
+#else
+    return false;
+#endif
+}
+
 /* What a stored setting changes outside s_cfg itself. */
 static void apply_config(void)
 {
@@ -262,6 +273,15 @@ static void run_actions(uint32_t actions)
         const char *why = not_ready_reason();
         show_error(why != NULL ? why : "Not ready");
         s_hint = why; /* sm_task takes the line down when this stops being true */
+        /* No computer to type into, and Bluetooth has none to offer either:
+         * it is switched off, or nothing is paired (a new device, or one whose
+         * computer was forgotten). The line above says what is wrong; the
+         * Bluetooth screen is where it is put right, so open it. With a
+         * computer paired but away there is nothing to do there, and the
+         * line is all there is to say. */
+        if (!s_usb && !bluetooth_has_a_computer()) {
+            ui_show_bluetooth();
+        }
     }
     if (actions & ACT_SHOW_ERROR) {
         beeper_play(BEEP_ERROR);

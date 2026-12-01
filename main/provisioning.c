@@ -140,6 +140,9 @@ static const char PAGE_FORM[] =
     ".b:disabled{opacity:.6}"
     ".x{margin-top:40px;background:none;color:#FF5449;box-shadow:inset 0 0 0 2px #45474D}"
     ".x.warn{color:#FFB95C;box-shadow:inset 0 0 0 2px #FFB95C}"
+    /* The device's own grey pills, for what acts at once rather than on Save. */
+    ".q{margin-top:8px;background:#2E3034;color:#FFF8EE}"
+    ".q.warn{color:#FFB95C}"
     "button:focus,summary:focus{outline:2px solid #34D399;outline-offset:2px}"
     "button:focus:not(:focus-visible),summary:focus:not(:focus-visible){outline:0}"
     ".err{margin:16px 0 0;color:#FFB95C;font-weight:600}"
@@ -284,6 +287,20 @@ static const char PAGE_FORM[] =
     "<option value=3>Shift + Enter</option>"
     "</select><label for=sendkey>Send key</label></div>"
     "<p class=h>What the device's Send button types.</p>"
+    /* The device's own Bluetooth screen: the switch, what the link is doing,
+     * pairing, forgetting. None of it belongs to the form (no names): each
+     * control acts at once through /bt, as its twin on the device does. Hidden
+     * until the device says it has a Bluetooth keyboard, and without the script,
+     * which is what works it. */
+    "<div id=bt hidden>"
+    "<h2><i class=d aria-hidden=true style='background:#78D9EC'><svg viewBox='0 0 24 24'>"
+    "<path d='M7 7.5l10 9-5 4.5V3l5 4.5-10 9'/></svg></i>Bluetooth</h2>"
+    "<label class=o>Bluetooth keyboard<input type=checkbox id=bo></label>"
+    "<p class=h id=bs></p>"
+    "<button type=button class='b q' id=bp>Pair a computer</button>"
+    "<button type=button class='b q' id=bf>Forget computer</button>"
+    "<p class=err id=be role=alert></p>"
+    "</div>"
     "<h2><i class=d aria-hidden=true style='background:#FFB030'><svg viewBox='0 0 24 24'>"
     "<circle cx=12 cy=12 r=8.5 />"
     "<path class=k d='M12 3.5a8.5 8.5 0 0 1 0 17z'/></svg></i>Display</h2>"
@@ -344,7 +361,7 @@ static const char PAGE_FORM[] =
     "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
     "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
-    "ph();sv()}"
+    "ph();sv();bt(c.bt)}"
     /* A field the browser refuses to submit may sit in the folded service
      * section: open it. */
     "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
@@ -358,7 +375,7 @@ static const char PAGE_FORM[] =
      * costs one of the five tries, not one per visit. */
     "function unlock(v,quiet){if(busy)return;busy=1;"
     "rq('POST','/unlock','pin='+v,function(s,r){var j=js(r),n=j.left;busy=0;C.remove('chk');"
-    "pi.value='';boxes();if(s==200){PIN=v;put(v);if(!sc)fill(j);C.add('in');return}"
+    "pi.value='';boxes();if(s==200){PIN=v;put(v);C.add('in');if(sc)bt(j.bt);else fill(j);return}"
     "if(j.error=='pin')put('');gm(s!=403?r||NET:j.error=='locked'?LOCK:quiet?"
     "'The saved PIN no longer works. Enter the one the device shows.':"
     "'Wrong PIN.'+(n>0?' '+n+(n>1?' tries':' try')+' left.':''));pi.focus()})}"
@@ -374,6 +391,8 @@ static const char PAGE_FORM[] =
      * Without XMLHttpRequest, or if anything here throws, the form goes as a
      * plain POST. A refused PIN (replaced on the device meanwhile, or locked)
      * goes back to the PIN step, the form kept as it was. */
+    "function back(r){clearTimeout(bw);put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);"
+    "pi.focus()}"
     "function send(f,b,t,idle,err){try{var a=[],e=f.elements,i,x;"
     "for(i=0;i<e.length;i++){x=e[i];if(x.name&&!x.disabled&&(x.type!='checkbox'||x.checked))"
     "a.push(encodeURIComponent(x.name)+'='+encodeURIComponent(x.value))}"
@@ -381,8 +400,37 @@ static const char PAGE_FORM[] =
     "rq('POST',f.getAttribute('action'),a.join('&'),function(s,r){"
     "if(s==200){D.open();D.write(r);D.close();return}"
     "b.disabled=false;b.textContent=idle;"
-    "if(s==403&&lan){put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);pi.focus()}"
-    "else err.textContent=s?r:NET});return false}catch(z){return true}}"
+    "if(s==403&&lan)back(r);else err.textContent=s?r:NET});return false}catch(z){return true}}"
+    /* Bluetooth, as the device's own screen has it. b is what the device says:
+     * on (the switch), bonded (a computer is paired), st (0 nothing, 1 a new
+     * computer may pair now, 2 a paired one is connected). While a computer is
+     * still expected the page asks again every three seconds, so one that pairs
+     * or comes back shows by itself; not while the tab is hidden, and never
+     * again after a refused PIN (back() stops it), since every refusal counts
+     * toward the lock. */
+    "var BT,bw,bo=$('bo'),bp=$('bp'),bf=$('bf');"
+    "function bt(b){if(!b||b.on==null)return;BT=b;var on=b.on,c=b.st==2,p=b.st==1;"
+    "$('bt').hidden=false;bo.checked=!!on;"
+    "$('bs').textContent=!on?'Off. Typing goes over USB.':c?"
+    "'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?"
+    "'Pairing is open: another computer can pair now.':"
+    "'The paired computer is away, or has Bluetooth off.':p?"
+    "'Ready to pair. Find TapTalk Keyboard in your computer\\u2019s Bluetooth settings.':"
+    "'Turning on\\u2026';"
+    "bp.disabled=!on||c||p;bp.textContent=on&&p?'Pairing is open':'Pair a computer';"
+    "bf.disabled=!on||!b.bonded;clearTimeout(bw);"
+    "if(on&&!c)bw=setTimeout(function(){D.hidden?bt(BT):bq('status',1)},3000)}"
+    "function bq(d,quiet){rq('POST','/bt','do='+d+(lan?'&pin='+PIN:''),function(s,r){"
+    "if(s==200){$('be').textContent='';bt(js(r))}else if(s==403&&lan)back(r);"
+    "else if(quiet)bt(BT);else{$('be').textContent=s?r:NET;bt(BT)}})}"
+    "bo.onchange=function(){bq(bo.checked?'on':'off')};"
+    "bp.onclick=function(){bq('pair')};"
+    /* Forgetting cannot be undone from here, so it takes a second tap, as on the
+     * device. */
+    "var fa,FL=bf.textContent;"
+    "bf.onclick=function(){if(!fa){bf.textContent='Tap again to forget';bf.className='b q warn';"
+    "fa=setTimeout(function(){fa=0;bf.textContent=FL;bf.className='b q'},4000);return}"
+    "clearTimeout(fa);fa=0;bf.textContent=FL;bf.className='b q';bq('forget')};"
     /* Erasing cannot be undone, so it takes a second tap, as Forget does on the
      * device. */
     "var arm,EL=eb.textContent;"
@@ -641,6 +689,22 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
     httpd_resp_sendstr_chunk(req, item);
 }
 
+#if CONFIG_TAPTALK_ENABLE_BLE
+/* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
+ * page's copy of that screen: {"on":1,"bonded":0,"st":1}. `on` is the switch;
+ * `bonded`, a computer is paired; `st` is ble_kbd_status_t -- 0 nothing, 1 a
+ * new computer may pair now, 2 a paired one is connected. `on` 0 or 1 says the
+ * switch has just been thrown that way: the link follows a moment later, and
+ * the answer should not say otherwise meanwhile. */
+#define BT_JSON_CAP 48
+static void bt_json(char *out, size_t cap, int on)
+{
+    snprintf(out, cap, "{\"on\":%d,\"bonded\":%d,\"st\":%d}",
+             on >= 0 ? on : ble_kbd_enabled() ? 1 : 0, ble_kbd_bonded() ? 1 : 0,
+             (int)ble_kbd_status());
+}
+#endif
+
 /* Stored values for the form to prefill, so reconfiguring one field does not
  * silently reset the rest to compiled-in defaults. Non-secrets only: the
  * Wi-Fi password and API key never leave the device. The page learns just
@@ -667,11 +731,19 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "layout", s_stored.kbd_layout);
     char flags[80];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d}",
+             "\"sendkey\":%d,\"orient\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d",
              (int)s_stored.send_key, (int)s_stored.orientation, s_stored.wifi_pass[0] ? 1 : 0,
              s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
+#if CONFIG_TAPTALK_ENABLE_BLE
+    /* The page shows its Bluetooth section only when this is here. */
+    char bt[BT_JSON_CAP];
+    bt_json(bt, sizeof(bt), -1);
+    httpd_resp_sendstr_chunk(req, ",\"bt\":");
+    httpd_resp_sendstr_chunk(req, bt);
+#endif
+    httpd_resp_sendstr_chunk(req, "}");
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
 }
@@ -744,9 +816,9 @@ static bool valid_stt_url(const char *url)
  * The PIN is drawn once and kept in NVS, so it survives restarts and a browser
  * can remember it. "Erase stored credentials" wipes it with everything else,
  * and the sheet's "New PIN" button replaces it. PIN_MAX_FAILS wrong guesses,
- * counted together across /unlock, /save and /erase, lock all three until the
- * sheet is next opened on the device, which bounds guessing at five tries per
- * visit to the device. A right PIN does not reset the count. Only the device
+ * counted together across /unlock, /save, /erase and /bt, lock all four until
+ * the sheet is next opened on the device, which bounds guessing at five tries
+ * per visit to the device. A right PIN does not reset the count. Only the device
  * creates or replaces the PIN; the web server only reads it, so the two never
  * race to write one. */
 #define PIN_LEN       6
@@ -916,6 +988,66 @@ static esp_err_t post_unlock(httpd_req_t *req)
         snprintf(json, sizeof(json), "{\"error\":\"pin\",\"left\":%d}", left);
         send_json(req, "403 Forbidden", json);
     }
+    return ESP_OK;
+}
+
+/* POST /bt, body "do=WHAT" (with "pin=NNNNNN" on the home network): the
+ * device's Bluetooth screen, worked from the page. Each control there acts at
+ * once, as its twin on the device does, rather than waiting for Save:
+ *
+ *   status   nothing: only the answer, which the page asks for while it waits
+ *            for a computer to pair or to come back
+ *   on, off  the switch, stored and applied
+ *   pair     opens pairing for BLE_PAIR_WINDOW_S, if Bluetooth is on
+ *   forget   deletes every pairing
+ *
+ * The answer is the state afterwards, as in the settings JSON. On the home
+ * network all of it is behind the PIN, the answer included: opening pairing
+ * lets a computer in radio range become the keyboard's host, which is for
+ * someone who has seen the device to decide. A wrong PIN counts toward the
+ * lock like any other, so the page stops asking the moment one is refused. */
+static esp_err_t post_bt(httpd_req_t *req)
+{
+#if CONFIG_TAPTALK_ENABLE_BLE
+    static char body[64]; /* "do=forget&pin=123456"; httpd runs one handler at a time */
+    size_t len = 0;
+    if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived empty or too large.");
+        return ESP_OK;
+    }
+    if (s_lan && !pin_check(req, body, len)) {
+        memset(body, 0, sizeof(body));
+        return ESP_OK;
+    }
+    char what[8] = {0};
+    if (form_get(body, len, "do", what, sizeof(what)) <= 0) {
+        what[0] = '\0';
+    }
+    memset(body, 0, sizeof(body));
+
+    int on = -1;
+    if (strcmp(what, "on") == 0 || strcmp(what, "off") == 0) {
+        on = what[1] == 'n';
+        ui_set_bluetooth(on);
+        ESP_LOGI(TAG, "Bluetooth switched %s from the settings page", on ? "on" : "off");
+    } else if (strcmp(what, "pair") == 0) {
+        if (ble_kbd_enabled()) {
+            ble_kbd_open_pairing();
+            ESP_LOGI(TAG, "pairing opened from the settings page");
+        }
+    } else if (strcmp(what, "forget") == 0) {
+        ble_kbd_forget_all();
+        ESP_LOGW(TAG, "paired computers forgotten from the settings page");
+    } else if (strcmp(what, "status") != 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The form arrived malformed.");
+        return ESP_OK;
+    }
+    char json[BT_JSON_CAP];
+    bt_json(json, sizeof(json), on);
+    send_json(req, "200 OK", json);
+#else
+    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "This firmware has no Bluetooth keyboard.");
+#endif
     return ESP_OK;
 }
 
@@ -1108,7 +1240,7 @@ static esp_err_t post_erase(httpd_req_t *req)
 static esp_err_t start_http_server(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 6; /* exactly the six registered below */
+    cfg.max_uri_handlers = 7; /* exactly the seven registered below */
     cfg.lru_purge_enable = true;
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
     /* The default 4 KB is not enough for post_save with MAX_BODY at 2.3 KB and
@@ -1127,12 +1259,14 @@ static esp_err_t start_http_server(void)
     const httpd_uri_t save   = {.uri = "/save", .method = HTTP_POST, .handler = post_save};
     const httpd_uri_t erase  = {.uri = "/erase", .method = HTTP_POST, .handler = post_erase};
     const httpd_uri_t unlock = {.uri = "/unlock", .method = HTTP_POST, .handler = post_unlock};
+    const httpd_uri_t bt     = {.uri = "/bt", .method = HTTP_POST, .handler = post_bt};
     const httpd_uri_t scan   = {.uri = "/scan", .method = HTTP_GET, .handler = get_scan};
     const httpd_uri_t conf   = {.uri = "/config", .method = HTTP_GET, .handler = get_config};
     const httpd_uri_t any    = {.uri = "/*", .method = HTTP_GET, .handler = get_any};
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &save), TAG, "uri save");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &erase), TAG, "uri erase");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &unlock), TAG, "uri unlock");
+    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &bt), TAG, "uri bt");
     /* Registered before the wildcard handler: matching runs in registration
      * order, and the catch-all would happily swallow "/scan" and "/config". */
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &scan), TAG, "uri scan");

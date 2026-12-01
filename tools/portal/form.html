@@ -73,6 +73,9 @@ background:#34D399;color:#022C22;font-size:18px;font-weight:700}
 .b:disabled{opacity:.6}
 .x{margin-top:40px;background:none;color:#FF5449;box-shadow:inset 0 0 0 2px #45474D}
 .x.warn{color:#FFB95C;box-shadow:inset 0 0 0 2px #FFB95C}
+//C The device's own grey pills, for what acts at once rather than on Save.
+.q{margin-top:8px;background:#2E3034;color:#FFF8EE}
+.q.warn{color:#FFB95C}
 button:focus,summary:focus{outline:2px solid #34D399;outline-offset:2px}
 button:focus:not(:focus-visible),summary:focus:not(:focus-visible){outline:0}
 .err{margin:16px 0 0;color:#FFB95C;font-weight:600}
@@ -213,6 +216,19 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 <option value=3>Shift + Enter</option>
 </select><label for=sendkey>Send key</label></div>
 <p class=h>What the device's Send button types.</p>
+//C The device's own Bluetooth screen: the switch, what the link is doing, pairing, forgetting.
+//C None of it belongs to the form (no names): each control acts at once through /bt, as its
+//C twin on the device does. Hidden until the device says it has a Bluetooth keyboard, and
+//C without the script, which is what works it.
+<div id=bt hidden>
+<h2><i class=d aria-hidden=true style='background:#78D9EC'><svg viewBox='0 0 24 24'>
+<path d='M7 7.5l10 9-5 4.5V3l5 4.5-10 9'/></svg></i>Bluetooth</h2>
+<label class=o>Bluetooth keyboard<input type=checkbox id=bo></label>
+<p class=h id=bs></p>
+<button type=button class='b q' id=bp>Pair a computer</button>
+<button type=button class='b q' id=bf>Forget computer</button>
+<p class=err id=be role=alert></p>
+</div>
 <h2><i class=d aria-hidden=true style='background:#FFB030'><svg viewBox='0 0 24 24'>
 <circle cx=12 cy=12 r=8.5 />
 <path class=k d='M12 3.5a8.5 8.5 0 0 1 0 17z'/></svg></i>Display</h2>
@@ -270,7 +286,7 @@ $('url').oninput=$('model').oninput=sv;
 function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;
 'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});
 if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}
-ph();sv()}
+ph();sv();bt(c.bt)}
 //C A field the browser refuses to submit may sit in the folded service section: open it.
 $('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},
 true);
@@ -282,7 +298,7 @@ function gm(t){$('gm').textContent=t;$('pn').className=t?'pin e':'pin'}
 //C PIN that fails is forgotten at once, so it costs one of the five tries, not one per visit.
 function unlock(v,quiet){if(busy)return;busy=1;
 rq('POST','/unlock','pin='+v,function(s,r){var j=js(r),n=j.left;busy=0;C.remove('chk');
-pi.value='';boxes();if(s==200){PIN=v;put(v);if(!sc)fill(j);C.add('in');return}
+pi.value='';boxes();if(s==200){PIN=v;put(v);C.add('in');if(sc)bt(j.bt);else fill(j);return}
 if(j.error=='pin')put('');gm(s!=403?r||NET:j.error=='locked'?LOCK:quiet?
 'The saved PIN no longer works. Enter the one the device shows.':
 'Wrong PIN.'+(n>0?' '+n+(n>1?' tries':' try')+' left.':''));pi.focus()})}
@@ -297,6 +313,8 @@ else unlock(pi.value);return false};
 //C lost; a success replaces the page with the device's answer. Without XMLHttpRequest, or if
 //C anything here throws, the form goes as a plain POST. A refused PIN (replaced on the
 //C device meanwhile, or locked) goes back to the PIN step, the form kept as it was.
+function back(r){clearTimeout(bw);put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);
+pi.focus()}
 function send(f,b,t,idle,err){try{var a=[],e=f.elements,i,x;
 for(i=0;i<e.length;i++){x=e[i];if(x.name&&!x.disabled&&(x.type!='checkbox'||x.checked))
 a.push(encodeURIComponent(x.name)+'='+encodeURIComponent(x.value))}
@@ -304,8 +322,34 @@ if(lan)a.push('pin='+PIN);b.disabled=true;b.textContent=t;err.textContent='';
 rq('POST',f.getAttribute('action'),a.join('&'),function(s,r){
 if(s==200){D.open();D.write(r);D.close();return}
 b.disabled=false;b.textContent=idle;
-if(s==403&&lan){put('');C.remove('in');gm(r);pi.value='';boxes();scrollTo(0,0);pi.focus()}
-else err.textContent=s?r:NET});return false}catch(z){return true}}
+if(s==403&&lan)back(r);else err.textContent=s?r:NET});return false}catch(z){return true}}
+//C Bluetooth, as the device's own screen has it. b is what the device says: on (the switch),
+//C bonded (a computer is paired), st (0 nothing, 1 a new computer may pair now, 2 a paired one
+//C is connected). While a computer is still expected the page asks again every three seconds,
+//C so one that pairs or comes back shows by itself; not while the tab is hidden, and never
+//C again after a refused PIN (back() stops it), since every refusal counts toward the lock.
+var BT,bw,bo=$('bo'),bp=$('bp'),bf=$('bf');
+function bt(b){if(!b||b.on==null)return;BT=b;var on=b.on,c=b.st==2,p=b.st==1;
+$('bt').hidden=false;bo.checked=!!on;
+$('bs').textContent=!on?'Off. Typing goes over USB.':c?
+'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?
+'Pairing is open: another computer can pair now.':
+'The paired computer is away, or has Bluetooth off.':p?
+'Ready to pair. Find TapTalk Keyboard in your computer\u2019s Bluetooth settings.':
+'Turning on\u2026';
+bp.disabled=!on||c||p;bp.textContent=on&&p?'Pairing is open':'Pair a computer';
+bf.disabled=!on||!b.bonded;clearTimeout(bw);
+if(on&&!c)bw=setTimeout(function(){D.hidden?bt(BT):bq('status',1)},3000)}
+function bq(d,quiet){rq('POST','/bt','do='+d+(lan?'&pin='+PIN:''),function(s,r){
+if(s==200){$('be').textContent='';bt(js(r))}else if(s==403&&lan)back(r);
+else if(quiet)bt(BT);else{$('be').textContent=s?r:NET;bt(BT)}})}
+bo.onchange=function(){bq(bo.checked?'on':'off')};
+bp.onclick=function(){bq('pair')};
+//C Forgetting cannot be undone from here, so it takes a second tap, as on the device.
+var fa,FL=bf.textContent;
+bf.onclick=function(){if(!fa){bf.textContent='Tap again to forget';bf.className='b q warn';
+fa=setTimeout(function(){fa=0;bf.textContent=FL;bf.className='b q'},4000);return}
+clearTimeout(fa);fa=0;bf.textContent=FL;bf.className='b q';bq('forget')};
 //C Erasing cannot be undone, so it takes a second tap, as Forget does on the device.
 var arm,EL=eb.textContent;
 $('ef').onsubmit=function(){if(!arm){eb.textContent='Tap again to erase';eb.className='b x warn';

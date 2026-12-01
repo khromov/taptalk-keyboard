@@ -58,7 +58,8 @@ password, endpoint, and API key cross that link.
 - Reopening setup prefills the form from the stored configuration (`GET
   /config`). It serves **non-secrets only** — SSID, endpoint, model, language,
   keyboard layout, Send key, orientation, firmware version — plus two booleans
-  saying whether a password and a key exist. The stored Wi-Fi
+  saying whether a password and a key exist, and the state of the Bluetooth
+  keyboard (switched on, a computer paired, connected). The stored Wi-Fi
   password and API key are never sent to the browser. Leaving those fields
   blank keeps the stored values: the password only while the SSID is
   unchanged, the key until "Forget the stored key" is switched on. On the
@@ -93,13 +94,21 @@ main screen (or Settings → Wi-Fi).
   settings above (403 for a wrong PIN). `GET /config`, which serves them on the
   setup hotspot, answers 403 on your network. The PIN travels in a request
   body, never in a URL, and no answer may be cached.
-- The PIN step in the page is a convenience, not the protection: `/save` and
-  `/erase` check the PIN themselves on every request.
+- The PIN step in the page is a convenience, not the protection: `/save`,
+  `/erase` and `/bt` check the PIN themselves on every request.
+- `POST /bt` is the device's Bluetooth screen, from the page: the switch,
+  **Pair a computer**, **Forget computer**, and what the link is doing. With
+  the PIN, then, someone on your network can open the three-minute pairing
+  window. They still have to be in radio range to pair, and could already
+  point your dictations at a server of their choosing; it is the same trust.
+  While the page waits for a computer to pair it asks the device again every
+  three seconds, PIN included; a refused PIN stops that at once, so a replaced
+  PIN costs one of the five tries here too.
 - The PIN is drawn from the hardware RNG and kept in NVS, so it survives
   restarts. **New PIN** on the same screen replaces it; erasing the device
   removes it.
-- Five wrong PINs, counted together across `/unlock`, `/save` and `/erase`,
-  lock all three until someone opens that Wi-Fi screen on the device again,
+- Five wrong PINs, counted together across `/unlock`, `/save`, `/erase` and
+  `/bt`, lock all four until someone opens that Wi-Fi screen on the device again,
   which bounds guessing at five tries per visit to the device. A right PIN does
   not reset the count.
 - The browser keeps the PIN in its local storage for the device's address, so
@@ -117,7 +126,8 @@ main screen (or Settings → Wi-Fi).
 With Bluetooth switched on, a paired computer receives every dictation, so
 pairing is gated. A new computer can pair only while nothing is paired yet,
 in the first three minutes after power-on, or for three minutes after **Pair a
-computer** in the device's Bluetooth settings. Outside that window the board is
+computer** in the device's Bluetooth settings or on its settings page (behind
+the PIN there, on your network). Outside that window the board is
 not discoverable, and a computer that tries anyway is dropped. **Forget
 computer** on the same screen (tap it twice) deletes every pairing; so does
 erasing the device. The switch on that screen turns Bluetooth off altogether:
@@ -169,7 +179,7 @@ both the Wi-Fi password and the key in plaintext.
 
 | Attacker | Outcome |
 |---|---|
-| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout) or change anything, and gets five guesses per visit to the device. Cannot read the key or the Wi-Fi password even with the PIN: the page never sends them. Can see what a save sends, PIN included, since the page is plain HTTP. |
+| On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout), change anything, or touch Bluetooth, and gets five guesses per visit to the device. Cannot read the key or the Wi-Fi password even with the PIN: the page never sends them. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |

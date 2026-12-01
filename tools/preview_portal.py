@@ -30,7 +30,12 @@ browser tab can do it):
   /__device/wifi     open the device's Wi-Fi screen: shows the PIN (drawing
                      one if there is none) and lifts a lock
   /__device/new-pin  the screen's "New PIN" button (?pin=NNNNNN picks it)
+  /__device/bt-paired  a computer pairs and connects, if pairing is open
+  /__device/bt-away    the paired computer goes out of range
   /__reset           both mock devices back to how they started
+
+Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
+the home network's with a computer connected. /bt answers as post_bt() does.
 
 Checking a change by hand, on the home-network page: a wrong PIN says how
 many tries are left; the fifth locks it, and the right PIN is then refused too
@@ -176,13 +181,38 @@ class Device:
         self.cfg = dict(SET_UP if self.mode == "lan" else FRESH)
         self.pin = FIXED_PIN or new_pin()
         self.fails, self.locked = 0, False
+        # ble_kbd.c in three facts: the switch, a computer is paired, it is connected; and
+        # whether the pairing window is open (always, while nothing is paired).
+        self.bt_on, self.bt_bonded, self.bt_linked = True, self.mode == "lan", self.mode == "lan"
+        self.bt_window = False
+
+    def bt(self, on=None) -> dict:
+        """bt_json(): st is ble_kbd_status()."""
+        pairable = not self.bt_bonded or self.bt_window
+        st = 0 if not self.bt_on else 2 if self.bt_linked else 1 if pairable else 0
+        return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st}
+
+    def bt_do(self, what: str):
+        """post_bt(): the answer, or None for an unknown `do`."""
+        if what in ("on", "off"):
+            self.bt_on = what == "on"
+            self.bt_linked = self.bt_on and self.bt_bonded  # the paired computer reconnects
+            self.bt_window = False
+        elif what == "pair":
+            self.bt_window = self.bt_window or self.bt_on
+        elif what == "forget":
+            self.bt_bonded = self.bt_linked = self.bt_window = False
+        elif what != "status":
+            return None
+        return self.bt()
 
     def config_json(self) -> bytes:
         c = self.cfg
         return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "has_pass": int(bool(c["pass"])),
-                           "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan")},
+                           "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan"),
+                           "bt": self.bt()},
                           separators=(",", ":")).encode()
 
     def try_pin(self, given) -> tuple:
@@ -251,6 +281,16 @@ class Handler(BaseHTTPRequestHandler):
                 d.pin = chosen.group(1) if chosen else new_pin()
                 d.fails, d.locked = 0, False
             msg = f"New PIN: {d.pin}"
+        elif self.path.startswith("/__device/bt-paired"):
+            with d.lock:
+                if d.bt_on and not d.bt_linked and (not d.bt_bonded or d.bt_window):
+                    d.bt_bonded = d.bt_linked = True
+                    d.bt_window = False
+                msg = f"Bluetooth: {d.bt()}"
+        elif self.path.startswith("/__device/bt-away"):
+            with d.lock:
+                d.bt_linked = False
+                msg = f"Bluetooth: {d.bt()}"
         else:
             self.text(404, "no such hook")
             return True
@@ -280,14 +320,16 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(self.delay)
         d = self.dev
         path = self.path.split("?")[0]
-        if path not in ("/unlock", "/save", "/erase"):
+        if path not in ("/unlock", "/save", "/erase", "/bt"):
             self.text(405, "Specified method is invalid for this resource")
             return
-        # /save reads into MAX_BODY; /unlock and /erase into 64 bytes.
+        # /save reads into MAX_BODY; /unlock, /erase and /bt into 64 bytes.
         data = self.body(MAX_BODY if path == "/save" else 64)
         with d.lock:
             if path == "/unlock":
                 return self.unlock(d, data)
+            if path == "/bt":
+                return self.bluetooth(d, data)
             if d.mode == "ap" and path == "/erase":
                 d.cfg = dict(FRESH)
                 say("[ap] erased")
@@ -305,6 +347,25 @@ class Handler(BaseHTTPRequestHandler):
                 say("[lan] erased; the device would now open its setup hotspot")
                 return self.html(result("PAGE_ERASED_LAN"))
             return self.save(d, data)
+
+    def bluetooth(self, d: Device, data):
+        """post_bt(): the PIN first on the home network, then `do`, then the state."""
+        if data is None:
+            return self.text(400, "The form arrived empty or too large.")
+        if d.mode == "lan":
+            verdict, _ = d.try_pin(form_get(data, "pin") or "")
+            if verdict != "ok":
+                say(f"[lan] /bt refused: {verdict} PIN ({d.fails} wrong so far)")
+                return self.text(403, extract("MSG_PIN_LOCKED" if verdict == "locked" else "MSG_PIN_WRONG"))
+        what = form_get(data, "do") or ""
+        answer = d.bt_do(what)
+        if answer is None:
+            return self.text(400, "The form arrived malformed.")
+        if what in ("on", "off"):
+            answer["on"] = int(what == "on")
+        if what != "status":
+            say(f"[{d.mode}] /bt {what}: {answer}")
+        return self.json(200, json.dumps(answer, separators=(",", ":")).encode())
 
     def unlock(self, d: Device, data):
         if d.mode == "ap":

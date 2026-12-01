@@ -69,6 +69,16 @@ void ui_set_error(const char *text);
 
 void ui_clear_msg(void);
 
+/* Opens the Bluetooth screen over whatever is open, unless it is what is open:
+ * the place where a computer is paired. For a press that could not start a
+ * dictation because there is no computer to type into (app_sm.c). */
+void ui_show_bluetooth(void);
+
+/* The Bluetooth switch, thrown from somewhere other than its own screen (the
+ * settings page): the same as a tap on it there, stored and applied. Nothing
+ * happens in demo mode. */
+void ui_set_bluetooth(bool on);
+
 /* Covers everything with the setup screen: how to reach the portal. */
 void ui_show_setup(const prov_info_t *info, bool can_exit);
 

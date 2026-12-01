@@ -81,7 +81,10 @@ it raises its own Wi-Fi network and shows a QR code.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
-   are under **Service**, set to OpenAI's by default.
+   are under **Service**, set to OpenAI's by default. If the computer will be
+   reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
+   section says the device is ready to pair: pair "TapTalk Keyboard" from the
+   computer now, or later.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
@@ -95,6 +98,10 @@ restarts, so your browser remembers it and goes straight in next time, and
 network above; while the device has a network to return to, the setup screen
 has a **Back** button. Erasing your details also erases the PIN, the device's
 own preferences and any Bluetooth pairings.
+
+The page also has the device's **Bluetooth** screen: the switch, what the link
+is doing, **Pair a computer** and **Forget computer**. Those act at once, as
+they do on the device, rather than on Save.
 
 ## Using it
 
@@ -120,7 +127,8 @@ own preferences and any Bluetooth pairings.
   paired yet, it types over USB. Pair
   "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
   pair only while nothing is paired yet, in the first three minutes after
-  power-on, or for three minutes after **Pair a computer** on the device.
+  power-on, or for three minutes after **Pair a computer** on the device or on
+  its settings page.
   There is one connection at a time, so a second computer can pair only while
   the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
@@ -128,6 +136,11 @@ own preferences and any Bluetooth pairings.
   every pairing. Bluetooth is on by default, and while nothing is paired
   anyone nearby can pair: switch it off if you only type over USB, or pair
   your own computer first ([security notes](docs/security.md#bluetooth)).
+- **Nothing to type into yet:** press to talk with no USB computer attached
+  and no computer paired over Bluetooth (or with Bluetooth switched off), and
+  the device opens its Bluetooth screen instead of recording, with the error
+  tone: that is where a computer is paired. With a computer paired but out of
+  range it only says "No computer connected".
 - **Settings on the device:** the gear button opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
@@ -176,6 +189,7 @@ typed into the host.**
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
+| Bluetooth on the settings page; the Bluetooth screen opening when there is no computer to type into | ✅ implemented, the page tested against a mock device; hardware validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |

@@ -20,6 +20,7 @@
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
 //   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
+//   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
 // The countdown that holding PWR shows (ui_off.h) answers to Halo's own `pwr long` (held past a tap) and `pwr edge`
 // (let go); the chip is not involved, so nothing powers off.
 //
@@ -536,9 +537,11 @@ static void dbg_command(const char *a) {
     dbg_grab(rest);
   } else if (!strcmp(key, "pmic")) {
     pmic_log_registers("now");
+  } else if (!strcmp(key, "show") && !strcmp(rest, "bluetooth")) {
+    ui_show_bluetooth();
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|grab|pmic] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|grab|pmic|show] ... (main/ui/ui_debug.h)\n");
   }
 }
 

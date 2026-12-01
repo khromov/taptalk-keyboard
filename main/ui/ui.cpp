@@ -148,6 +148,8 @@ enum : uint32_t {
 };
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
+static volatile int bt_request = -1;     // the Bluetooth switch thrown from the settings page: 0 / 1 (−1 — no)
+static volatile uint32_t bt_show_until;  // ui_show_bluetooth: open its screen, until this halo_ms() | 1 (0 — no)
 static void job(uint32_t bits) {
   if (DEMO) return;  // demo mode: the worker does nothing for the screens
   __atomic_fetch_or(&jobs, bits, __ATOMIC_RELAXED);
@@ -222,6 +224,24 @@ static HaloView shifted(const HaloView &v) {
 enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
 
+// A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
+// is open — unless it is what is open, which it is if it was laid out in the frame before this one. Halo opens a
+// screen only when no transition is under way, so the request is kept, for a second at most, until the screen has in
+// fact been entered. Every frame the screens are up, before they are updated
+static void bt_show_tick() {
+  const bool open = bt_laid;
+  bt_laid = false;
+  const uint32_t until = bt_show_until;
+  if (!until) return;
+  if (open || (int32_t)(halo_ms() - until) > 0) {
+    bt_show_until = 0;
+    return;
+  }
+  bt_entered = false;
+  halo_nav_open(BT_SCREEN);
+  if (bt_entered) bt_show_until = 0;
+}
+
 static void model_take() {
 #if UI_DEBUG
   dbg_latch();
@@ -251,6 +271,7 @@ static void update(float dt) {
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
   const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
+  if (mode == FR_NAV) bt_show_tick();
   switch (mode) {
     case FR_OFF: off_update(); break;
     case FR_SETUP: setup_update(dt); break;
@@ -405,6 +426,13 @@ static void worker_task(void *) {
 #endif
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
 
+    // The Bluetooth switch thrown from the settings page: what a tap on it does on its own screen
+    const int bt = __atomic_exchange_n(&bt_request, -1, __ATOMIC_RELAXED);
+    if (bt >= 0 && !DEMO && (prefs.bluetooth != 0) != (bt != 0)) {
+      prefs.bluetooth = bt != 0;
+      prefs_changed();
+      job(JOB_BLE_SWITCH | JOB_INFO);
+    }
     const uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
     if (todo & (JOB_PIN | JOB_PIN_NEW)) {
       char pin[8] = "";
@@ -625,6 +653,14 @@ extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
 
 extern "C" void ui_show_main(void) {
   MODEL_SET(setup, false);
+}
+
+extern "C" void ui_show_bluetooth(void) {
+  bt_show_until = (halo_ms() + 1000) | 1;
+}
+
+extern "C" void ui_set_bluetooth(bool on) {
+  bt_request = on;
 }
 
 extern "C" uint8_t ui_pwr_event(void) {
