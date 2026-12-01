@@ -25,8 +25,7 @@ TARGETS = {
     "talk": (184, 224),      # the big button
     "undo": (56, 224),
     "send": (312, 224),
-    "settings": (101.5, 358),  # the gear
-    "wifi": (266.5, 358),
+    "settings": (184, 362),  # the gear, under the big button
     "center": (184, 224),
 }
 

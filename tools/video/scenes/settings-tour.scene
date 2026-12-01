@@ -1,5 +1,6 @@
 # Settings on the device, in one continuous take: Bluetooth off and on, the keyboard layout picker, the list flying
-# to its end, Display (brightness, Always On), then the Wi-Fi button's setup hotspot with its QR code. 18.0 s.
+# to its end, Display (brightness, Always On), then back up the list to Wi-Fi and its setup hotspot with the QR
+# code. 18.0 s.
 #
 # Starts on the settled Ready screen that dictation.scene ends on (the showcase cuts from one to the other unseen).
 # In demo mode nothing reaches the radio or the stored settings; what the device would answer is scripted.
@@ -24,12 +25,13 @@ hotspot TapTalk-5E1A 27183645       # world: the setup network the QR code joins
 10.15  tap 308 142                  # + again: full
 10.7   tap 292 228                  # Always On's switch: off …
 11.4   tap 292 228                  # … and on
-12.1   swipe back
-12.7   swipe back                   # the main screen
-13.3   tap wifi                     # the Wi-Fi page: "Home", its address, the PIN (all the default world's)
+12.1   swipe back                   # the list again, still at its end
+12.6   fling down 2600 300          # back up to its top
+13.5   tap 184 188                  # the Wi-Fi card: "Home", its address, the PIN (all the default world's)
 14.2   tap 184 390                  # Setup hotspot …
 +0.1   setup back                   # … the state machine's answer: the setup screen, with Back
 16.4   tap 62 44                    # Back
 +0.1   setup off
-17.0   swipe back
+16.9   swipe back                   # the list
+17.4   swipe back                   # the main screen
 18.0   end

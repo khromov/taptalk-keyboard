@@ -87,8 +87,7 @@ Once the device has joined your Wi-Fi, the same page is served at its address,
 over plain HTTP, to anything on the network. Without the PIN, a visitor gets
 the page itself, which is the same for every device and holds no settings, and
 a step that asks for the PIN. **Seeing the settings, saving and erasing all
-need a six-digit PIN** that only the device shows: tap the Wi-Fi button on its
-main screen (or Settings → Wi-Fi).
+need a six-digit PIN** that only the device shows, under Settings → Wi-Fi.
 
 - The page sends the PIN to `POST /unlock`, which answers with the non-secret
   settings above (403 for a wrong PIN). `GET /config`, which serves them on the

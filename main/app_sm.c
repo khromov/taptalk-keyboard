@@ -286,9 +286,10 @@ static void run_actions(uint32_t actions)
     if (actions & ACT_SHOW_ERROR) {
         beeper_play(BEEP_ERROR);
         /* Prefer the real reason over a generic one. */
-        show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Wi-Fi"
+        /* "Settings": Wi-Fi, with its setup hotspot, is the first thing there. */
+        show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Settings"
                  : stt_error()[0] != '\0'      ? stt_error()
-                                               : "Error - wait, or open Wi-Fi");
+                                               : "Error - wait, or open Settings");
     }
 }
 

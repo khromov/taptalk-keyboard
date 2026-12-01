@@ -10,9 +10,12 @@
 5.9    state sending                  # what the state machine does with Send
 6.3    state ready; pending off
 
-# The Wi-Fi page: the network, the settings page's address and PIN (all from the world: never the real ones)
-7.2    tap wifi
+# Settings, then the Wi-Fi page: the network, the settings page's address and PIN (all from the world: never the
+# real ones)
+7.2    tap settings
+7.9    tap 184 188                    # the Wi-Fi card, first on the list
 10.0   swipe back
+10.5   swipe back
 
 # A dictation that fails
 11.0   talk 1.8 voice 9

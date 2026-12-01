@@ -89,8 +89,9 @@ it raises its own Wi-Fi network and shows a QR code.
    on this board a software reset powers it off.
 
 Once it is on your network, the same settings page is served at the device's
-address. Tap the **Wi-Fi** button on the main screen to see that address and
-the six-digit **PIN**. The page asks for the PIN before it shows any settings,
+address. Open **Settings → Wi-Fi** on the device (the gear button under the
+big one, then the first card) to see that address and the six-digit **PIN**.
+The page asks for the PIN before it shows any settings,
 and the device checks it again on every save and erase; five wrong PINs lock
 the page until you open that Wi-Fi screen again. The PIN stays the same across
 restarts, so your browser remembers it and goes straight in next time, and
@@ -141,7 +142,7 @@ they do on the device, rather than on Save.
   the device opens its Bluetooth screen instead of recording, with the error
   tone: that is where a computer is paired. With a computer paired but out of
   range it only says "No computer connected".
-- **Settings on the device:** the gear button opens Settings — Wi-Fi,
+- **Settings on the device:** the gear button under the big one opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Sound (the tones' volume, or silent) and
   About (firmware, battery, network). A swipe from the left edge goes back.
@@ -308,7 +309,7 @@ without a finger, and screenshots of what the panel shows. The firmware adds a
 ```sh
 python3 -m pip install --user pyserial pillow    # once
 tools/halo.py shot main.png
-tools/halo.py do "tap 101 358" "shot settings.png" "back"
+tools/halo.py do "tap 184 362" "shot settings.png" "back"
 tools/halo.py do "ui pending 1" "shot pending.png" "ui off"
 ```
 

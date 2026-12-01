@@ -162,11 +162,11 @@ static const char PAGE_FORM[] =
     "#pi{position:absolute;left:0;top:0;width:100%;height:100%;border:0;background:none;"
     "color:transparent;caret-color:transparent;font-size:16px;outline:0}"
     "#pi::selection{background:none}"
-    /* The device's own Wi-Fi button, as it looks on the main screen. */
-    ".wb{display:inline-block;width:40px;height:26px;margin:0 2px;border-radius:13px;"
+    /* The device's own Settings button, as it looks on the main screen: a pill
+     * with a gear. */
+    ".wb{display:inline-block;width:52px;height:26px;margin:0 2px;border-radius:13px;"
     "background:#373C39;vertical-align:middle;text-align:center;line-height:0}"
     ".wb svg{display:inline;width:16px;height:16px;margin-top:5px;stroke:#FFF8EE;stroke-width:2.8}"
-    ".wb .k{fill:#FFF8EE}"
     "@media(min-width:600px){body{padding-top:72px}}"
     "</style>"
     "<main>"
@@ -181,11 +181,12 @@ static const char PAGE_FORM[] =
     " aria-label=PIN><span id=bx aria-hidden=true><i></i><i></i><i></i><i></i><i></i><i></i></span></div>"
     "<p class=err id=gm role=alert></p>"
     "<button class=b>Unlock</button></form>"
-    "<p class=n>On the device's main screen, tap"
-    " <i class=wb role=img aria-label='the Wi-Fi button'><svg viewBox='0 0 24 24'>"
-    "<path d='M3 9.6a13 13 0 0 1 18 0M6.4 13a8 8 0 0 1 11.2 0M9.8 16.4a3.2 3.2 0 0 1 4.4 0'/>"
-    "<circle class=k cx=12 cy=19.4 r=1.7 /></svg></i> to see the PIN. <span id=gr>This browser"
-    " remembers it.</span></p>"
+    /* The gear: a ring, and a second one of eight dashes for its teeth. */
+    "<p class=n>On the device, tap"
+    " <i class=wb role=img aria-label='the Settings button'><svg viewBox='0 0 24 24'>"
+    "<circle cx=12 cy=12 r=5.6 /><circle cx=12 cy=12 r=9.2 stroke-width=3.6"
+    " stroke-dasharray='3.61 3.61' stroke-linecap=butt /></svg></i>, then Wi-Fi, to see the PIN."
+    " <span id=gr>This browser remembers it.</span></p>"
     "<noscript><style>#gf,#gate .n,#gate .sub{display:none}</style>"
     "<p class=err>This page needs JavaScript to check the PIN.</p></noscript>"
     "</div>"
@@ -328,7 +329,7 @@ static const char PAGE_FORM[] =
     "<script>"
     "var D=document,H=D.documentElement,C=H.classList,lan=C.contains('lan'),PIN='',sc,busy,"
     "NET='Could not reach the device. Try again.',"
-    "LOCK='Too many wrong PINs. Tap the Wi-Fi button on the device, then enter the PIN again.';"
+    "LOCK='Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';"
     "function $(i){return D.getElementById(i)}"
     "var ssid=$('ssid'),pi=$('pi'),sb=$('sb'),eb=$('eb'),bx=$('bx').children;"
     /* The PIN is fixed until replaced on the device, so the browser keeps it.
@@ -480,7 +481,7 @@ static const char PAGE_MSG_TOP[] =
 static const char PAGE_SAVED[] =
     "<title>Saved</title><main><i></i><h1>Saved</h1>"
     "<p>The device is joining your network, and this hotspot is going away.</p>"
-    "<p>To change a setting later, tap the Wi-Fi button on the device. It shows the "
+    "<p>To change a setting later, open Settings, then Wi-Fi, on the device. It shows the "
     "settings page's address and its PIN.</p></main>";
 
 static const char PAGE_SAVED_LAN[] =
@@ -490,7 +491,7 @@ static const char PAGE_SAVED_LAN[] =
 static const char PAGE_SAVED_LAN_NET[] =
     "<title>Saved</title><main><i></i><h1>Saved</h1>"
     "<p>The device is joining the new Wi-Fi network, so this page will stop responding.</p>"
-    "<p>If it cannot join, tap the Wi-Fi button on the device and start its setup "
+    "<p>If it cannot join, open Settings, then Wi-Fi, on the device and start its setup "
     "hotspot.</p></main>";
 
 static const char PAGE_ERASED_LAN[] =
@@ -875,8 +876,8 @@ typedef enum { PIN_OK, PIN_WRONG, PIN_LOCKED } pin_verdict_t;
 
 /* What a refused PIN is told, on every endpoint. The page shows these as they
  * are, so they say what to do on the device. */
-static const char MSG_PIN_WRONG[]  = "Wrong PIN. Tap the Wi-Fi button on the device to see it.";
-static const char MSG_PIN_LOCKED[] = "Too many wrong PINs. Tap the Wi-Fi button on the device, "
+static const char MSG_PIN_WRONG[]  = "Wrong PIN. Open Settings, then Wi-Fi, on the device to see it.";
+static const char MSG_PIN_LOCKED[] = "Too many wrong PINs. Open Settings, then Wi-Fi, on the device, "
                                      "then enter the PIN again.";
 
 /* Constant time over the PIN's digits, so response timing says nothing. A
