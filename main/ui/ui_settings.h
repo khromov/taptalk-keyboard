@@ -74,7 +74,7 @@ static const Picker PICK_LAYOUT = {
     []() { return I.layout; },
     [](int k) {
       I.layout = k;
-      job_layout = k;
+      if (!DEMO) job_layout = k;
     },
 };
 // What Send strikes: send_key_t, in its order
@@ -86,7 +86,7 @@ static const Picker PICK_SEND = {
     []() { return I.send_key; },
     [](int k) {
       I.send_key = k;
-      job_send_key = k;
+      if (!DEMO) job_send_key = k;
     },
 };
 // Which way up
@@ -102,7 +102,7 @@ static const Picker PICK_ORIENT = {
     orient_index,
     [](int k) {
       I.orient = ORIENTS[k];
-      job_orient = ORIENTS[k];
+      if (!DEMO) job_orient = ORIENTS[k];
     },
 };
 // How long the screen stays lit with nobody touching it; 0 — it never dims
@@ -179,7 +179,7 @@ static void wifi_enter() {
 }
 static void wifi_update(float dt) {
   if (button_update(wf_new, dt, I.sta)) job(JOB_PIN_NEW);
-  if (button_update(wf_hot, dt)) app_sm_post(EV_ENTER_SETUP);  // the state machine covers this with the setup screen
+  if (button_update(wf_hot, dt)) SM_POST(EV_ENTER_SETUP);  // the state machine covers this with the setup screen
 }
 static void wifi_layout(const HaloView &v0) {
   const HaloView v = shifted(v0);
@@ -362,7 +362,7 @@ static HaloItem ab_head, ab_label[3], ab_value[4];
 static char ab_fw[48], ab_batt[32], ab_net[48], ab_url[32];
 
 static void battery_text(char *out, size_t cap) {
-  const HaloBattery b = halo_battery();
+  const HaloBattery b = BATTERY();
   if (!b.ok) strlcpy(out, "...", cap);
   else if (!b.present) strlcpy(out, b.usb ? "None, on USB power" : "None", cap);
   else snprintf(out, cap, "%d%%%s", b.percent, b.charging ? ", charging" : b.usb ? ", on USB power" : "");

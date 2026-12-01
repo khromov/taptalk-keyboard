@@ -1,0 +1,17 @@
+# Settings → Bluetooth: the switch off and on again, then back home. 7.8 s.
+# In demo mode the switch moves and the page follows it, while the real Bluetooth link, the stored setting and the
+# paired computer are never touched. What the radio would do in reply (the link dropping, coming back) is not real
+# either: the scene says it with `bluetooth …`, as the state machine would.
+
+bonded on                      # world: a computer is paired (the default world says so too)
+
+0      state ready
+0.5    tap settings
+1.5    tap 184 300             # the Bluetooth card (second on the list at rest; Wi-Fi is at y 188)
+2.6    tap 184 106             # the switch: off …
++0.1   bluetooth off           # … and the link goes
+3.8    tap 184 106             # on again: "Turning on" while the link is down
+5.0    bluetooth connected     # the computer is back: "Connected"
+6.2    swipe back
+7.0    swipe back
+7.8    end

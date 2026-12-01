@@ -106,13 +106,13 @@ static void record_tick(float dt) {
   // The on-screen button holds the recording open until the finger lifts, wherever it has wandered meanwhile
   if (rc_talking && !f.down) {
     rc_talking = false;
-    beeper_play(BEEP_RELEASE);
-    app_sm_post(EV_BTN_RELEASE);
+    TONE(BEEP_RELEASE);
+    SM_POST(EV_BTN_RELEASE);
   }
 
   rc_rec.target = rec, rc_busy.target = busy, rc_ready.target = ready || rec || busy, rc_wave.target = rec;
   rc_can.target = rc_can_act();
-  rc_amp.target = rec ? 2.6f + 5.4f * (model_level / 100.0f) : 3.44f;
+  rc_amp.target = rec ? 2.6f + 5.4f * (MIC_LEVEL() / 100.0f) : 3.44f;
   for (HaloSpring *s : {&rc_rec, &rc_busy, &rc_ready, &rc_can}) halo_spring_run(*s, K_M3_FAST, dt);
   halo_spring_run(rc_wave, K_M3_DEFAULT, dt);
   halo_spring_run(rc_amp, K_LEVEL, dt);
@@ -135,6 +135,8 @@ static void record_tick(float dt) {
   if (busy) {  // the arc goes round once in 1.2 s
     rc_spin += dt * 2 * HALO_PI / 1.2f;
     if (rc_spin > 2 * HALO_PI) rc_spin -= 2 * HALO_PI;
+  } else if (DEMO) {
+    rc_spin = 0;  // demo mode: every take's arc starts from 12 o'clock, not where the last one stopped
   }
 
   // What the device is doing
@@ -210,8 +212,8 @@ static void record_update(float dt) {
         rc_armed = -1;
       } else {
         rc_talking = true;
-        beeper_play(BEEP_PRESS);
-        app_sm_post(EV_BTN_PRESS);
+        TONE(BEEP_PRESS);
+        SM_POST(EV_BTN_PRESS);
       }
     } else if (rc_armed >= 0 && !rc_can_act()) {
       rc_armed = -1;  // Undo and Send with nothing typed: inert
@@ -222,8 +224,8 @@ static void record_update(float dt) {
   } else {
     if (f.dragging) rc_armed = rc_small_armed = -1;
     if (f.tap && (rc_armed == 0 || rc_armed == 2)) {
-      beeper_play(BEEP_PRESS);
-      app_sm_post(rc_armed == 0 ? EV_UNDO : EV_SEND);
+      TONE(BEEP_PRESS);
+      SM_POST(rc_armed == 0 ? EV_UNDO : EV_SEND);
     }
     if (f.tap && rc_small_armed == 0) halo_nav_open(SETTINGS);
     if (f.tap && rc_small_armed == 1) halo_nav_open(WIFI_SCREEN);
@@ -278,7 +280,7 @@ static void record_layout(const HaloView &v0) {
   line_layout(rc_sub, v, RC_SUB_Y);
 
   // The status row: USB power and Bluetooth at the left, Wi-Fi and the battery at the right
-  const HaloBattery batt = halo_battery();
+  const HaloBattery batt = BATTERY();
   const bool has_batt = batt.ok && batt.present;
   static const char *const BATT[5] = {"\uf244", "\uf243", "\uf242", "\uf241", "\uf240"};  // empty … full
   const char *bglyph = BATT[has_batt ? constrain((batt.percent + 12) / 25, 0, 4) : 0];

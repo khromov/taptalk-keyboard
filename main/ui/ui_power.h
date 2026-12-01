@@ -23,7 +23,12 @@ static bool pw_swallow;                  // the finger that woke the screen is s
 static int pw_sent = -1;                 // the brightness last sent to the panel
 
 static uint8_t pw_start_level() {  // the first frame's brightness
-  return BRIGHT[prefs.brightness <= BRIGHT_STEPS ? prefs.brightness : BRIGHT_STEPS];
+#if UI_DEBUG
+  const uint8_t b = demo ? dbg.prefs.brightness : prefs.brightness;  // demo mode: the setting from before it
+#else
+  const uint8_t b = prefs.brightness;
+#endif
+  return BRIGHT[b <= BRIGHT_STEPS ? b : BRIGHT_STEPS];
 }
 
 // Every frame, right after the finger
@@ -36,6 +41,10 @@ static void power_tick(float dt) {
   if (dbg.dim && pw_mode == PW_ACTIVE) pw_mode = PW_FADING, pw_power.target = 0;  // `ui dim`
   else if (dbg.dim) pw_active_us = 0;
   dbg.dim = false;
+  if (demo) {  // demo mode: lit all along — a take is never dimmed, and a touch never only wakes the screen
+    if (pw_mode != PW_ACTIVE) pw_mode = PW_ACTIVE, halo_spring_set(pw_power, 1);
+    pw_active_us = now, pw_power.target = 1;
+  }
 #endif
   switch (pw_mode) {
     case PW_ACTIVE:

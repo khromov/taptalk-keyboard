@@ -1,0 +1,35 @@
+# A 30-second tour: a dictation sent, the Wi-Fi page, a dictation that fails, Settings → Bluetooth, the list.
+
+0      state ready
+
+# A dictation, typed and sent
+0.6    talk 2.6                       # listening 0.6–3.2 s with a voice, then transcribing
+4.2    state typing
+4.9    state ready; pending on        # Undo and Send light up
+5.8    tap send
+5.9    state sending                  # what the state machine does with Send
+6.3    state ready; pending off
+
+# The Wi-Fi page: the network, the settings page's address and PIN (all from the world: never the real ones)
+7.2    tap wifi
+10.0   swipe back
+
+# A dictation that fails
+11.0   talk 1.8 voice 9
+13.8   state error; error Could not reach the server
+16.0   state ready; error off
+
+# Settings → Bluetooth, off and on
+17.0   tap settings
+18.2   tap 184 300                    # the Bluetooth card
+19.4   tap 184 106                    # the switch: off
++0.1   bluetooth off
+21.0   tap 184 106                    # on: "Turning on"
+22.2   bluetooth connected
+23.6   swipe back
+
+# The list, down and up
+24.6   fling up 1400 220
+26.0   fling down 1400 220
+27.4   swipe back
+30.0   end

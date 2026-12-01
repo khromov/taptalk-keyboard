@@ -27,7 +27,7 @@ static void setup_update(float dt) {
   const HaloFinger &f = halo_finger;
   // Back, or the same swipe from the left edge that closes every other screen
   const bool swiped = f.released && f.edge == HALO_EDGE_LEFT && f.x - f.x0 > 90;
-  if (button_update(su_back, dt, M.setup_exit) || (swiped && M.setup_exit)) app_sm_post(EV_SETUP_EXIT);
+  if (button_update(su_back, dt, M.setup_exit) || (swiped && M.setup_exit)) SM_POST(EV_SETUP_EXIT);
   if (M.setup_gen != su_gen) {  // a new hotspot: new texts, a new code
     su_gen = M.setup_gen;
     button_reset(su_back);

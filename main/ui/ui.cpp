@@ -76,6 +76,16 @@ static const char *TAG = "ui";
 #define C_ICON_OFF 0x434A46     // a status icon: not connected
 #define C_PAIRING 0x8AB4F8      // the Bluetooth icon while pairing is open
 
+// A bring-up build can show the screens in states the hardware is not in, and play them through in a demo mode where
+// nothing leaves the screen (ui_debug.h)
+#define UI_DEBUG (!CONFIG_TAPTALK_ENABLE_HID)
+#if UI_DEBUG
+static volatile bool demo;  // demo mode, as the frame task took it at the start of this frame
+#define DEMO demo
+#else
+#define DEMO false
+#endif
+
 static HaloSpringK K_PRESS, K_RELEASE, K_GROUP_PRESS, K_M3_FAST, K_M3_DEFAULT, K_M3X_FAST, K_POWER, K_LEVEL;
 static HaloEase EASE_SHARP, EASE_EMPH;
 // The middle of the letters of each font (halo_text_mid), from a representative string: text is centred by it
@@ -137,9 +147,11 @@ enum : uint32_t {
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
 static void job(uint32_t bits) {
+  if (DEMO) return;  // demo mode: the worker does nothing for the screens
   __atomic_fetch_or(&jobs, bits, __ATOMIC_RELAXED);
 }
 static void prefs_changed() {
+  if (DEMO) return;  // demo mode: the screens change a copy, which is never stored
   prefs_save_at = (halo_ms() + 800) | 1;
 }
 
@@ -166,10 +178,19 @@ static const LayoutChoice LAYOUTS[] = {
 };
 #define N_LAYOUTS (int)(sizeof(LAYOUTS) / sizeof(LAYOUTS[0]))
 
-// A bring-up build can show the screens in states the hardware is not in (ui_debug.h)
-#define UI_DEBUG (!CONFIG_TAPTALK_ENABLE_HID)
+// What the screens take from outside and send out of the UI: the microphone's level, the battery, an event for the
+// state machine, a tone. A bring-up build passes them through ui_debug.h, whose overrides and demo mode stand in
 #if UI_DEBUG
 #include "ui_debug.h"
+#define MIC_LEVEL() dbg_level()
+#define BATTERY() dbg_battery()
+#define SM_POST(e) dbg_post(e)
+#define TONE(t) dbg_tone(t)
+#else
+#define MIC_LEVEL() model_level
+#define BATTERY() halo_battery()
+#define SM_POST(e) app_sm_post(e)
+#define TONE(t) beeper_play(t)
 #endif
 
 // While the screen is dimmed the whole picture sits a few pixels off its place (ui_power.h sets by how much): every
@@ -198,6 +219,10 @@ enum { FR_NAV, FR_SETUP, FR_DARK };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
 
 static void model_take() {
+#if UI_DEBUG
+  dbg_latch();
+  if (demo) return dbg_apply();  // demo mode: the model and the worker's findings stay as they were
+#endif
   const uint32_t gen = M.setup_gen;
   portENTER_CRITICAL(&model_mux);
   M = model;
@@ -225,6 +250,9 @@ static void update(float dt) {
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
+#if UI_DEBUG
+  dbg_frame();  // `ui grab`: this frame, whole, for the computer
+#endif
 }
 
 static void draw() {  // for each band with changes, on a black background
@@ -554,5 +582,6 @@ extern "C" void ui_show_main(void) {
 extern "C" uint8_t ui_pwr_event(void) {
   if (!start_ok) return 0;
   const uint8_t ev = halo_pwr_event();
+  if (DEMO) return 0;  // demo mode: PWR's Undo stays on the board
   return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
 }

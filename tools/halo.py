@@ -9,7 +9,12 @@ CONFIG_TAPTALK_ENABLE_HID=n, where the console stays on the USB-Serial-JTAG port
   tools/halo.py shot out.png                 one screenshot
   tools/halo.py do "tap 184 224" "shot a.png" "back"   several steps in order (wait S = pause S seconds)
   tools/halo.py log 10                       print the console for 10 seconds
+  tools/halo.py demo on|off|status           demo mode (main/ui/ui_debug.h): what the screen does goes nowhere
   tools/halo.py -p /dev/cu.usbmodem101 ...   pick the port (default: the first /dev/cu.usbmodem*)
+
+A tap or press is a real one: on the talk button it records, transcribes and types into the paired computer, in
+Settings it changes stored settings. On a board that is someone's real device, `demo on` first: the screens then
+play as usual and nothing leaves them (`demo off` to end it). tools/video/ records videos that way.
 
 Needs pyserial, and Pillow for `shot`:  python3 -m pip install pyserial pillow
 """
@@ -101,6 +106,15 @@ def main():
             shot(ser, args[1] if len(args) > 1 else "shot.png")
         elif args[0] == "log":
             pump(ser, float(args[1]) if len(args) > 1 else 5)
+        elif args[0] == "demo":
+            # Taken at the start of the next frame, so the clock must run (resume) for it to come on or off
+            arg = args[1] if len(args) > 1 else "status"
+            if arg in ("on", "off"):
+                send(ser, "ui demo " + ("1" if arg == "on" else "0"))
+                send(ser, "resume")
+                pump(ser, 0.3)
+            send(ser, "ui")
+            pump(ser, 0.6)
         elif args[0] == "do":
             for step in args[1:]:
                 word = step.split()
