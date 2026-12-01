@@ -118,19 +118,21 @@ const char *config_kbd_layout(const app_config_t *cfg);
 #define UI_PREFS_DEFAULT_ALWAYS_ON  1
 #define UI_PREFS_DEFAULT_DIM_S      30
 #define UI_PREFS_DEFAULT_BEEP_VOL   65
+#define UI_PREFS_DEFAULT_BLUETOOTH  1
 
 typedef struct {
     uint8_t  brightness;  /* 0..8, a step index; default 6 */
     uint8_t  always_on;   /* 0/1; default 1 */
     uint16_t dim_s;       /* seconds idle before the screen dims; 15..300, or 0 for never; default 30 */
     uint8_t  beep_volume; /* 0..100, 0 = silent; default 65 */
+    uint8_t  bluetooth;   /* 0/1: the Bluetooth keyboard is switched on; default 1 */
 } ui_prefs_t;
 
 /* Missing keys (or no namespace yet) yield the defaults; stored values are
  * clamped into range. On an NVS error *out still holds the defaults. */
 esp_err_t config_load_ui_prefs(ui_prefs_t *out);
 
-/* Writes all four, clamped into range first. */
+/* Writes them all, clamped into range first. */
 esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,

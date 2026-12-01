@@ -28,6 +28,7 @@ static const char *TAG = "config";
 #define K_UI_BRIGHT "ui_bright"
 #define K_UI_AON "ui_aon"
 #define K_UI_DIM "ui_dim_s"
+#define K_UI_BT "ui_bt"
 #define K_UI_BEEP "ui_beep_vol"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
@@ -226,6 +227,7 @@ static ui_prefs_t clamp_ui_prefs(ui_prefs_t p)
         if (p.dim_s > UI_PREFS_DIM_MAX_S) p.dim_s = UI_PREFS_DIM_MAX_S;
     }
     if (p.beep_volume > 100) p.beep_volume = 100;
+    p.bluetooth = p.bluetooth ? 1 : 0;
     return p;
 }
 
@@ -236,6 +238,7 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out)
         .always_on   = UI_PREFS_DEFAULT_ALWAYS_ON,
         .dim_s       = UI_PREFS_DEFAULT_DIM_S,
         .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL,
+        .bluetooth   = UI_PREFS_DEFAULT_BLUETOOTH,
     };
     *out = p;
 
@@ -248,6 +251,7 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out)
         (void)nvs_get_u8(h, K_UI_AON, &p.always_on);
         (void)nvs_get_u16(h, K_UI_DIM, &p.dim_s);
         (void)nvs_get_u8(h, K_UI_BEEP, &p.beep_volume);
+        (void)nvs_get_u8(h, K_UI_BT, &p.bluetooth);
         nvs_close(h);
     }
     unlock();
@@ -272,14 +276,15 @@ esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs)
         if (err == ESP_OK) err = nvs_set_u8(h, K_UI_AON, p.always_on);
         if (err == ESP_OK) err = nvs_set_u16(h, K_UI_DIM, p.dim_s);
         if (err == ESP_OK) err = nvs_set_u8(h, K_UI_BEEP, p.beep_volume);
+        if (err == ESP_OK) err = nvs_set_u8(h, K_UI_BT, p.bluetooth);
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
     unlock();
 
     ESP_RETURN_ON_ERROR(err, TAG, "save ui prefs");
-    ESP_LOGI(TAG, "ui prefs saved: brightness %u, always on %u, dim after %u s, beep %u%%",
-             p.brightness, p.always_on, p.dim_s, p.beep_volume);
+    ESP_LOGI(TAG, "ui prefs saved: brightness %u, always on %u, dim after %u s, beep %u%%, bluetooth %u",
+             p.brightness, p.always_on, p.dim_s, p.beep_volume, p.bluetooth);
     return ESP_OK;
 }
 

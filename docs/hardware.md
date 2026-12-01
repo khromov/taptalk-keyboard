@@ -153,7 +153,8 @@ Two more things live on this chip:
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs — and this board keeps running on battery
   after the cable is pulled. The USB icon therefore follows the AXP2101's
-  VBUS-good bit (`0x00` bit 5) instead.
+  VBUS-good bit (`0x00` bit 5) instead, and `hid_kbd.c` believes "a host has
+  enumerated us" only while that bit is set.
 
 ## Audio
 

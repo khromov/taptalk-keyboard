@@ -64,6 +64,7 @@ static esp_hid_device_config_t s_hid_cfg = {
 static esp_hidd_dev_t *s_hid;
 static uint8_t s_own_addr_type;
 static volatile bool s_started;
+static volatile bool s_enabled = true; /* switched on: advertises and takes connections */
 static bool s_synced; /* the host has synced: advertising can start (under s_adv_lock) */
 
 /* Connection state. Written from the NimBLE host task; read from others as
@@ -144,7 +145,7 @@ static bool pairable(void)
  * Under s_adv_lock. */
 static void advertise_locked(void)
 {
-    if (!s_synced || s_conn != BLE_HS_CONN_HANDLE_NONE) {
+    if (!s_synced || !s_enabled || s_conn != BLE_HS_CONN_HANDLE_NONE) {
         return;
     }
     if (ble_gap_adv_active()) {
@@ -224,6 +225,11 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             return 0;
         }
         s_conn = event->connect.conn_handle;
+        if (!s_enabled) {
+            /* Switched off while this connection was being made. */
+            ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
         ESP_LOGI(TAG, "host connected");
         /* The flags are cleared on DISCONNECT, not here: ENC_CHANGE and
          * SUBSCRIBE for this link may already have been handled. */
@@ -327,6 +333,9 @@ static void host_task(void *param)
 
 esp_err_t ble_kbd_start(void)
 {
+    if (s_started) {
+        return ESP_OK;
+    }
     s_adv_lock = xSemaphoreCreateRecursiveMutex();
     ESP_RETURN_ON_FALSE(s_adv_lock != NULL, ESP_ERR_NO_MEM, TAG, "lock");
 
@@ -370,12 +379,42 @@ esp_err_t ble_kbd_start(void)
  * event before the first dictation is not something to bet typing on. */
 bool ble_kbd_ready(void)
 {
-    return s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted;
+    return s_enabled && s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted;
 }
+
+void ble_kbd_set_enabled(bool on)
+{
+    if (on) {
+        s_enabled = true;
+        if (!s_started && ble_kbd_start() != ESP_OK) {
+            ESP_LOGE(TAG, "Bluetooth keyboard failed to start");
+            return;
+        }
+        ESP_LOGI(TAG, "switched on");
+        advertise(); /* now, or as soon as the host stack has synced */
+        return;
+    }
+    s_enabled = false;
+    if (!s_started) {
+        return;
+    }
+    ESP_LOGI(TAG, "switched off");
+    adv_lock();
+    if (ble_gap_adv_active()) {
+        ble_gap_adv_stop();
+    }
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    adv_unlock();
+}
+
+bool ble_kbd_enabled(void) { return s_enabled; }
 
 ble_kbd_status_t ble_kbd_status(void)
 {
-    if (!s_started) {
+    if (!s_started || !s_enabled) {
         return BLE_KBD_OFF;
     }
     if (ble_kbd_ready()) {
@@ -452,6 +491,8 @@ void ble_kbd_forget_all(void)
 #else /* !CONFIG_TAPTALK_ENABLE_BLE */
 
 esp_err_t ble_kbd_start(void) { return ESP_OK; }
+void ble_kbd_set_enabled(bool on) { (void)on; }
+bool ble_kbd_enabled(void) { return false; }
 bool ble_kbd_ready(void) { return false; }
 ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }

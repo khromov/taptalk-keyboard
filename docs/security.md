@@ -98,13 +98,14 @@ Settings → Wi-Fi).
 
 ## Bluetooth
 
-A paired computer receives every dictation typed while USB is not connected,
-so pairing is gated. A new computer can pair only while nothing is paired yet,
+With Bluetooth switched on, a paired computer receives every dictation, so
+pairing is gated. A new computer can pair only while nothing is paired yet,
 in the first three minutes after power-on, or for three minutes after **Pair a
 computer** in the device's Bluetooth settings. Outside that window the board is
 not discoverable, and a computer that tries anyway is dropped. **Forget
 computer** on the same screen (tap it twice) deletes every pairing; so does
-erasing the device.
+erasing the device. The switch on that screen turns Bluetooth off altogether:
+the board stops advertising, drops the connection and types over USB.
 
 ## What is not logged
 

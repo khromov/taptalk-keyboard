@@ -41,6 +41,15 @@ typedef enum {
 
 hid_host_t hid_kbd_host(void);
 
+/* Bluetooth is switched on (the Bluetooth screen's switch). It decides where
+ * typing goes -- see hid_kbd_host(). */
+void hid_kbd_set_bluetooth(bool on);
+
+/* USB-C is delivering power, as the PMIC reports it. TinyUSB is configured
+ * bus-powered and never notices the cable being pulled, so "a host has
+ * enumerated us" is only believed while there is power on the cable. */
+void hid_kbd_set_usb_power(bool present);
+
 /* Types `utf8` on the typing task and posts EV_TYPE_DONE, or EV_TYPE_ABORT if
  * the host went away mid-string. Safe to call from the state machine task. */
 esp_err_t hid_kbd_type(const char *utf8);

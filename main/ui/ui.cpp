@@ -118,7 +118,7 @@ static uint32_t info_seen;
 // The preferences this screen owns (config_store keeps them): changed on the frame task, saved by the worker a
 // moment after the last change
 static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
-                           .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL};
+                           .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL, .bluetooth = UI_PREFS_DEFAULT_BLUETOOTH};
 static volatile uint32_t prefs_save_at;  // halo_ms() | 1 when to save; 0 — nothing to save
 
 // ---------- Jobs for the worker ----------
@@ -129,6 +129,7 @@ enum : uint32_t {
   JOB_BLE_FORGET = 1 << 3,  // forget the paired computer
   JOB_BEEP = 1 << 4,        // the volume changed: apply it and let it be heard
   JOB_INFO = 1 << 5,        // look again now
+  JOB_BLE_SWITCH = 1 << 6,  // Bluetooth was switched on or off (prefs.bluetooth)
 };
 static volatile uint32_t jobs;
 static volatile int job_layout = -1, job_send_key = -1, job_orient = -1;  // a stored setting to change (−1 — none)
@@ -351,6 +352,11 @@ static void worker_task(void *) {
       info_pin(pin);
     }
 #if CONFIG_TAPTALK_ENABLE_BLE
+    if (todo & JOB_BLE_SWITCH) {  // on: this is also what starts the Bluetooth stack if it was off at power-on
+      const bool on = prefs.bluetooth;
+      ble_kbd_set_enabled(on);
+      hid_kbd_set_bluetooth(on);
+    }
     if (todo & JOB_BLE_FORGET) ble_kbd_forget_all();
     if (todo & JOB_BLE_PAIR) ble_kbd_open_pairing();
 #endif

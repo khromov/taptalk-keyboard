@@ -1,9 +1,12 @@
 /* Bluetooth LE keyboard (HID over GATT), on NimBLE.
  *
- * The second way to reach a host, after USB: hid_kbd.c types over USB while a
- * host has enumerated us there, and over Bluetooth otherwise. Same report
- * format as USB (report ID 1, 8-byte boot keyboard report), so typeplan's
- * frames go out unchanged.
+ * The other way to reach a host, beside USB; hid_kbd.c decides which one a
+ * dictation goes to (hid_kbd_host()). Same report format as USB (report ID 1,
+ * 8-byte boot keyboard report), so typeplan's frames go out unchanged.
+ *
+ * It can be switched off (ble_kbd_set_enabled): the board then neither
+ * advertises nor keeps a connection. Switched off at power-on, the Bluetooth
+ * stack is not started at all, which leaves its ~35 KB of internal RAM free.
  *
  * Pairing is gated. A NEW host can pair only while the pairing window is open:
  * whenever nothing is paired yet, for BLE_PAIR_WINDOW_S after power-on, and for
@@ -38,6 +41,13 @@ typedef enum {
 /* Brings up the controller, the NimBLE host and the HID service, and starts
  * advertising. Call after nvs_flash_init(): bonds live in NVS. */
 esp_err_t ble_kbd_start(void);
+
+/* Switches the Bluetooth keyboard on or off. On: starts the stack if it is
+ * not running yet (ble_kbd_start), then advertises to the paired host, and to
+ * new ones while the pairing window is open. Off: drops the connection and
+ * goes silent; pairings are kept. Safe from any task. */
+void ble_kbd_set_enabled(bool on);
+bool ble_kbd_enabled(void);
 
 /* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);

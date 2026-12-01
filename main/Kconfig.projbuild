@@ -18,8 +18,10 @@ menu "TapTalk"
         default y
         depends on BT_NIMBLE_HID_SERVICE
         help
-            Types over Bluetooth whenever no USB host has enumerated the
-            board, so it works on a charger, a battery, or a power bank.
+            Adds the Bluetooth keyboard and its switch in Settings. Switched
+            on, with a computer paired, typing goes over Bluetooth whether or
+            not a USB cable is in, so the board works on a charger, a battery,
+            or a power bank.
             A new host can pair only while nothing is paired yet, or in the
             first three minutes after power-on; see main/ble_kbd.h.
 

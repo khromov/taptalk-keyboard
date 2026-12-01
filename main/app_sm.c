@@ -243,7 +243,9 @@ static void sm_task(void *arg)
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
-            ui_set_usb(pmic_vbus_present());
+            const bool vbus = pmic_vbus_present();
+            hid_kbd_set_usb_power(vbus);
+            ui_set_usb(vbus);
             ui_set_ble((int)ble_kbd_status());
 
             /* An error state clears itself so the device does not strand the

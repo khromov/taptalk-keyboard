@@ -43,6 +43,10 @@ static hid_host_t s_last_typed_host; /* where the text Undo would delete landed 
  * them any faster only queues them up in the stack. */
 #define BLE_KEY_MS 12
 
+/* What decides the host: the Bluetooth switch, and power on the USB cable. */
+static volatile bool s_bluetooth = true;
+static volatile bool s_usb_power = true;
+
 /* Written once during boot, before the typing task exists; read-only after. */
 static const keymap_layout_t *s_layout = &keymap_us;
 
@@ -127,7 +131,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)bufsize;
 }
 
-static bool usb_up(void) { return tud_mounted(); }
+/* A host has enumerated us, and the cable is still in: on a board that keeps
+ * running on its battery, tud_mounted() alone stays true after an unplug. */
+static bool usb_up(void) { return tud_mounted() && s_usb_power; }
 
 /* ---------------------------------------------------------------- sending */
 
@@ -222,13 +228,21 @@ static bool host_up(hid_host_t h)
     }
 }
 
-/* USB wins while a host has enumerated us there; otherwise Bluetooth. */
+/* With Bluetooth switched on and a computer paired, typing goes over Bluetooth
+ * and nowhere else, cable or no cable: which of two attached computers is
+ * meant is not something the board can work out, and guessing from what
+ * happens to be plugged in sent dictations to the wrong one, or to none.
+ * Otherwise -- Bluetooth off, or on with nothing paired yet -- over USB. */
 hid_host_t hid_kbd_host(void)
 {
-    if (usb_up()) return HID_HOST_USB;
-    if (ble_kbd_ready()) return HID_HOST_BLE;
-    return HID_HOST_NONE;
+    if (s_bluetooth && ble_kbd_bonded()) {
+        return ble_kbd_ready() ? HID_HOST_BLE : HID_HOST_NONE;
+    }
+    return usb_up() ? HID_HOST_USB : HID_HOST_NONE;
 }
+
+void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
+void hid_kbd_set_usb_power(bool present) { s_usb_power = present; }
 
 static const char *host_name(hid_host_t h)
 {
@@ -405,7 +419,7 @@ static void type_task(void *arg)
 bool hid_kbd_mounted(void)
 {
 #if CONFIG_TAPTALK_ENABLE_HID
-    return usb_up() || ble_kbd_ready();
+    return hid_kbd_host() != HID_HOST_NONE;
 #else
     return true; /* bring-up: record anyway; type_task logs what it would type */
 #endif

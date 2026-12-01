@@ -1,7 +1,7 @@
 // ui_settings.h — Settings: a list of cards, and the screens they open.
 //
 //   Wi-Fi             the network, the settings page's address and PIN; New PIN; the setup hotspot
-//   Bluetooth         the keyboard link: pair a computer, forget it
+//   Bluetooth         the keyboard link: on or off, pair a computer, forget it
 //   Keyboard layout   a picker over the layouts the settings page offers
 //   Send key          what the Send button strikes
 //   Display           brightness, whether a dimmed screen stays visible (Always On), when to dim, which way up
@@ -123,102 +123,7 @@ static const Picker PICK_DIM = {
     [](int k) { prefs.dim_s = DIM_S[k], prefs_changed(); },
 };
 
-// ---------- Wi-Fi ----------
-#define BTN_W 288.0f
-#define BTN_H 60.0f
-static HaloItem wf_head, wf_ssid, wf_url, wf_note, wf_pin;
-static Button wf_new, wf_hot;
-static char wf_ssid_s[48], wf_url_s[32];
-
-static void wifi_enter() {
-  button_reset(wf_new), button_reset(wf_hot);
-  job(JOB_PIN | JOB_INFO);
-}
-static void wifi_update(float dt) {
-  if (button_update(wf_new, dt, I.sta)) job(JOB_PIN_NEW);
-  if (button_update(wf_hot, dt)) app_sm_post(EV_ENTER_SETUP);  // the state machine covers this with the setup screen
-}
-static void wifi_layout(const HaloView &v0) {
-  const HaloView v = shifted(v0);
-  const bool on = I.sta;
-  text_fit(wf_ssid_s, sizeof(wf_ssid_s), t24, on ? I.ssid : M.wifi ? "Connecting" : "Not connected", 328);
-  if (on) snprintf(wf_url_s, sizeof(wf_url_s), "http://%s", I.ip);
-  else wf_url_s[0] = 0;
-  label(wf_head, v, t_title, MID_TITLE, "Wi-Fi", 52, TEXT);
-  label(wf_ssid, v, t24, MID24, wf_ssid_s, 106, TEXT);
-  label(wf_url, v, t20, MID20, wf_url_s, 138, DIM);
-  // Joined: the PIN the settings page asks for before it saves. Not joined: how to get there
-  label(wf_note, v, t20, MID20, on ? "PIN for the settings page" : "Use the hotspot to pick a network", on ? 186 : 220,
-        DIM);
-  label(wf_pin, v, n48, MID_N48, I.pin, 236, C_ACCENT, on ? 1 : 0, 3);
-  button_layout(wf_new, v, CX, 316, BTN_W, BTN_H, "New PIN", CARD_HI, TEXT, on ? 1 : 0);
-  button_layout(wf_hot, v, CX, 390, BTN_W, BTN_H, "Setup hotspot", CARD_HI, TEXT);
-}
-static void wifi_draw() {
-  halo_item_draw(wf_head), halo_item_draw(wf_ssid), halo_item_draw(wf_url), halo_item_draw(wf_note);
-  halo_item_draw(wf_pin);
-  button_draw(wf_new), button_draw(wf_hot);
-}
-static const HaloScreen WIFI_SCREEN = {wifi_enter, wifi_update, wifi_layout, wifi_draw, false, 0};
-
-// ---------- Bluetooth ----------
-static HaloItem bt_head, bt_state, bt_note[2];
-static Button bt_pair, bt_forget;
-static float bt_confirm;  // seconds left in which a second tap on Forget does it
-
-static void bt_enter() {
-  button_reset(bt_pair), button_reset(bt_forget);
-  bt_confirm = 0;
-  job(JOB_INFO);
-}
-static void bt_update(float dt) {
-  bt_confirm = fmaxf(0, bt_confirm - dt);
-#if CONFIG_TAPTALK_ENABLE_BLE
-  if (button_update(bt_pair, dt, M.ble != BLE_KBD_PAIRABLE)) job(JOB_BLE_PAIR);
-  if (button_update(bt_forget, dt, I.ble_bonded)) {  // forgetting cannot be undone from here: ask once
-    if (bt_confirm > 0) job(JOB_BLE_FORGET), bt_confirm = 0;
-    else bt_confirm = 3;
-  }
-#endif
-}
-static void bt_layout(const HaloView &v0) {
-  const HaloView v = shifted(v0);
-  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 52, TEXT);
-#if CONFIG_TAPTALK_ENABLE_BLE
-  const bool pairing = M.ble == BLE_KBD_PAIRABLE, linked = M.ble == BLE_KBD_CONNECTED, bonded = I.ble_bonded;
-  const char *state = linked ? "Connected" : pairing ? "Ready to pair" : bonded ? "Not connected" : "No computer paired";
-  const char *n0 = linked    ? "Typing goes here when no"
-                   : pairing ? "Look for TapTalk Keyboard in"
-                   : bonded  ? "The paired computer is away"
-                             : "Pair a computer to type";
-  const char *n1 = linked    ? "USB computer is attached"
-                   : pairing ? "the computer's Bluetooth list"
-                   : bonded  ? "or has Bluetooth off"
-                             : "without a USB cable";
-  label(bt_state, v, t24, MID24, state, 112, linked ? C_ACCENT : TEXT);
-  label(bt_note[0], v, t20, MID20, n0, 174, DIM);
-  label(bt_note[1], v, t20, MID20, n1, 202, DIM);
-  button_layout(bt_pair, v, CX, 316, BTN_W, BTN_H, pairing ? "Pairing is open" : "Pair a computer",
-                pairing ? C_OFF : CARD_HI, pairing ? C_ON_OFF : TEXT);
-  button_layout(bt_forget, v, CX, 390, BTN_W, BTN_H, bt_confirm > 0 ? "Tap again to forget" : "Forget computer",
-                bonded ? CARD_HI : C_OFF, bonded ? (bt_confirm > 0 ? C_WARN : TEXT) : C_ON_OFF);
-#else
-  label(bt_state, v, t24, MID24, "Not in this firmware", 112, TEXT);
-  label(bt_note[0], v, t20, MID20, "This build types over", 174, DIM);
-  label(bt_note[1], v, t20, MID20, "USB only", 202, DIM);
-#endif
-}
-static void bt_draw() {
-  halo_item_draw(bt_head), halo_item_draw(bt_state), halo_item_draw(bt_note[0]), halo_item_draw(bt_note[1]);
-#if CONFIG_TAPTALK_ENABLE_BLE
-  button_draw(bt_pair), button_draw(bt_forget);
-#endif
-}
-static const HaloScreen BT_SCREEN = {bt_enter, bt_update, bt_layout, bt_draw, false, 0};
-
-// ---------- Display ----------
-// A slider and three options under it. An option is a pill with its name at the left and, at the right, a switch or
-// the current choice
+// ---------- An option: a pill with its name at the left and, at the right, a switch or the current choice ----------
 #define OPT_W 328.0f
 #define OPT_H 64.0f
 struct Option {
@@ -261,6 +166,125 @@ static void option_draw(const Option &o) {
   switch_draw(o.sw);
 }
 
+// ---------- Wi-Fi ----------
+#define BTN_W 288.0f
+#define BTN_H 60.0f
+static HaloItem wf_head, wf_ssid, wf_url, wf_note, wf_pin;
+static Button wf_new, wf_hot;
+static char wf_ssid_s[48], wf_url_s[32];
+
+static void wifi_enter() {
+  button_reset(wf_new), button_reset(wf_hot);
+  job(JOB_PIN | JOB_INFO);
+}
+static void wifi_update(float dt) {
+  if (button_update(wf_new, dt, I.sta)) job(JOB_PIN_NEW);
+  if (button_update(wf_hot, dt)) app_sm_post(EV_ENTER_SETUP);  // the state machine covers this with the setup screen
+}
+static void wifi_layout(const HaloView &v0) {
+  const HaloView v = shifted(v0);
+  const bool on = I.sta;
+  text_fit(wf_ssid_s, sizeof(wf_ssid_s), t24, on ? I.ssid : M.wifi ? "Connecting" : "Not connected", 328);
+  if (on) snprintf(wf_url_s, sizeof(wf_url_s), "http://%s", I.ip);
+  else wf_url_s[0] = 0;
+  label(wf_head, v, t_title, MID_TITLE, "Wi-Fi", 52, TEXT);
+  label(wf_ssid, v, t24, MID24, wf_ssid_s, 106, TEXT);
+  label(wf_url, v, t20, MID20, wf_url_s, 138, DIM);
+  // Joined: the PIN the settings page asks for before it saves. Not joined: how to get there
+  label(wf_note, v, t20, MID20, on ? "PIN for the settings page" : "Use the hotspot to pick a network", on ? 186 : 220,
+        DIM);
+  label(wf_pin, v, n48, MID_N48, I.pin, 236, C_ACCENT, on ? 1 : 0, 3);
+  button_layout(wf_new, v, CX, 316, BTN_W, BTN_H, "New PIN", CARD_HI, TEXT, on ? 1 : 0);
+  button_layout(wf_hot, v, CX, 390, BTN_W, BTN_H, "Setup hotspot", CARD_HI, TEXT);
+}
+static void wifi_draw() {
+  halo_item_draw(wf_head), halo_item_draw(wf_ssid), halo_item_draw(wf_url), halo_item_draw(wf_note);
+  halo_item_draw(wf_pin);
+  button_draw(wf_new), button_draw(wf_hot);
+}
+static const HaloScreen WIFI_SCREEN = {wifi_enter, wifi_update, wifi_layout, wifi_draw, false, 0};
+
+// ---------- Bluetooth ----------
+// The switch decides where typing goes: on, with a computer paired, always over Bluetooth, whether or not a USB cable
+// is in; off (or on with nothing paired yet), over USB. Under it, the link and what can be done about it
+static HaloItem bt_head, bt_state, bt_note[2];
+static Option bt_switch;
+static Button bt_pair, bt_forget;
+static float bt_confirm;  // seconds left in which a second tap on Forget does it
+static float bt_dt;
+static uint32_t bt_on_at;  // when the switch went on (halo_ms | 1): the link takes a moment to come up
+
+static void bt_enter() {
+  option_reset(bt_switch);
+  button_reset(bt_pair), button_reset(bt_forget);
+  bt_confirm = 0;
+  job(JOB_INFO);
+}
+static void bt_update(float dt) {
+  bt_dt = dt;
+  bt_confirm = fmaxf(0, bt_confirm - dt);
+#if CONFIG_TAPTALK_ENABLE_BLE
+  const bool on = prefs.bluetooth;
+  if (option_update(bt_switch, dt)) {
+    prefs.bluetooth = !on, prefs_changed(), job(JOB_BLE_SWITCH | JOB_INFO);
+    bt_on_at = on ? 0 : halo_ms() | 1;
+  }
+  if (button_update(bt_pair, dt, on && M.ble != BLE_KBD_PAIRABLE)) job(JOB_BLE_PAIR);
+  if (button_update(bt_forget, dt, on && I.ble_bonded)) {  // forgetting cannot be undone from here: ask once
+    if (bt_confirm > 0) job(JOB_BLE_FORGET | JOB_INFO), bt_confirm = 0;
+    else bt_confirm = 3;
+  }
+#endif
+}
+static void bt_layout(const HaloView &v0) {
+  const HaloView v = shifted(v0);
+  label(bt_head, v, t_title, MID_TITLE, "Bluetooth", 44, TEXT);
+#if CONFIG_TAPTALK_ENABLE_BLE
+  const bool on = prefs.bluetooth, bonded = on && I.ble_bonded;
+  const bool pairing = on && M.ble == BLE_KBD_PAIRABLE, linked = on && M.ble == BLE_KBD_CONNECTED;
+  // Just switched on: the stack starts and a paired computer reconnects within a second or so. Say only that until
+  // it has, rather than flash through what the link looks like on the way
+  const bool starting = on && !linked && bt_on_at && halo_ms() - bt_on_at < 2000;
+  // A paired computer that is not connected is "not connected", whether or not the pairing window happens to be
+  // open: "ready to pair" is for a board with nobody paired
+  const char *state = !on ? "Off" : linked ? "Connected" : starting ? "Turning on" : bonded ? "Not connected" : pairing ? "Ready to pair" : "No computer paired";
+  const char *n0 = !on        ? "Typing goes over USB"
+                   : linked   ? "All typing goes here, with"
+                   : starting ? ""
+                   : bonded   ? (pairing ? "Pairing is open: another" : "The paired computer is away")
+                   : pairing  ? "Look for TapTalk Keyboard in"
+                              : "Pair a computer to type";
+  const char *n1 = !on        ? ""
+                   : linked   ? "or without a USB cable"
+                   : starting ? ""
+                   : bonded   ? (pairing ? "computer can pair now" : "or has Bluetooth off")
+                   : pairing  ? "the computer's Bluetooth list"
+                              : "without a USB cable";
+  option_layout(bt_switch, v, 106, "Bluetooth", nullptr, on ? 1 : 0, bt_dt);
+  label(bt_state, v, t24, MID24, state, 166, linked ? C_ACCENT : TEXT);
+  label(bt_note[0], v, t20, MID20, n0, 210, DIM);
+  label(bt_note[1], v, t20, MID20, n1, 238, DIM);
+  button_layout(bt_pair, v, CX, 316, BTN_W, BTN_H, pairing ? "Pairing is open" : "Pair a computer",
+                on && !pairing ? CARD_HI : C_OFF, on && !pairing ? TEXT : C_ON_OFF);
+  button_layout(bt_forget, v, CX, 390, BTN_W, BTN_H, bt_confirm > 0 ? "Tap again to forget" : "Forget computer",
+                bonded ? CARD_HI : C_OFF, bonded ? (bt_confirm > 0 ? C_WARN : TEXT) : C_ON_OFF);
+#else
+  label(bt_state, v, t24, MID24, "Not in this firmware", 112, TEXT);
+  label(bt_note[0], v, t20, MID20, "This build types over", 174, DIM);
+  label(bt_note[1], v, t20, MID20, "USB only", 202, DIM);
+#endif
+  bt_dt = 0;
+}
+static void bt_draw() {
+  halo_item_draw(bt_head), halo_item_draw(bt_state), halo_item_draw(bt_note[0]), halo_item_draw(bt_note[1]);
+#if CONFIG_TAPTALK_ENABLE_BLE
+  option_draw(bt_switch);
+  button_draw(bt_pair), button_draw(bt_forget);
+#endif
+}
+static const HaloScreen BT_SCREEN = {bt_enter, bt_update, bt_layout, bt_draw, false, 0};
+
+// ---------- Display ----------
 #define BRIGHT_STEPS 8
 // Panel brightness for each step: roughly even steps for the eye. The lowest must stay visible
 static const uint8_t BRIGHT[BRIGHT_STEPS + 1] = {24, 34, 48, 66, 90, 118, 150, 180, 255};
@@ -384,9 +408,10 @@ static void settings_row(int k, CardRow &r) {
     case SE_BT:
       r.title = "Bluetooth", r.ifont = &ib24, r.icon = "\uf294", r.color = 0x78D9EC;
 #if CONFIG_TAPTALK_ENABLE_BLE
-      r.sub = M.ble == BLE_KBD_CONNECTED  ? "Connected"
-              : M.ble == BLE_KBD_PAIRABLE ? "Ready to pair"
+      r.sub = !prefs.bluetooth            ? "Off"
+              : M.ble == BLE_KBD_CONNECTED  ? "Connected"
               : I.ble_bonded              ? "Not connected"
+              : M.ble == BLE_KBD_PAIRABLE ? "Ready to pair"
                                           : "No computer paired";
 #else
       r.sub = "Not in this firmware";

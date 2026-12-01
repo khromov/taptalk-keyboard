@@ -119,18 +119,24 @@ void app_main(void)
     }
 
 #if CONFIG_TAPTALK_ENABLE_BLE
-    /* Before TinyUSB, so its bring-up still logs on the port you flashed from.
-     * After NVS (net_init_common), because bonds live there. The controller
-     * takes internal RAM, the one resource this board is short of, so say
-     * exactly how much. */
-    const size_t before_ble = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    if (ble_kbd_start() != ESP_OK) {
-        ESP_LOGE(TAG, "Bluetooth keyboard failed to start; USB only");
+    /* The Bluetooth keyboard, if it is switched on (Settings -> Bluetooth).
+     * Before TinyUSB, so its bring-up still logs on the port you flashed from.
+     * After NVS, because bonds live there. The controller takes internal RAM,
+     * the one resource this board is short of, so say exactly how much. */
+    ui_prefs_t prefs;
+    (void)config_load_ui_prefs(&prefs);
+    hid_kbd_set_bluetooth(prefs.bluetooth);
+    if (prefs.bluetooth) {
+        const size_t before_ble = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        ble_kbd_set_enabled(true); /* starts the stack */
+        ESP_LOGI(TAG, "Bluetooth took %u KB internal; %u KB left (largest block %u KB)",
+                 (unsigned)((before_ble - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024),
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    } else {
+        ble_kbd_set_enabled(false);
+        ESP_LOGI(TAG, "Bluetooth is switched off; its stack is not started");
     }
-    ESP_LOGI(TAG, "Bluetooth took %u KB internal; %u KB left (largest block %u KB)",
-             (unsigned)((before_ble - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024),
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
 #endif
 
 #if CONFIG_TAPTALK_HID_DELAY_MS > 0

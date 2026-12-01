@@ -106,8 +106,11 @@ Bluetooth pairings.
   another recording, so you can dictate several phrases before sending; a tap
   of **PWR** is Undo, and plays the error tone when there is nothing to undo.
   Holding PWR powers the board off.
-- **USB or Bluetooth:** it types over USB while a computer has it plugged in,
-  and over Bluetooth otherwise (on a charger, a power bank or a battery). Pair
+- **USB or Bluetooth:** the switch in Settings → Bluetooth decides. Switched
+  on, with a computer paired, it types over Bluetooth and nowhere else, whether
+  or not a USB cable is in (so it works the same on a computer's port, a
+  charger, a power bank or its battery). Switched off, or on with nothing
+  paired yet, it types over USB. Pair
   "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
   pair only while nothing is paired yet, in the first three minutes after
   power-on, or for three minutes after **Pair a computer** on the device. The
