@@ -189,7 +189,8 @@ typed into the host.**
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
 | PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
 | Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
-| Bluetooth on the settings page; the Bluetooth screen opening when there is no computer to type into | ✅ implemented, the page tested against a mock device; hardware validation pending |
+| Bluetooth on the settings page | ✅ on hardware: the state and the switch, from Chromium and WebKit; Pair and Forget against a mock device only |
+| The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
