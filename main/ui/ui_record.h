@@ -12,8 +12,9 @@
 //
 //   * the big button is a circle at rest and a wave of 10 lobes while recording, slowly turning, its lobes as deep
 //     as the microphone is loud; pressing any of the three buttons squeezes it into a pill;
-//   * the ring around it fills over the two minutes a recording may last (amber for the last 15 s), and is an arc
-//     going round while the dictation is transcribed and typed;
+//   * the ring around it fills over the two minutes a recording may last, from a short red stroke that is there
+//     as soon as the recording is (amber for the last 15 s), and is an arc going round while the dictation is
+//     transcribed and typed;
 //   * the row of buttons is a group: the pressed one grows, the neighbours give way.
 //
 // The wave and the ring are drawn straight into the band (ui_shape.h) and report their own changes (rc_damage);
@@ -32,6 +33,7 @@
 #define RC_SET_W 156.0f  // aiming — it is the way to everything that is not dictating
 #define RC_SET_H 76.0f
 #define RC_RING_HW 4.0f
+#define RC_FILL_MIN_DEG 12.0f  // the ring's red stroke at the start of a recording, before it has grown at all
 #define RC_WARN_MS 15000   // the ring turns amber this long before the recording's cap
 #define C_NOT_READY 0x23453A     // the big button when a press would be refused
 #define C_ON_NOT_READY 0x7FA898
@@ -342,12 +344,17 @@ static void record_layout(const HaloView &v0) {
   BK.b_in = (pr ? fminf(k.a - k.b, fminf(k.pw, k.ph)) : k.a - k.b) - 1;
   BK.b_out = (pr ? fmaxf(k.a + k.b, fmaxf(k.pw, k.ph)) : k.a + k.b) + 1;
   // The ring: recording — filled from 12 o'clock as the clip grows toward its cap, gaps of 4° at the fill's ends;
-  // busy — a quarter going round; otherwise whole and plain
+  // busy — a quarter going round; otherwise whole and plain.
+  // The fill has a gap and a round end either side of it, so on a plain scale there would be nothing of it to draw
+  // for the first 2.7 s of a recording, which is longer than many dictations last. It starts as a short stroke
+  // instead, out within a few frames of the button turning red, and grows from that to the whole ring over the same
+  // two minutes
   const float gap = 4.05f * HALO_PI / 180, cap_ms = AUDIO_MAX_SECONDS * 1000.0f;
   float ends[4] = {0, 0, 0, 2 * HALO_PI};
   uint32_t c_fill = C_RING;
   if (rec) {
-    const float prog = halo_clamp01(M.clip_ms / cap_ms) * 2 * HALO_PI;
+    const float p0 = 2 * gap + RC_FILL_MIN_DEG * HALO_PI / 180 * halo_clamp01(rc_rec.x);
+    const float prog = p0 + (2 * HALO_PI - p0) * halo_clamp01(M.clip_ms / cap_ms);
     ends[0] = gap, ends[1] = prog - gap, ends[2] = prog + gap, ends[3] = 2 * HALO_PI - gap;
     c_fill = M.clip_ms + RC_WARN_MS >= (uint32_t)cap_ms ? C_WARN : C_REC;
   } else if (rc_busy.target > 0.5f) {

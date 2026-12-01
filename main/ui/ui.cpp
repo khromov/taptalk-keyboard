@@ -563,7 +563,13 @@ extern "C" esp_err_t ui_init(void) {
   } while (0)
 
 extern "C" void ui_set_state(app_state_t state) {
-  MODEL_SET(state, state);
+  portENTER_CRITICAL(&model_mux);
+  // A recording starts from nothing. The length held here is still the last recording's: the capture task reports
+  // the new one only once it has stored samples, which is after the press tone it leaves out, some frames from now.
+  // Zeroed together with the state, no frame can show "Listening" over the last recording's timer and ring
+  if (state == ST_RECORDING && model.state != ST_RECORDING) model.clip_ms = 0;
+  model.state = state;
+  portEXIT_CRITICAL(&model_mux);
 }
 
 extern "C" void ui_set_level(int percent) {

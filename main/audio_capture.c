@@ -180,6 +180,10 @@ void audio_record_begin(void)
     s_cursor    = 0;
     s_clip_ms   = 0;
     s_clip_peak = 0;
+    /* The screen's copy too, now: the next report from the capture task is
+     * only after the trimmed tone, and until then it would show the last
+     * clip's length. */
+    ui_set_clip(0, 0);
     s_recording = true;
 }
 

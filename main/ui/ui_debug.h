@@ -21,6 +21,10 @@
 //   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
 //   ui pmic            the power chip's registers, to the log (read only)
 //   ui show bluetooth  open the Bluetooth screen, as a press does that finds no computer to type into
+//   ui model state NAME | clip MS   not an override: what the state machine (ui_set_state) and the capture task
+//                      (ui_set_clip) tell the screen, said by hand, to see what the screen makes of their order.
+//                      Nothing records or types; the state machine itself is not told, and its next transition
+//                      says the real state again. No effect in demo mode, which does not read the model
 // The countdown that holding PWR shows (ui_off.h) answers to Halo's own `pwr long` (held past a tap) and `pwr edge`
 // (let go); the chip is not involved, so nothing powers off.
 //
@@ -539,9 +543,19 @@ static void dbg_command(const char *a) {
     pmic_log_registers("now");
   } else if (!strcmp(key, "show") && !strcmp(rest, "bluetooth")) {
     ui_show_bluetooth();
+  } else if (!strcmp(key, "model")) {
+    char what[8] = "", val[16] = "";
+    int st = -2;
+    if (sscanf(rest, "%7s %15s", what, val) == 2 && !strcmp(what, "state")) {
+      for (const auto &d : DBG_STATES)
+        if (!strcmp(val, d.name)) st = d.state;
+    }
+    if (st >= 0) ui_set_state((app_state_t)st);
+    else if (!strcmp(what, "clip") && isdigit((unsigned char)val[0])) ui_set_clip(strtoul(val, nullptr, 10), 0);
+    else LOG("ui model state NAME | clip MS\n");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|grab|pmic|show] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|grab|pmic|show|model] ... (main/ui/ui_debug.h)\n");
   }
 }
 
