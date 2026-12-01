@@ -8,6 +8,8 @@ These tools record the real firmware's screens, frame by frame, and turn them in
 - **`render.py`** scales the frames up, cuts the panel's rounded corners, optionally puts a drawn device body around
   them, and encodes H.264 MP4, ProRes 4444 (with alpha), VP9 WebM (with alpha) or an RGBA PNG sequence.
 - **`compare.py`** checks two takes for identical pixels.
+- **`compose.py`** edits takes into the published videos: the 16:9 showcase and the installer page's header loop
+  ([below](#the-finished-videos-composepy)).
 
 The same scene gives the same frames on every run (checked: two runs of `scenes/proof.scene`, 444 of 444 frames
 identical).
@@ -236,7 +238,9 @@ end: 444 frames = 7.400 s
 ```
 
 More: `scenes/bluetooth-switch.scene` (Settings → Bluetooth, scripted link), `scenes/tour.scene` (30 s: a dictation
-sent, the Wi-Fi page, a failed dictation, Bluetooth, the list).
+sent, the Wi-Fi page, a failed dictation, Bluetooth, the list), `scenes/undo.scene` (a dictation typed, then Undo
+pressed), and the two the published videos are made from: `scenes/dictation.scene` and `scenes/settings-tour.scene`
+([below](#the-finished-videos-composepy)).
 
 ## capture.py
 
@@ -293,6 +297,54 @@ height): 1418×1658 at the default 3×.
 
 `compare.py A B` — exit 0 if both takes have the same `frame_*.png` with the same pixels; otherwise lists the first
 differences (count, bounding box).
+
+## The finished videos: compose.py
+
+`compose.py` edits two takes into the videos the project publishes, all in `web/media/`:
+
+| file | what | takes |
+|---|---|---|
+| `taptalk-showcase.mp4` | 16:9 for social posts: 1920×1080, 60 fps, 31 s, H.264 High yuv420p, `+faststart`, a silent AAC track; ~4.8 MB. An opening line; a dictation with a drawn computer beside the device, where the words appear as the device types them and leave with Send; the settings tour; the name | `dictation`, `settings-tour` |
+| `taptalk-showcase.jpg` | its poster with a play button, linked from `README.md` | |
+| `hero.mp4`, `hero.webm` | the installer page's header: the screen alone at 2× (736×896), a seamless 9.9 s loop of the dictation; ~640 / ~460 KB. The page draws the case and the corners | `dictation` |
+| `hero-poster.jpg` | the loop's first frame ("Send or undo"): what the page shows before playback, and instead of it with reduced motion | |
+
+After a UI change, with the board plugged in and running a bring-up build of it:
+
+```sh
+PY=build/assets-venv/bin/python
+$PY tools/video/compose.py all --capture     # ~4 min: capturing ~2.5, composing and encoding ~1.5
+$PY tools/video/capture.py release
+```
+
+Then look at the results (and commit `web/media/`). The takes go to `build/video/takes/<scene>/`; `--capture` captures
+only the ones that are missing or whose scene file has changed since (`take.json` keeps the scene's SHA-1, so even a
+comment counts). Without `--capture` the takes are used as they are, and a missing or stale one stops it with the
+command that captures it. `compose.py hero` or `showcase` makes one of the two; `--still 8.9 --out DIR` writes one
+frame of the showcase as a PNG, to check a change to the drawing in a second. `--takes` and `--out` move the
+directories.
+
+Everything is composed from the takes' PNGs and encoded once. What `compose.py` adds is drawn there, from shapes and
+the UI's own typeface (Google Sans Flex at the UI's axes, from the HaloWatch submodule): the background, the device
+body (`render.py`'s), the captions, the computer, and a mark where the synthetic finger touches — it follows Halo's
+finger exactly as the scene drives it (where it lands, how a drag, fling or swipe moves, when it lifts), so a scene
+change moves the marks with it. Where things are tied to the scenes:
+
+- The computer types `SENTENCE` (in `compose.py`) from the frame of `state typing`, at a Bluetooth keyboard's 40 keys a
+  second, and sends it two frames after `state sending`. The voice in `dictation.scene` (seed 148) has the sentence's
+  rhythm; a new sentence wants a seed to match (each seed is a fixed pattern of syllables, words and breaths).
+- The captions are timed in seconds of the take they sit over (`Showcase.layers`); the showcase cuts from the
+  dictation to the tour on the frame where the dictation is back to its first picture, pixel for pixel (the tour starts
+  on that picture), so the cut cannot be seen. A scene retimed by more than a little wants the captions retimed too.
+- The header loop starts at `HERO_START` (7.35 s, in the still "Send or undo" pause) and ends on the frame before.
+  The page types the same sentence into its own field in step with the video, from the numbers on its
+  `.typed-out` element (`data-loop`, `data-sent`, `data-type`, `data-cps`); `compose.py hero` prints them and warns
+  when `web/index.html` says otherwise (or shows another sentence).
+- The loop's seam: an encoder codes the first frame as a key frame and the last as the end of a chain of predicted
+  ones, so the same picture comes out a little different at both ends (measured on the first encode: up to 27 levels
+  on the edges of 22,000 pixels, a faint flicker each time round). The H.264 encode codes both ends at a fine fixed
+  quantizer, the VP9 one puts a key frame where the still run that ends the loop begins; what is left is at most 5–8
+  levels on a few dozen pixels.
 
 ## The firmware side
 

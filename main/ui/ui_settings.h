@@ -217,7 +217,7 @@ static uint32_t bt_on_at;  // when the switch went on (halo_ms | 1): the link ta
 static void bt_enter() {
   option_reset(bt_switch);
   button_reset(bt_pair), button_reset(bt_forget);
-  bt_confirm = 0;
+  bt_confirm = 0, bt_on_at = 0;
   job(JOB_INFO);
 }
 static void bt_update(float dt) {
@@ -244,7 +244,9 @@ static void bt_layout(const HaloView &v0) {
   const bool pairing = on && M.ble == BLE_KBD_PAIRABLE, linked = on && M.ble == BLE_KBD_CONNECTED;
   // Just switched on: the stack starts and a paired computer reconnects within a second or so. Say only that until
   // it has, rather than flash through what the link looks like on the way
-  const bool starting = on && !linked && bt_on_at && halo_ms() - bt_on_at < 2000;
+  // (signed: the stamp is forced odd so that 0 can mean "none", which can put it a millisecond ahead of the clock)
+  if (bt_on_at && (int32_t)(halo_ms() - bt_on_at) >= 2000) bt_on_at = 0;
+  const bool starting = on && !linked && bt_on_at;
   // A paired computer that is not connected is "not connected", whether or not the pairing window happens to be
   // open: "ready to pair" is for a board with nobody paired
   const char *state = !on ? "Off" : linked ? "Connected" : starting ? "Turning on" : bonded ? "Not connected" : pairing ? "Ready to pair" : "No computer paired";

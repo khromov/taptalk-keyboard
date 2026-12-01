@@ -4,6 +4,11 @@
 keystrokes, over USB or Bluetooth. To the connected host, it is simply a
 standard keyboard.
 
+[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/media/taptalk-showcase.jpg)](web/media/taptalk-showcase.mp4)
+
+*30 seconds, no sound. The device's screen is the real firmware, recorded frame
+by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
+
 ### [→ Install it from your browser](https://jrfferreira.github.io/taptalk-keyboard/)
 
 No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a

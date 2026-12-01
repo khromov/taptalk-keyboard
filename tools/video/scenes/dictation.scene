@@ -1,0 +1,17 @@
+# Hold, speak, let go: one dictation from the press to Send, and back to Ready. 10.6 s.
+#
+# The core loop of the showcase video and the whole of the website's header loop (tools/video/compose.py). Starts and
+# ends on the same settled Ready screen, so it loops without a seam and cuts invisibly into settings-tour.scene.
+#
+# The voice is seed 148: a phrase of four words (2-1-2-1 syllables), a breath, then two words (3-2), over by 3.5 s;
+# the words compose.py shows being typed are said to it: "Running ten minutes late, probably twenty."
+
+0      state ready
+0.6    talk 3.1 voice 148           # listening 0.6–3.7 s: the red wave moves with the voice, the ring starts to fill
+4.9    state typing                 # transcribed (one turn of the arc, 1.2 s): typed as keystrokes, 42 of them
+6.1    state ready; pending on      # typed: Undo and Send light up, "Send or undo" (still from 6.5 s: the header
+                                    # loop starts at 7.35 s, in the middle of this pause)
+8.2    tap send                     # Send …
++0.1   state sending                # … strikes Enter (what the state machine does with it)
++0.4   state ready; pending off
+10.6   end
