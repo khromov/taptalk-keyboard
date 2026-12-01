@@ -18,11 +18,23 @@ static void text_base(HaloItem &it, const HaloFont &f, const char *s, float x, f
   it.x = x, it.y = y + (f.line / 2.0f - f.ascent) * sc, it.scale = sc, it.alpha = alpha;
 }
 
-// s into out, cut to fit max_w pixels in font f, with "…" where it was cut (at a UTF-8 character boundary)
+// s into out for font f: a character the font cannot draw becomes "?", and the result is cut to fit max_w pixels,
+// with "…" where it was cut (at a UTF-8 character boundary). The "?" is for what the UI did not write — a network
+// name is 32 bytes of anything, and a letter silently left out makes another name of it ("Mller" for "Müller"), or
+// no name at all
 static void text_fit(char *out, size_t cap, const HaloFont &f, const char *s, float max_w) {
-  strlcpy(out, s, cap);
+  size_t n = 0;
+  while (*s) {
+    const char *from = s;
+    const bool drawn = halo_glyph(f, halo_utf8_next(s)) != nullptr;
+    const size_t len = drawn ? (size_t)(s - from) : 1;
+    if (n + len + 1 > cap) break;
+    if (drawn) memcpy(out + n, from, len);
+    else out[n] = '?';
+    n += len;
+  }
+  if (cap) out[n < cap ? n : cap - 1] = 0;
   if (halo_text_width(f, out) <= max_w) return;
-  size_t n = strlen(out);
   while (n > 0) {
     do n--;
     while (n > 0 && ((uint8_t)out[n] & 0xC0) == 0x80);
