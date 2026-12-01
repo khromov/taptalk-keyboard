@@ -31,7 +31,6 @@ idf_component_register(
         esp-tls
         esp_timer
         lwip
-        driver
         esp_driver_i2c
         esp_driver_i2s
         esp_driver_gpio

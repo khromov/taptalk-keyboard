@@ -56,10 +56,10 @@ tools/idf.sh build
 mkdir -p web/firmware
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
   --tmpfs "/opt/esp/root_managed_components:rw,uid=$(id -u),gid=$(id -g),mode=0755" \
-  -v "${REPO_ROOT}:/project" -w /project espressif/idf:v5.5.6 bash -lc "
-esptool.py --chip esp32s3 merge_bin \
+  -v "${REPO_ROOT}:/project" -w /project espressif/idf:v6.1.1 bash -lc "
+esptool --chip esp32s3 merge-bin \
   -o ${OUT} \
-  --flash_mode dio --flash_freq 80m --flash_size 16MB \
+  --flash-mode dio --flash-freq 80m --flash-size 16MB \
   0x0     ${BUILD}/bootloader/bootloader.bin \
   0x8000  ${BUILD}/partition_table/partition-table.bin \
   0xf000  ${BUILD}/ota_data_initial.bin \

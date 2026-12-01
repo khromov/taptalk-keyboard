@@ -50,6 +50,10 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 # The system event task runs our Wi-Fi and IP handlers. At the default 2304 it
 # was down to 468 bytes free under test: one deeper log line from overflowing.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
+# The Bluetooth controller allocates its interrupt inside the IPC task of core
+# 0 (esp_ipc_call_blocking). On ESP-IDF 6.1 that leaves 100 bytes of the
+# default 1280 unused (364 on 5.5). 256 more, for each core's IPC task.
+CONFIG_ESP_IPC_TASK_STACK_SIZE=1536
 
 # TinyUSB: one CDC (console) + one HID (keyboard). The task's core is set at
 # runtime (hid_kbd.c: core 0, with the radio); esp_tinyusb has no Kconfig for
@@ -68,6 +72,16 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 # from sitting on heap the next recording needs.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+# The chain above ends in a cross-signed root, which the bundle accepts only
+# with this. With it off, every handshake with api.openai.com fails ("Failed
+# to verify certificate"). ESP-IDF 6 turns it on by default; pinned so nobody
+# switches it off for the time it costs.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
+# Since ESP-IDF 6 mbedTLS is built at its own optimisation level, -Os unless
+# told otherwise. Measured on this board, TLS handshake with api.openai.com
+# (each dictation opens one): ~1630 ms at -Os, ~1330 ms at -O2; ~1255 ms on
+# ESP-IDF 5.5. -O2 costs 24 KB of flash and no RAM.
+CONFIG_MBEDTLS_COMPILER_OPTIMIZATION_PERF=y
 
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.

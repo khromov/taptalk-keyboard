@@ -1,5 +1,7 @@
 dependencies:
-  idf: ">=5.3"
+  # The display engine's patches (components/halo/patches/0006-esp-idf-6.patch)
+  # use header paths that first appear in 6.x; the container pins 6.1.1.
+  idf: ">=6.1"
 
   # The display, the touch screen and the UI engine are not from the registry:
   # they are Halo, built by components/halo from the third_party/HaloWatch

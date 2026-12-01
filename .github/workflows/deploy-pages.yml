@@ -3,6 +3,10 @@ name: Build firmware and deploy installer
 on:
   push:
     branches: [main]
+  # A pull request runs the host tests, the firmware build and the merged-image
+  # check, and stops there: only main deploys.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,9 +15,9 @@ permissions:
   id-token: write
 
 # A queued deploy should supersede a running one, but never cancel a deploy
-# that is already writing to Pages.
+# that is already writing to Pages. Pull requests queue on their own, per PR.
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +34,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: host-tests
-    container: espressif/idf:v5.5.6
+    container: espressif/idf:v6.1.1
     steps:
       # The container runs as root and the workspace belongs to the runner's
       # user, so git refuses it as "dubious ownership" -- and the build runs git
@@ -61,17 +65,17 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py build
 
-      # esptool in the v5.5 image is 4.9.0, which spells this merge_bin with an
-      # underscore and takes --flash_mode / --flash_freq / --flash_size.
-      # esptool 5.x renames both. Pinning the container pins the syntax.
+      # esptool in the v6.1.1 image is 5.x: merge-bin and --flash-mode /
+      # --flash-freq / --flash-size, with hyphens. (4.x, in the v5.5 images,
+      # spelled them with underscores.) Pinning the container pins the syntax.
       - name: Merge into a single flashable image
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
           mkdir -p web/firmware
-          esptool.py --chip esp32s3 merge_bin \
+          esptool --chip esp32s3 merge-bin \
             -o web/firmware/taptalk-v1.0.0-esp32s3-merged.bin \
-            --flash_mode dio --flash_freq 80m --flash_size 16MB \
+            --flash-mode dio --flash-freq 80m --flash-size 16MB \
             0x0     build/bootloader/bootloader.bin \
             0x8000  build/partition_table/partition-table.bin \
             0xf000  build/ota_data_initial.bin \
@@ -92,14 +96,17 @@ jobs:
       # which renders README.md). This flips it to Actions so web/ is what
       # actually gets published.
       - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
         with:
           enablement: true
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: web
 
   deploy:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     needs: build
     environment:
