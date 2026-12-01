@@ -9,7 +9,7 @@ standard keyboard.
 *30 seconds, no sound. The device's screen is the real firmware, recorded frame
 by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
 
-### [→ Install it from your browser](https://jrfferreira.github.io/taptalk-keyboard/)
+### [→ Install it from your browser](https://khromov.github.io/taptalk-keyboard/)
 
 No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a
 minute. After setup, there is no driver, desktop app, browser tab, or companion

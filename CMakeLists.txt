@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.16)
 # result as TAPTALK_GIT_REV; a changed value makes idf.py configure again. The
 # git calls below are for a direct `idf.py build` in a fresh checkout, which is
 # what CI does.
-set(TAPTALK_RELEASE "0.2.0")
+set(TAPTALK_RELEASE "1.0.0")
 if(TAPTALK_GIT_REV)
     set(GIT_HASH "${TAPTALK_GIT_REV}")
 else()

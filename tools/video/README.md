@@ -377,7 +377,7 @@ follow; n is 14 bits. `key 1`: against black.
 - The logical picture only: no panel brightness or dimming, no flip. Demo mode keeps the screen lit.
 - Nothing responds in demo mode: the scene scripts every state change the real device would make on its own.
 - The firmware version on the Settings list and About page is the build's own (the release number and the commit,
-  e.g. `0.2.0+b8610f2-dirty`), which `tools/idf.sh` takes from git on every build. Two builds can therefore differ in
+  e.g. `1.0.0+b8610f2-dirty`), which `tools/idf.sh` takes from git on every build. Two builds can therefore differ in
   those pixels and nowhere else. For a clean string, build from a clean, committed checkout.
 - A command line on the device is at most 63 characters (an `error` text ≤ 54); no `#` in texts (comments).
 - With grabbing on and the clock **running**, every frame is rendered (~20–30 ms each): the UI runs at ~20 fps and
