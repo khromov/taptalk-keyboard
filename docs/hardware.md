@@ -147,9 +147,22 @@ the chip ID does not match.
 Two more things live on this chip:
 
 - **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
-  clears them (`0x49`) every 100 ms, handing short and long presses to
-  `hw_button.c`. `pmic.c` never touches those registers: a second reader would
-  steal presses. Holding PWR powers the board off; that is the PMIC's own doing.
+  clears them (`0x49`) every 100 ms, handing short and long presses and the
+  key's edges to `hw_button.c`. `pmic.c` never touches those registers: a
+  second reader would steal presses.
+- **Powering off.** Holding PWR powers the board off, and that is the PMIC's
+  own doing: no firmware takes part, and none can stop it. `pmic.c` only sets
+  how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
+  comes up with 6), and a press counts as long after 1 s (`IRQLEVEL`; 1.5 by
+  default). It reads the register back, and the screen goes by what it read.
+  From the long press on, the screen shows a ring that closes as the four
+  seconds run out (`main/ui/ui_off.h`). The chip never says "released"; it
+  reports the key's edges without saying which, and after a long press the
+  next edge can only be the release, which takes the ring down. The press that
+  powers the board on (`ONLEVEL`, 128 ms) is left alone. A finger still on PWR
+  from switching on counts as a hold like any other, so the ring is held back
+  for the first 2.5 s after start: a press that only started the board is over
+  by then, and one that is still going really is about to switch it off again.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs — and this board keeps running on battery
   after the cable is pulled. The USB icon therefore follows the AXP2101's

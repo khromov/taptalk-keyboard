@@ -42,7 +42,9 @@ Rules:
   `drag`, `fling` or `swipe` to the board (with `tools/halo.py` or anything else) unless `ui` reports `demo=1`
   (`tools/halo.py demo on` / `capture.py status`).
 - Never send `pwr` (outside demo mode it is a real PWR click: Undo of the last dictation, typed on the computer), and
-  never `power`, `boot`, `flip` or `ui demo 0` in the middle of work. Scenes cannot contain them.
+  never `power`, `boot`, `flip` or `ui demo 0` in the middle of work. Scenes cannot contain them. (`pwr long` and
+  `pwr edge` type nothing: they put up and take down the countdown that holding PWR shows, with no power-off behind
+  it. In demo mode, like every other synthetic press.)
 - Demo mode cannot stop the **physical BOOT button**: it starts a real dictation. Nobody touches the board during a
   take (a real finger on the glass would also become part of the take).
 - Demo mode is not stored: a reset or a reflash ends it (and the next capture turns it on again).

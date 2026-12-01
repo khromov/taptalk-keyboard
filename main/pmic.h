@@ -12,7 +12,8 @@
  *
  * Halo also owns the PWR key: it enables the key's interrupt flags (0x41),
  * reads and clears them (0x49) every 100 ms, and hands presses to the UI. This
- * file never touches those registers -- a second reader would steal presses. */
+ * file never touches those registers -- a second reader would steal presses.
+ * What it does set is how long the key takes (0x27): see pmic_pwr_times(). */
 #pragma once
 
 #include <stdbool.h>
@@ -54,6 +55,20 @@ esp_err_t pmic_init(pmic_status_t *out);
  * the power-path controller, always knows: register 0x00 ("PMU status 1")
  * bit 5 is VBUS-good. Returns false if the chip is absent or the read fails. */
 bool pmic_vbus_present(void);
+
+/* The PWR key's two times, as the chip has them after pmic_init(), read back
+ * rather than assumed: how long a press lasts before the chip calls it a long
+ * one, and how long the key is held before the chip powers the board off. That
+ * power-off is the chip's own doing; no firmware is involved, and none can
+ * stop it. pmic_init() asks for PMIC_PWR_LONG_MS and PMIC_PWR_OFF_MS (the
+ * chip's defaults are 1.5 s and 6 s). Before pmic_init(), or if the chip did
+ * not answer, the values asked for. */
+#define PMIC_PWR_LONG_MS 1000
+#define PMIC_PWR_OFF_MS  4000
+void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms);
+
+/* The chip's registers to the log, as pmic_init() prints them. */
+void pmic_log_registers(const char *when);
 
 #ifdef __cplusplus
 }

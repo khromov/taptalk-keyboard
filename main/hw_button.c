@@ -41,7 +41,11 @@ static bool can_act(void)
 
 /* PWR undoes the dictation just typed. With nothing to undo the state machine
  * would ignore it in silence, which without looking at the screen reads as a
- * dead button, so say so with the error tone instead. */
+ * dead button, so say so with the error tone instead.
+ *
+ * Only a tap is ours. A press of a second or more is a long press, the start
+ * of holding PWR down to power the board off: ui_pwr_event() itself shows the
+ * countdown for that, and nothing is undone when it is let go. */
 static void pwr_poll(void)
 {
     const uint8_t ev = ui_pwr_event();

@@ -33,6 +33,7 @@ extern "C" {
 #include "hid_kbd.h"
 #include "net_wifi.h"
 #include "orient.h"
+#include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
 }
@@ -213,10 +214,12 @@ static HaloView shifted(const HaloView &v) {
 
 #include "ui_setup.h"
 
+#include "ui_off.h"
+
 #include "ui_power.h"
 
 // ---------- The frame ----------
-enum { FR_NAV, FR_SETUP, FR_DARK };
+enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
 
 static void model_take() {
@@ -243,11 +246,13 @@ static void update(float dt) {
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
+  off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
   power_tick(dt);   // dimming and brightness; hides a touch that only woke the screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
-  const int mode = pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
+  const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch
   switch (mode) {
+    case FR_OFF: off_update(); break;
     case FR_SETUP: setup_update(dt); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
@@ -258,6 +263,7 @@ static void update(float dt) {
 
 static void draw() {  // for each band with changes, on a black background
   switch (fr_mode) {
+    case FR_OFF: off_draw(); break;
     case FR_SETUP: setup_draw(); break;
     case FR_NAV: halo_nav_draw(); break;
   }
@@ -360,6 +366,7 @@ static void worker_task(void *) {
   settings_build();
   record_build();
   setup_build();
+  off_build();
   power_build();
   halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
 #if UI_DEBUG
@@ -623,6 +630,10 @@ extern "C" void ui_show_main(void) {
 extern "C" uint8_t ui_pwr_event(void) {
   if (!start_ok) return 0;
   const uint8_t ev = halo_pwr_event();
+  // Held past a tap, PWR is on its way to switching the board off, which the power chip does whatever mode this is
+  // in: the countdown (ui_off.h) shows in demo mode too, and lights a dimmed screen
+  off_event(ev);
+  if (ev & HALO_PWR_LONG) model_hw_button = true;
   if (DEMO) return 0;  // demo mode: PWR's Undo stays on the board
   return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
 }

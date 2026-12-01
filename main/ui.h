@@ -77,8 +77,11 @@ void ui_show_main(void);
 
 /* The PWR key, which Halo reads from the AXP2101 along with the battery: what
  * happened since the last call. A short press is reported after release; a
- * long one after ~1.5 s, while still held (and holding on powers the board
- * off, which is the PMIC's own doing). One caller only: the button task. */
+ * long one after a second, while still held. Holding on powers the board off
+ * at four seconds, which is the PMIC's own doing (pmic.h has both times), and
+ * from the long press until the key is let go the screen counts down to it
+ * (ui/ui_off.h): this call is also what feeds that countdown, so it must keep
+ * being made. One caller only: the button task. */
 #define UI_PWR_CLICK (1u << 0)
 #define UI_PWR_LONG  (1u << 1)
 uint8_t ui_pwr_event(void);

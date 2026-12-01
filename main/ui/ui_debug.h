@@ -17,6 +17,9 @@
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
 //   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
+//   ui pmic            the power chip's registers, to the log (read only)
+// The countdown that holding PWR shows (ui_off.h) answers to Halo's own `pwr long` (held past a tap) and `pwr edge`
+// (let go); the chip is not involved, so nothing powers off.
 //
 // Demo mode — for recording the screens on a board that is someone's real, configured device. Nothing leaves the
 // screen: no event reaches the state machine, no tone plays, the worker gets no jobs (no PIN, no pairing, no
@@ -520,9 +523,11 @@ static void dbg_command(const char *a) {
     dbg.hotspot = dbg.hotspot + 1;
   } else if (!strcmp(key, "grab")) {
     dbg_grab(rest);
+  } else if (!strcmp(key, "pmic")) {
+    pmic_log_registers("now");
   } else {
     LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
-        "demo|set|hotspot|grab] ... (main/ui/ui_debug.h)\n");
+        "demo|set|hotspot|grab|pmic] ... (main/ui/ui_debug.h)\n");
   }
 }
 

@@ -110,7 +110,9 @@ own preferences and any Bluetooth pairings.
   hardware buttons, a short tap of **BOOT** is Send, while holding it starts
   another recording, so you can dictate several phrases before sending; a tap
   of **PWR** is Undo, and plays the error tone when there is nothing to undo.
-  Holding PWR powers the board off.
+- **Power off:** hold **PWR** for four seconds. After the first second the
+  screen shows a ring closing as the time runs out; let go before it closes and
+  the board stays on. A short press of PWR switches it back on.
 - **USB or Bluetooth:** the switch in Settings → Bluetooth decides. Switched
   on, with a computer paired, it types over Bluetooth and nowhere else, whether
   or not a USB cable is in (so it works the same on a computer's port, a
@@ -170,7 +172,8 @@ typed into the host.**
 | Bluetooth LE keyboard (NimBLE) | ✅ on hardware |
 | BOOT hold-to-talk | ✅ on hardware |
 | BOOT tap Send, PWR tap Undo | ✅ implemented; hardware validation pending |
-| Settings page on the LAN, PIN-protected | ✅ on hardware; the PIN-first page: hardware validation pending |
+| PWR hold to power off after 4 s, with a countdown on screen | ✅ the PMIC's setting and the countdown on hardware; the hold itself, with a finger on the button: hardware validation pending |
+| Settings page on the LAN, PIN first | ✅ on hardware, from Chromium and WebKit; on a phone: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
 | Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
@@ -225,6 +228,7 @@ the build stops and names the patch. The patches:
 | `0002-keep-log-levels` | Keeps the app's per-tag log levels while Halo streams a screenshot |
 | `0003-safe-mode-one-start` | Halo's no-display safe mode after two crash resets lasts one start, not until power is cut |
 | `0004-dma-prefill-and-priority` | Starts each band's SPI clock only once the DMA has data ready, and gives the display's DMA channel priority |
+| `0005-pwr-button-edges` | Reports that the PWR button went down or came up, which is how a hold that was let go is told from one that powers the board off |
 
 ### Build
 

@@ -49,7 +49,7 @@ static void power_tick(float dt) {
   switch (pw_mode) {
     case PW_ACTIVE:
     case PW_FADING:
-      if (f.down || hw || busy || M.setup) {  // in use: lit (a fade already under way turns back)
+      if (f.down || hw || busy || M.setup || off_up) {  // in use: lit (a fade already under way turns back)
         // A finger that lands while the screen is fading out is reaching for a screen that already looks dark: it
         // wakes it and presses nothing, as on a dimmed one
         if (pw_mode == PW_FADING && f.down) pw_swallow = true;
@@ -62,7 +62,7 @@ static void power_tick(float dt) {
       break;
     case PW_DIM:
     case PW_DARK:
-      if (f.pressed || hw || busy || M.setup) {  // back at once, where it was
+      if (f.pressed || hw || busy || M.setup || off_up) {  // back at once, where it was
         pw_swallow = f.down;
         pw_mode = PW_ACTIVE, pw_active_us = now;
         halo_spring_set(pw_power, 1);
