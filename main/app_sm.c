@@ -100,7 +100,7 @@ static const char *not_ready_reason(void)
  * go as soon as that computer is in range. */
 static bool bluetooth_has_a_computer(void)
 {
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
     return ble_kbd_enabled() && ble_kbd_bonded();
 #else
     return false;

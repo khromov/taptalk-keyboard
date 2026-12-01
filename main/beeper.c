@@ -139,7 +139,7 @@ void beeper_play(beep_t tone)
 
 esp_err_t beeper_init(void)
 {
-#if !CONFIG_TAPTALK_BEEP
+#if !CONFIG_VOCAKEY_BEEP
     ESP_LOGI(TAG, "beeps disabled by Kconfig");
     return ESP_OK;
 #else

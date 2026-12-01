@@ -13,6 +13,7 @@
 
 static const char *TAG = "config";
 
+/* The project's old name, kept on purpose: renaming it would wipe the settings of boards in use. */
 #define NS "taptalk"
 #define K_SSID "ssid"
 #define K_PASS "pass"
@@ -139,13 +140,13 @@ static esp_err_t load_locked(app_config_t *cfg)
     }
 
 #ifdef HAVE_SECRETS_SEED
-    if (!config_is_provisioned(cfg) && sizeof(TAPTALK_WIFI_SSID) > 1 &&
-        strcmp(TAPTALK_WIFI_SSID, "your-ssid") != 0) {
+    if (!config_is_provisioned(cfg) && sizeof(VOCAKEY_WIFI_SSID) > 1 &&
+        strcmp(VOCAKEY_WIFI_SSID, "your-ssid") != 0) {
         ESP_LOGW(TAG, "seeding NVS from main/secrets.h (development build)");
-        snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", TAPTALK_WIFI_SSID);
-        snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", TAPTALK_WIFI_PASSWORD);
-        if (strcmp(TAPTALK_OPENAI_API_KEY, "sk-...") != 0) {
-            snprintf(cfg->api_key, sizeof(cfg->api_key), "%s", TAPTALK_OPENAI_API_KEY);
+        snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
+        snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
+        if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
+            snprintf(cfg->api_key, sizeof(cfg->api_key), "%s", VOCAKEY_OPENAI_API_KEY);
         }
         (void)save_locked(cfg);
     }

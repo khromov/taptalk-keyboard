@@ -56,8 +56,8 @@ TEST_MAIN("multipart", {
 
     /* A realistic 30 s clip: 44-byte header + 960000 PCM bytes. */
     multipart_t big;
-    CHECK(multipart_build(&big, "----taptalk0000", "gpt-4o-mini-transcribe", "text", NULL,
+    CHECK(multipart_build(&big, "----vocakey0000", "gpt-4o-mini-transcribe", "text", NULL,
                           "audio.wav", 44 + 960000));
     CHECK_EQ_INT(big.content_length, big.preamble_len + 960044 + big.epilogue_len);
-    CHECK_EQ_STR(big.content_type, "multipart/form-data; boundary=----taptalk0000");
+    CHECK_EQ_STR(big.content_type, "multipart/form-data; boundary=----vocakey0000");
 })

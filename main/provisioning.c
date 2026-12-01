@@ -66,7 +66,7 @@ static const char PAGE_FORM[] =
     "<meta charset=utf-8>"
     "<meta name=viewport content='width=device-width,initial-scale=1'>"
     "<meta name=color-scheme content=dark>"
-    "<title>TapTalk setup</title>"
+    "<title>VocaKey setup</title>"
     /* The device's own look (main/ui/ui.cpp): black, warm white text, grey
      * #2E3034 cards that are fully round pills, one emerald accent, amber for
      * warnings, the settings list's disc colours. A system face, rounded where
@@ -170,7 +170,7 @@ static const char PAGE_FORM[] =
     "@media(min-width:600px){body{padding-top:72px}}"
     "</style>"
     "<main>"
-    "<h1>TapTalk <span class=a>setup</span><span class=l>settings</span></h1>"
+    "<h1>VocaKey <span class=a>setup</span><span class=l>settings</span></h1>"
     "<div id=gate>"
     "<p class=sub><span class=c1>Enter the PIN the device shows.</span>"
     "<span class=c2>Checking the saved PIN\xe2\x80\xa6</span></p>"
@@ -334,7 +334,9 @@ static const char PAGE_FORM[] =
     "var ssid=$('ssid'),pi=$('pi'),sb=$('sb'),eb=$('eb'),bx=$('bx').children;"
     /* The PIN is fixed until replaced on the device, so the browser keeps it.
      * Storage can be missing or refuse writes (private windows, captive-portal
-     * sheets); the page works without it, the PIN is just asked for every time. */
+     * sheets); the page works without it, the PIN is just asked for every time.
+     * The key keeps the project's old name, so browsers that remember the PIN
+     * from before the rename still go straight in. */
     "function got(){try{return localStorage.getItem('taptalk.pin')||''}catch(e){return ''}}"
     "function put(v){try{v?localStorage.setItem('taptalk.pin',v):localStorage.removeItem('taptalk.pin')}"
     "catch(e){}}"
@@ -416,7 +418,7 @@ static const char PAGE_FORM[] =
     "'Connected. All typing goes here, with or without a USB cable.':b.bonded?p?"
     "'Pairing is open: another computer can pair now.':"
     "'The paired computer is away, or has Bluetooth off.':p?"
-    "'Ready to pair. Find TapTalk Keyboard in your computer\\u2019s Bluetooth settings.':"
+    "'Ready to pair. Find VocaKey Keyboard in your computer\\u2019s Bluetooth settings.':"
     "'Turning on\\u2026';"
     "bp.disabled=!on||c||p;bp.textContent=on&&p?'Pairing is open':'Pair a computer';"
     "bf.disabled=!on||!b.bonded;clearTimeout(bw);"
@@ -439,7 +441,7 @@ static const char PAGE_FORM[] =
     "arm=setTimeout(function(){arm=0;eb.textContent=EL;eb.className='b x'},4000);return false}"
     "clearTimeout(arm);arm=0;eb.className='b x';return send(this,eb,'Erasing\\u2026',EL,$('ee'))};"
     "$('fp').onclick=function(){put('');location.reload()};"
-    "if(lan){D.title='TapTalk settings';sb.textContent='Save';"
+    "if(lan){D.title='VocaKey settings';sb.textContent='Save';"
     "try{localStorage.length}catch(e){$('gr').hidden=true}"
     "var p=got();if(/^\\d{6}$/.test(p)){C.add('chk');unlock(p,1)}else pi.focus()}"
     "else{"
@@ -690,7 +692,7 @@ static void send_cfg_field(httpd_req_t *req, const char *key, const char *val)
     httpd_resp_sendstr_chunk(req, item);
 }
 
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
 /* The Bluetooth keyboard as the device's own Bluetooth screen sees it, for the
  * page's copy of that screen: {"on":1,"bonded":0,"st":1}. `on` is the switch;
  * `bonded`, a computer is paired; `st` is ble_kbd_status_t -- 0 nothing, 1 a
@@ -737,7 +739,7 @@ static esp_err_t send_config(httpd_req_t *req)
              s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
     /* The page shows its Bluetooth section only when this is here. */
     char bt[BT_JSON_CAP];
     bt_json(bt, sizeof(bt), -1);
@@ -1009,7 +1011,7 @@ static esp_err_t post_unlock(httpd_req_t *req)
  * lock like any other, so the page stops asking the moment one is refused. */
 static esp_err_t post_bt(httpd_req_t *req)
 {
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
     static char body[64]; /* "do=forget&pin=123456"; httpd runs one handler at a time */
     size_t len = 0;
     if (read_body(req, body, sizeof(body), &len) != ESP_OK) {
@@ -1364,7 +1366,7 @@ static void make_identity(prov_info_t *info)
 {
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
-    snprintf(info->ssid, sizeof(info->ssid), "TapTalk-%02X%02X", mac[4], mac[5]);
+    snprintf(info->ssid, sizeof(info->ssid), "VocaKey-%02X%02X", mac[4], mac[5]);
 
     /* A fresh password every boot, from the hardware RNG. It is displayed on
      * the screen, so there is no reason for it to be guessable or reused. */

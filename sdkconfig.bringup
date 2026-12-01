@@ -7,4 +7,4 @@
 #   tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
 #       -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
 #   BUILD_DIR=build-bringup tools/flash.sh
-CONFIG_TAPTALK_ENABLE_HID=n
+CONFIG_VOCAKEY_ENABLE_HID=n

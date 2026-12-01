@@ -7,12 +7,12 @@ cmake_minimum_required(VERSION 3.16)
 # CMake runs this only when it configures, so on its own an incremental build
 # would keep the commit the build directory was first configured at.
 # tools/idf.sh therefore reads git on the host for every build and passes the
-# result as TAPTALK_GIT_REV; a changed value makes idf.py configure again. The
+# result as VOCAKEY_GIT_REV; a changed value makes idf.py configure again. The
 # git calls below are for a direct `idf.py build` in a fresh checkout, which is
 # what CI does.
-set(TAPTALK_RELEASE "1.0.0")
-if(TAPTALK_GIT_REV)
-    set(GIT_HASH "${TAPTALK_GIT_REV}")
+set(VOCAKEY_RELEASE "1.0.0")
+if(VOCAKEY_GIT_REV)
+    set(GIT_HASH "${VOCAKEY_GIT_REV}")
 else()
     execute_process(
         COMMAND git rev-parse --short=7 HEAD
@@ -33,7 +33,7 @@ else()
         set(GIT_HASH "${GIT_HASH}-dirty")
     endif()
 endif()
-set(PROJECT_VER "${TAPTALK_RELEASE}+${GIT_HASH}")
+set(PROJECT_VER "${VOCAKEY_RELEASE}+${GIT_HASH}")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(taptalk-keyboard)
+project(vocakey)

@@ -14,7 +14,7 @@
 #define PROV_AP_PASS_CAP 16
 
 typedef struct {
-    char ssid[PROV_AP_SSID_CAP]; /* e.g. "TapTalk-A1B2" */
+    char ssid[PROV_AP_SSID_CAP]; /* e.g. "VocaKey-A1B2" */
     char pass[PROV_AP_PASS_CAP]; /* freshly random each boot */
     char url[24];                /* "http://192.168.4.1" */
 } prov_info_t;

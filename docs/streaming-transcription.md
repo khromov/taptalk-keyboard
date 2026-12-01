@@ -1,7 +1,7 @@
 # Streaming transcription — design exploration
 
 Status: **exploration, nothing here is shipped.** This document weighs how
-TapTalk could stop waiting for the whole clip before transcribing, and what
+VocaKey could stop waiting for the whole clip before transcribing, and what
 that costs.
 
 ## The problem
@@ -26,7 +26,7 @@ far can be cut, shipped, and transcribed while the microphone keeps rolling.
 
 ## The constraint that shapes everything
 
-TapTalk is a keyboard. A keyboard cannot take a word back without a volley of
+VocaKey is a keyboard. A keyboard cannot take a word back without a volley of
 backspaces, so **anything typed must be final**. True streaming STT engines
 revise their partial hypotheses constantly — that is why the README rules out
 streaming for *typing*. This exploration does not fight that constraint; it

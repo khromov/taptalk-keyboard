@@ -75,7 +75,7 @@ static void stt_task(void *arg)
 
     /* Random per request, so a boundary can never collide with the audio. */
     char boundary[32];
-    snprintf(boundary, sizeof(boundary), "----taptalk%08lx%08lx", (unsigned long)esp_random(),
+    snprintf(boundary, sizeof(boundary), "----vocakey%08lx%08lx", (unsigned long)esp_random(),
              (unsigned long)esp_random());
 
     multipart_t mp;

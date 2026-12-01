@@ -1,4 +1,4 @@
-// ui_debug.h — bring-up builds only (CONFIG_TAPTALK_ENABLE_HID=n, where Halo takes commands from the console): show
+// ui_debug.h — bring-up builds only (CONFIG_VOCAKEY_ENABLE_HID=n, where Halo takes commands from the console): show
 // the screens in states the hardware is not in, play them through with nothing leaving the screen, and hand whole
 // frames to the computer — to look at the screens, take screenshots (tools/halo.py) and record videos (tools/video).
 //
