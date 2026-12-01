@@ -172,12 +172,16 @@ static void option_draw(const Option &o) {
 static HaloItem wf_head, wf_ssid, wf_url, wf_note, wf_pin;
 static Button wf_new, wf_hot;
 static char wf_ssid_s[48], wf_url_s[32];
+static uint32_t wf_pin_at;  // when the PIN was last asked for
 
 static void wifi_enter() {
   button_reset(wf_new), button_reset(wf_hot);
-  job(JOB_PIN | JOB_INFO);
+  job(JOB_PIN | JOB_INFO), wf_pin_at = halo_ms();
 }
 static void wifi_update(float dt) {
+  // No PIN to show: it has not arrived yet, or it went with an erase from the settings page while this screen was
+  // open under the setup screen. Ask (again), rather than leave the one that no longer works or none at all
+  if (I.sta && !I.pin[0] && halo_ms() - wf_pin_at > 500) job(JOB_PIN), wf_pin_at = halo_ms();
   if (button_update(wf_new, dt, I.sta)) job(JOB_PIN_NEW);
   if (button_update(wf_hot, dt)) SM_POST(EV_ENTER_SETUP);  // the state machine covers this with the setup screen
 }
@@ -406,7 +410,7 @@ static const HaloScreen ABOUT_SCREEN = {about_enter, nullptr, about_layout, abou
 // ---------- The list ----------
 enum { SE_WIFI, SE_BT, SE_LAYOUT, SE_SEND, SE_DISPLAY, SE_SOUND, SE_ABOUT, SE_N };
 static CardList *cl_main;
-static char se_sound[20], se_fw[48];
+static char se_sound[20], se_fw[48], se_layout[40];
 
 static void settings_row(int k, CardRow &r) {
   r.ifont = &ic24;
@@ -427,10 +431,18 @@ static void settings_row(int k, CardRow &r) {
       r.sub = "Not in this firmware";
 #endif
       break;
-    case SE_LAYOUT:
+    case SE_LAYOUT: {
       r.title = "Keyboard", r.icon = "\uf11c", r.color = 0xFDD663;
-      r.sub = LAYOUTS[I.layout >= 0 && I.layout < N_LAYOUTS ? I.layout : 0].label;
+      // A layout that exists once for Windows and Linux and once for macOS says which: the two share a name, and
+      // the wrong twin would otherwise look right here while typing the wrong characters. "PC" because the picker's
+      // own "Windows / Linux" does not fit beside the name
+      const LayoutChoice &l = LAYOUTS[I.layout >= 0 && I.layout < N_LAYOUTS ? I.layout : 0];
+      bool twin = false;
+      for (int i = 0; i < N_LAYOUTS; i++) twin |= &LAYOUTS[i] != &l && !strcmp(LAYOUTS[i].label, l.label);
+      if (twin) snprintf(se_layout, sizeof(se_layout), "%s, %s", l.label, !strcmp(l.os, "macOS") ? "macOS" : "PC");
+      r.sub = twin ? se_layout : l.label;
       break;
+    }
     case SE_SEND:
       r.title = "Send key", r.icon = "\uf1d8", r.color = 0xF6B5EA;
       r.sub = SEND_KEYS[I.send_key >= 0 && I.send_key < SEND_KEY_COUNT ? I.send_key : 0];

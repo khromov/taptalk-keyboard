@@ -47,6 +47,9 @@ CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 # to the composite CDC interface. The device re-enumerates at that moment.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+# The system event task runs our Wi-Fi and IP handlers. At the default 2304 it
+# was down to 468 bytes free under test: one deeper log line from overflowing.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
 
 # TinyUSB: one CDC (console) + one HID (keyboard). The task's core is set at
 # runtime (hid_kbd.c: core 0, with the radio); esp_tinyusb has no Kconfig for

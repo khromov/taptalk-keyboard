@@ -67,6 +67,10 @@ static void lock(void)
 
 static void unlock(void) { xSemaphoreGive(s_lock); }
 
+/* Wipes of the store since power-on (config_erase_count()). Written under the
+ * lock. */
+static volatile uint32_t s_erase_count;
+
 orient_t config_orient_from_int(int value)
 {
     switch (value) {
@@ -194,6 +198,22 @@ esp_err_t config_save(const app_config_t *cfg)
     return err;
 }
 
+esp_err_t config_update(config_edit_fn edit, void *arg)
+{
+    /* File scope, not the caller's stack: ~700 bytes, and it holds both
+     * secrets while it is in use. The lock is what makes one copy enough. */
+    static app_config_t cfg;
+    lock();
+    esp_err_t err = load_locked(&cfg);
+    if (err == ESP_OK) {
+        edit(&cfg, arg);
+        err = save_locked(&cfg);
+    }
+    memset(&cfg, 0, sizeof(cfg));
+    unlock();
+    return err;
+}
+
 bool config_is_provisioned(const app_config_t *cfg) { return cfg->wifi_ssid[0] != '\0'; }
 
 const char *config_stt_url(const app_config_t *cfg)
@@ -264,11 +284,16 @@ esp_err_t config_load_ui_prefs(ui_prefs_t *out)
     return ESP_OK;
 }
 
-esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs)
+esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count)
 {
     const ui_prefs_t p = clamp_ui_prefs(*prefs);
 
     lock();
+    if (erase_count != s_erase_count) {
+        unlock();
+        ESP_LOGW(TAG, "ui prefs not saved: the store was erased since they were set");
+        return ESP_ERR_INVALID_STATE;
+    }
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err == ESP_OK) {
@@ -334,11 +359,16 @@ esp_err_t config_erase(void)
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
+    /* Counted even if it failed part-way: what is stored is no longer what
+     * anyone holds a copy of. */
+    s_erase_count = s_erase_count + 1;
     unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "erase");
     ESP_LOGW(TAG, "credentials erased");
     return ESP_OK;
 }
+
+uint32_t config_erase_count(void) { return s_erase_count; }
 
 void config_mask_key(const char *key, char *out, size_t out_cap)
 {

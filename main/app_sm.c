@@ -1,5 +1,7 @@
 #include "app_sm.h"
 
+#include <string.h>
+
 #include "audio_capture.h"
 #include "beeper.h"
 #include "ble_kbd.h"
@@ -43,6 +45,37 @@ static app_event_t s_deferred = EV_NONE;
 
 /* Where the dictation that Send and Undo would act on was typed. */
 static hid_host_t s_host = HID_HOST_NONE;
+
+/* What a refused press said was missing (ACT_HINT_NOT_READY), for as long as
+ * that line is on the screen; NULL otherwise. An error reports something that
+ * happened, and stays until the next recording. This line names a condition,
+ * so it goes when the condition does: left up, the screen reads "Ready" over
+ * "No computer connected". */
+static const char *s_hint;
+
+/* Every error line this task shows, and every clearing of it, goes through
+ * these two, so that s_hint never outlives its own line. */
+static void show_error(const char *text)
+{
+    s_hint = NULL;
+    ui_set_error(text);
+}
+
+static void clear_msg(void)
+{
+    s_hint = NULL;
+    ui_clear_msg();
+}
+
+/* What a press would be refused for right now, or NULL when nothing is
+ * missing. */
+static const char *not_ready_reason(void)
+{
+    return !s_usb                                      ? "No computer connected"
+         : !s_wifi_up                                  ? "Wi-Fi not connected"
+         : config_stt_uses_tls(&s_cfg) && !s_time_ok   ? "Clock not synced"
+                                                       : NULL;
+}
 
 /* What a stored setting changes outside s_cfg itself. */
 static void apply_config(void)
@@ -115,7 +148,7 @@ static void run_actions(uint32_t actions)
             }
             app_sm_post(EV_PMIC_OK);
         } else {
-            ui_set_error("PMIC not found");
+            show_error("PMIC not found");
             app_sm_post(EV_PMIC_FAIL);
         }
     }
@@ -133,7 +166,7 @@ static void run_actions(uint32_t actions)
             ui_show_setup(&info, config_is_provisioned(&s_cfg));
             provisioning_scan();
         } else {
-            ui_set_error("Setup AP failed");
+            show_error("Setup AP failed");
         }
     }
     if (actions & ACT_PROV_STOP) {
@@ -176,7 +209,7 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_REC_START) {
         /* A new recording clears whatever went wrong last time. */
-        ui_clear_msg();
+        clear_msg();
         audio_record_begin();
     }
     if (actions & ACT_REC_STOP) {
@@ -187,7 +220,7 @@ static void run_actions(uint32_t actions)
         const uint8_t *wav = audio_clip_wav(&total);
         ui_set_status("Transcribing...");
         if (stt_start(&s_cfg, wav, total) != ESP_OK) {
-            ui_set_error(stt_error());
+            show_error(stt_error());
             app_sm_post(EV_STT_FAIL);
         }
     }
@@ -219,22 +252,21 @@ static void run_actions(uint32_t actions)
         /* Before ACT_CLIP_DISCARD below wipes the reason. This is what turns
          * "button goes red, then nothing" into an explanation. */
         beeper_play(BEEP_ERROR);
-        ui_set_error(audio_clip_reject_reason());
+        show_error(audio_clip_reject_reason());
     }
     if (actions & ACT_CLIP_DISCARD) {
         audio_clip_discard();
     }
     if (actions & ACT_HINT_NOT_READY) {
         beeper_play(BEEP_ERROR);
-        ui_set_error(!s_usb                      ? "No computer connected"
-                   : !s_wifi_up                  ? "Wi-Fi not connected"
-                   : config_stt_uses_tls(&s_cfg) && !s_time_ok ? "Clock not synced"
-                                                               : "Not ready");
+        const char *why = not_ready_reason();
+        show_error(why != NULL ? why : "Not ready");
+        s_hint = why; /* sm_task takes the line down when this stops being true */
     }
     if (actions & ACT_SHOW_ERROR) {
         beeper_play(BEEP_ERROR);
         /* Prefer the real reason over a generic one. */
-        ui_set_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Wi-Fi"
+        show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Wi-Fi"
                    : stt_error()[0] != '\0'      ? stt_error()
                                                  : "Error - wait, or open Wi-Fi");
     }
@@ -355,12 +387,23 @@ static void sm_task(void *arg)
          * clear "Typing…", and a silent clip deserves to say so rather than
          * look like nothing happened. */
         if (ev == EV_TYPE_DONE) {
-            ui_clear_msg();
+            clear_msg();
         } else if (ev == EV_STT_EMPTY) {
             ui_set_status("No speech detected");
         }
 
         run_actions(out.actions);
+
+        /* A hint is true only while the thing it names is missing. The moment
+         * that changes -- the computer or the network is back, or something
+         * else is now what is missing -- the line is out of date: take it
+         * down, and the screen's own second line says what holds now. */
+        if (s_hint != NULL) {
+            const char *why = not_ready_reason();
+            if (why == NULL || strcmp(why, s_hint) != 0) {
+                clear_msg();
+            }
+        }
 
         if (s_deferred != EV_NONE && sm_is_quiet(s_state)) {
             app_sm_post(s_deferred);

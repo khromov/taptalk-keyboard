@@ -134,7 +134,6 @@ static uint32_t info_seen;
 static ui_prefs_t prefs = {.brightness = UI_PREFS_DEFAULT_BRIGHTNESS, .always_on = UI_PREFS_DEFAULT_ALWAYS_ON, .dim_s = UI_PREFS_DEFAULT_DIM_S,
                            .beep_volume = UI_PREFS_DEFAULT_BEEP_VOL, .bluetooth = UI_PREFS_DEFAULT_BLUETOOTH};
 static volatile uint32_t prefs_save_at;  // halo_ms() | 1 when to save; 0 — nothing to save
-static volatile bool prefs_reload;       // read them again from flash (ui_show_setup)
 
 // ---------- Jobs for the worker ----------
 enum : uint32_t {
@@ -299,20 +298,37 @@ static void info_pin(const char *pin) {
   info_gen = info_gen + 1;
 }
 
-// A stored setting changed on the device: the same path as a save from the settings page — write it, then let the
-// state machine reload and apply everything when it is quiet
+// A stored setting changed on the device. It is written in one step (config_update), so that a save from the
+// settings page at the same moment keeps its own fields and this one keeps its own; then the state machine reloads
+// and applies everything when it is quiet, as after a save from that page. What the screens know of the stored
+// settings (info) follows at once: the picker has already shown the choice, and the twice-a-second look at the
+// network would otherwise publish the old one again until the stored settings are next read
+struct SettingEdit {
+  int layout, send_key, orient;  // −1 — leave as stored
+};
 static void store_setting(int layout, int send_key, int orient) {
-  static app_config_t cfg;
-  if (config_load(&cfg) != ESP_OK) return;
-  if (layout >= 0 && layout < N_LAYOUTS) strlcpy(cfg.kbd_layout, LAYOUTS[layout].id, sizeof(cfg.kbd_layout));
-  if (send_key >= 0 && send_key < SEND_KEY_COUNT) cfg.send_key = (send_key_t)send_key;
-  if (orient >= 0 && orient < ORIENT_COUNT) cfg.orientation = (orient_t)orient;
-  if (config_save(&cfg) != ESP_OK) {
+  SettingEdit e = {layout >= 0 && layout < N_LAYOUTS ? layout : -1, send_key >= 0 && send_key < SEND_KEY_COUNT ? send_key : -1,
+                   orient >= 0 && orient < ORIENT_COUNT ? orient : -1};
+  const esp_err_t err = config_update(
+      [](app_config_t *cfg, void *arg) {
+        const SettingEdit &e = *(const SettingEdit *)arg;
+        if (e.layout >= 0) strlcpy(cfg->kbd_layout, LAYOUTS[e.layout].id, sizeof(cfg->kbd_layout));
+        if (e.send_key >= 0) cfg->send_key = (send_key_t)e.send_key;
+        if (e.orient >= 0) cfg->orientation = (orient_t)e.orient;
+      },
+      &e);
+  if (err != ESP_OK) {  // the screens go back to what is stored when it is next read (the worker, 0.4 s on)
     ESP_LOGE(TAG, "could not store the setting");
     return;
   }
+  portENTER_CRITICAL(&info_mux);
+  if (e.layout >= 0) info.layout = e.layout;
+  if (e.send_key >= 0) info.send_key = e.send_key;
+  if (e.orient >= 0) info.orient = e.orient;
+  portEXIT_CRITICAL(&info_mux);
+  info_gen = info_gen + 1;
   // Which way up does not wait for the state machine, which holds a reload back while a dictation is in flight
-  if (orient >= 0) orient_set_mode(cfg.orientation);
+  if (e.orient >= 0) orient_set_mode((orient_t)e.orient);
   app_sm_post(EV_SETTINGS_CHANGED);
 }
 
@@ -371,12 +387,15 @@ static void worker_task(void *) {
   }
   xSemaphoreGive(started);
 
-  uint32_t info_at = 0, config_at = 0;
+  uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
   bool config_seen = false;
   for (;;) {
     // Its port commands and log (bring-up builds), then a 5 ms nap. Also when Halo refused to start: this loop is
     // what tells it, five seconds in, that the start was a good one, so that the next one is normal again
     halo_loop();
+#if UI_DEBUG
+    dbg_worker();
+#endif
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
 
     const uint32_t todo = __atomic_exchange_n(&jobs, 0, __ATOMIC_RELAXED);
@@ -401,9 +420,14 @@ static void worker_task(void *) {
     const int orient = __atomic_exchange_n(&job_orient, -1, __ATOMIC_RELAXED);
     const bool stored = layout >= 0 || send_key >= 0 || orient >= 0;
     if (stored) store_setting(layout, send_key, orient);
-    // The setup screen came up, which is also where an erase from the settings page ends: the stored preferences
-    // may have been wiped back to their defaults, and what is held here must not be written over them later
-    if (__atomic_exchange_n(&prefs_reload, false, __ATOMIC_RELAXED) && !prefs_save_at) {
+    // An erase from the settings page wipes the preferences and the PIN along with the credentials. What is held here
+    // is then of the device as it was: a preference changed a moment ago and not yet saved must not be written over
+    // the defaults (the store itself refuses one that slips in after this look), the defaults are read in, and the
+    // PIN the Wi-Fi screen shows is no longer the one that works — that screen asks for the new one when it is up
+    const uint32_t erased = config_erase_count();
+    if (erased != erase_seen) {
+      erase_seen = erased;
+      prefs_save_at = 0;
       ui_prefs_t p = prefs;
       if (config_load_ui_prefs(&p) == ESP_OK) {
         const bool bt_changed = p.bluetooth != prefs.bluetooth;
@@ -411,12 +435,14 @@ static void worker_task(void *) {
         beeper_set_volume(p.beep_volume);
         if (bt_changed) job(JOB_BLE_SWITCH);
       }
+      info_pin("");
     }
     const uint32_t save_at = prefs_save_at;
     if (save_at && (int32_t)(halo_ms() - save_at) >= 0) {
       prefs_save_at = 0;
       const ui_prefs_t p = prefs;
-      if (config_save_ui_prefs(&p) != ESP_OK) ESP_LOGE(TAG, "could not store the preferences");
+      const esp_err_t err = config_save_ui_prefs(&p, erase_seen);
+      if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGE(TAG, "could not store the preferences");
     }
 
     // Twice a second: the network, the host. The stored settings, which the settings page in a browser changes
@@ -588,7 +614,6 @@ extern "C" void ui_show_setup(const prov_info_t *info, bool can_exit) {
   model.prov = *info;
   model.setup = true, model.setup_exit = can_exit, model.setup_gen++;
   portEXIT_CRITICAL(&model_mux);
-  prefs_reload = true;
 }
 
 extern "C" void ui_show_main(void) {

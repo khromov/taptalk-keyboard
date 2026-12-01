@@ -224,6 +224,7 @@ static void switch_draw(const Switch &w) {
 #define CL_H 104.0f    // a card with a subtitle
 #define CL_H1 80.0f    // a card with a title only
 #define CL_HEAD 64.0f
+#define CL_STILL 48.0f  // px/s: a list moving faster than this is in motion, and a touch stops it, pressing nothing
 struct CardRow {
   const char *title = "", *sub = nullptr;
   const HaloFont *ifont = nullptr;  // an icon in a disc at the left (nullptr — none)
@@ -269,10 +270,15 @@ static void cards_show(CardList &c, int k) {
 static int cards_update(CardList &c, float dt) {
   const HaloFinger &f = halo_finger;
   c.dt = dt;
+  // A finger that comes down on a list in motion stops it, and that is all it does: the row that happened to be
+  // passing under it is not pressed (in a picker that would store whichever layout the fling was caught on). Slower
+  // than CL_STILL the rows are as good as where they will stay, and a tap means the row. Taken before the list's
+  // own update, which is what stops the fling
+  const float speed = c.list.flinging ? fabsf(c.list.fling_v) : c.list.back_on ? fabsf(c.list.back.v) : 0;
   halo_list_update(c.list, dt);
   if (f.pressed) {  // which row the finger came down on (rows are the list's items 1..)
     const int i = halo_list_hit(c.list, f.y0) - 1;
-    c.armed = !f.owner && i >= 0 && i < c.n && fabsf(f.x0 - CX) < CL_W / 2 * c.list.fx[i + 1].s ? i : -1;
+    c.armed = !f.owner && speed < CL_STILL && i >= 0 && i < c.n && fabsf(f.x0 - CX) < CL_W / 2 * c.list.fx[i + 1].s ? i : -1;
   }
   if (f.dragging) c.armed = -1;
   const int hit = f.tap ? c.armed : -1;

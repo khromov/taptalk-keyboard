@@ -14,7 +14,8 @@
 //   ui error [TEXT]    an error line (no text — none)    ui status [TEXT]   a remark under "Ready" (no text — none)
 //   ui ssid TEXT       ui ip TEXT       ui pin TEXT        the network, the settings page's address and its PIN
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
-//   ui dim             dim now (not in demo mode)                       ui off   every override off
+//   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
+//                      then: the device itself, or in demo mode the device as it was when demo mode began)
 //   ui                 what is on: demo, grab, home (the main screen is up), frames, the clock, the overrides
 //
 // Demo mode — for recording the screens on a board that is someone's real, configured device. Nothing leaves the
@@ -41,7 +42,8 @@
 // follow; n is the low 14 bits. A pixel is RGB565, high byte first (the panel's order). Pixels after the last token are
 // as before. key 1: "before" is black (the first frame after `ui grab on`, ui grab key, ui grab again).
 //   ui grab on|off     render every frame from now on, numbering them from 1 / stop and free the 1 MB of PSRAM
-//                      (it also goes off by itself after 300 frames that no `ui grab` asked for: the clock running)
+//                      (it also goes off by itself, and frees it, after 300 frames that no `ui grab` asked for: the
+//                      clock running)
 //   ui grab [key] [N]  wait (up to 2 s) for frame N (none: the next one not sent yet) and send it, as the changes
 //                      since the frame sent last (key — whole). If frames were computed meanwhile, it is the newest
 //   ui grab again      the frame sent last, again, whole (after a transfer went wrong)
@@ -108,6 +110,8 @@ static struct {
   uint32_t rec_us = 0;              // when the state turned to listening (halo_us)
   uint32_t voice_seed = 0, hotspot_seen = 0;
   Voice v = {};
+  Model m0 = {};                    // demo mode: the device as it was when demo mode began, which the overrides
+  Info i0 = {};                     // stand on
   ui_prefs_t prefs = {};            // demo mode: the real preferences, kept aside
   bool save_pending = false;        // and whether they were waiting to be stored
   HaloBattery batt_real = {};       // demo mode: the battery as it was
@@ -192,6 +196,7 @@ static struct {
   uint32_t render_us, wait_us;        // what the newest took to render; how long `ui grab` waited for it
   uint32_t sent, sent_clock;          // the same for the last one sent (sent_clock 0 — none yet)
   volatile uint32_t unasked;          // frames rendered since `ui grab` last asked for one
+  volatile bool expired;              // went off by itself: the worker frees the buffers (dbg_worker)
 } gr;
 
 static uint16_t *put_skip(uint16_t *o, int n) {  // n pixels as before
@@ -285,6 +290,7 @@ static void dbg_frame() {
   gr.unasked = gr.unasked + 1;
   if (gr.unasked > 300) {
     gr.armed = false;
+    gr.expired = true;
     LOG("ui grab: off (300 frames nobody asked for; ui grab on again)\n");
   }
   vTaskDelay(1);
@@ -326,9 +332,17 @@ static void grab_send(uint32_t no, uint32_t clock, uint32_t enc_us) {
 
 static void grab_free() {
   gr.armed = false;
+  gr.expired = false;
   while (gr.writing) delay(1);
   for (void *p : {(void *)gr.cur, (void *)gr.prev, (void *)gr.band, (void *)gr.out}) heap_caps_free(p);
   gr.cur = gr.prev = gr.band = nullptr, gr.out = nullptr;
+}
+
+// The worker, every round: grabbing that switched itself off gives its megabyte of PSRAM and its band of internal
+// RAM back. Here and not where it went off, on the frame task: the buffers are the worker's (`ui grab` sends from
+// them), and only freeing them on the task that uses them cannot pull one from under it
+static void dbg_worker() {
+  if (gr.expired) grab_free();
 }
 
 static void dbg_grab(const char *a) {
@@ -347,6 +361,7 @@ static void dbg_grab(const char *a) {
     }
     gr.rendered = gr.sent = 0;  // frames count from here; the first one goes out whole
     gr.unasked = 0;
+    gr.expired = false;
     gr.sent_clock = 0;
     gr.armed = true;
     LOG("ui grab: on\n");
@@ -518,6 +533,12 @@ static void dbg_latch() {
   const bool want = dbg.want_demo;
   if (want == demo) return;
   if (want) {  // the real preferences aside (and a save that was waiting for them); the screens play with a copy
+    portENTER_CRITICAL(&model_mux);
+    dbg.m0 = model;
+    portEXIT_CRITICAL(&model_mux);
+    portENTER_CRITICAL(&info_mux);
+    dbg.i0 = info;
+    portEXIT_CRITICAL(&info_mux);
     dbg.prefs = prefs;
     dbg.save_pending = prefs_save_at != 0;
     prefs_save_at = 0;
@@ -556,6 +577,16 @@ static void dbg_apply() {
     portEXIT_CRITICAL(&model_mux);
   }
 
+  // Demo mode holds the device as it was when it began, with the overrides on top. Put back every frame, so that an
+  // override taken off (`ui off`, `ui state real`, `ui wifi -1`) shows the device again and not the override's last
+  // value: a setup screen that `ui off` could not take down, for one
+  if (demo) {
+    M.state = dbg.m0.state, M.setup = dbg.m0.setup, M.setup_exit = dbg.m0.setup_exit, M.pending = dbg.m0.pending;
+    M.wifi = dbg.m0.wifi, M.ble = dbg.m0.ble, M.usb = dbg.m0.usb;
+    memcpy(M.error, dbg.m0.error, sizeof(M.error)), memcpy(M.status, dbg.m0.status, sizeof(M.status));
+    I.sta = dbg.i0.sta, I.ble_bonded = dbg.i0.ble_bonded, I.host = dbg.i0.host;
+    memcpy(I.ssid, dbg.i0.ssid, sizeof(I.ssid)), memcpy(I.ip, dbg.i0.ip, sizeof(I.ip));
+  }
   if (dbg.state >= 0 && dbg.state < ST_COUNT) M.state = (app_state_t)(int)dbg.state;
   if (dbg.setup >= 0) M.setup = dbg.setup & 1, M.setup_exit = dbg.setup > 1 ? true : M.setup_exit;  // 3 — with Back
   if (dbg.pending >= 0) M.pending = dbg.pending;

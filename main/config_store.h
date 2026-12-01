@@ -2,9 +2,9 @@
  *
  * Thread-safe: every function that touches NVS takes one lock, so a load
  * never sees half of a save. The settings page (HTTP server task), the state
- * machine and the UI task all call in. The lock does not make a load, an edit
- * and a save atomic together; two tasks doing that at once can each lose the
- * other's change.
+ * machine and the UI task all call in. A config_load() followed by a
+ * config_save() is two holds of that lock, not one: whoever changes a single
+ * field of what is stored uses config_update(), which is one.
  *
  * SECURITY: the transcription API key is stored in PLAINTEXT. Flash encryption is not
  * enabled (it burns eFuses irreversibly and breaks plaintext reflashing, which
@@ -92,6 +92,15 @@ esp_err_t config_load(app_config_t *cfg);
 
 esp_err_t config_save(const app_config_t *cfg);
 
+/* A load, an edit and a save under one hold of the lock: edit() is handed
+ * what is stored and changes the fields it is about, and nothing else can be
+ * saved in between -- so a field set on the device's screen cannot undo a save
+ * the settings page made a moment earlier, or the other way round. edit() runs
+ * with the lock held: it must only touch *cfg. Returns what the load or the
+ * save returned; after a failed load nothing is saved. */
+typedef void (*config_edit_fn)(app_config_t *cfg, void *arg);
+esp_err_t config_update(config_edit_fn edit, void *arg);
+
 /* True once an SSID is stored. The API key is allowed to be absent for local
  * transcription servers that do not use bearer authentication. */
 bool config_is_provisioned(const app_config_t *cfg);
@@ -132,8 +141,11 @@ typedef struct {
  * clamped into range. On an NVS error *out still holds the defaults. */
 esp_err_t config_load_ui_prefs(ui_prefs_t *out);
 
-/* Writes them all, clamped into range first. */
-esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs);
+/* Writes them all, clamped into range first -- unless the store has been
+ * erased since the caller read `erase_count` (config_erase_count()). Then
+ * they are preferences of the device as it was before the erase, nothing is
+ * written, and the answer is ESP_ERR_INVALID_STATE. */
+esp_err_t config_save_ui_prefs(const ui_prefs_t *prefs, uint32_t erase_count);
 
 /* The LAN settings page's PIN. Kept in the same namespace as everything else,
  * so erasing the credentials takes it too. Load returns ESP_ERR_NOT_FOUND
@@ -143,6 +155,12 @@ esp_err_t config_save_lan_pin(const char *pin);
 
 /* Wipes the whole namespace. Used by the portal's "Erase credentials". */
 esp_err_t config_erase(void);
+
+/* How many times config_erase() has wiped the store since power-on. Whoever
+ * keeps a copy of something stored (the UI: its preferences, the PIN it shows)
+ * compares this with the count it last saw to learn that the copy is of a
+ * device that no longer exists. */
+uint32_t config_erase_count(void);
 
 /* "sk-proj-…GH4a" — for logs and the on-screen status line. Never log the
  * key itself; ESP_LOG output goes over a serial console anyone can attach. */
