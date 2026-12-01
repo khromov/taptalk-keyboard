@@ -38,12 +38,28 @@ static bool s_wifi_up, s_time_ok, s_usb;
 
 /* The dictations typed since the last Send, newest on top, and the link they
  * were all typed over (hid_kbd_link()). Each Undo takes one back; Send takes
- * them all. Anything that leaves the screen not matching it -- typing, a Send
- * or an Undo cut short, or typing now going over another link -- forgets them
- * all, so an Undo never backspaces over text it did not type. Non-empty is
- * what lights the Send and Undo buttons. Written only by the sm task. */
+ * them all. Anything the device can tell leaves the screen not matching it --
+ * typing, a Send or an Undo cut short, or typing now going over another link --
+ * forgets them all. What it cannot see, it cannot account for: the cursor
+ * moved or another window focused on the computer, or text typed or sent from
+ * its own keyboard, and an Undo then backspaces from wherever the cursor now
+ * is. Non-empty is what lights the Send and Undo buttons. Written only by the
+ * sm task. */
 static undo_stack_t s_undo;
 static hid_link_t s_undo_link = HID_LINK_NONE;
+
+/* PWR taps that came while an Undo was still backspacing: each is one more
+ * Undo, run the moment the one before it finishes, so that three quick taps
+ * take three dictations back. Never more than the stack still holds. Written
+ * only by the sm task. */
+static int s_undo_queued;
+static bool s_undoing; /* ST_SENDING is running an Undo, not a Send */
+
+static void forget_all(void)
+{
+    undo_clear(&s_undo);
+    s_undo_queued = 0;
+}
 
 /* A LAN settings save that arrived mid-dictation, held until the machine is
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
@@ -115,13 +131,22 @@ static void forget_if_link_changed(void)
     if (undo_depth(&s_undo) > 0 && hid_kbd_link() != s_undo_link) {
         ESP_LOGI(TAG, "the host changed; %d dictation(s) can no longer be sent or undone",
                  undo_depth(&s_undo));
-        undo_clear(&s_undo);
+        forget_all();
         ui_set_pending(false);
     }
 }
 
 app_state_t app_sm_state(void) { return s_state; }
 bool app_sm_has_pending(void) { return undo_depth(&s_undo) > 0; }
+
+bool app_sm_can_undo(void)
+{
+    const app_state_t st = s_state;
+    const int left = undo_depth(&s_undo);
+    return st == ST_IDLE_READY ? left > 0
+         : st == ST_SENDING    ? s_undoing && s_undo_queued < left
+                               : false;
+}
 
 void app_sm_post(app_event_t event)
 {
@@ -267,7 +292,8 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_SEND_KEY) {
         /* Enter submits everything typed so far: none of it is Undo's now. */
-        undo_clear(&s_undo);
+        forget_all();
+        s_undoing = false;
         uint8_t mod, key;
         send_key_chord(s_cfg.send_key, &mod, &key);
         if (hid_kbd_send(mod, key) != ESP_OK) {
@@ -278,6 +304,7 @@ static void run_actions(uint32_t actions)
         /* The newest dictation, and only that one: the next Undo takes the
          * one before it. */
         const int chars = undo_pop(&s_undo);
+        s_undoing = true;
         ESP_LOGI(TAG, "undo %d characters, %d more dictation(s) left to undo", chars,
                  undo_depth(&s_undo));
         if (hid_kbd_undo(chars) != ESP_OK) {
@@ -393,6 +420,17 @@ static void sm_task(void *arg)
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
         forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
+
+        /* Another Undo while one is still backspacing: queue it rather than
+         * drop it, and run it when this one is done (below). */
+        if (ev == EV_UNDO && s_state == ST_SENDING) {
+            if (s_undoing && s_undo_queued < undo_depth(&s_undo)) {
+                s_undo_queued++;
+                ESP_LOGI(TAG, "undo queued behind the one running (%d waiting)", s_undo_queued);
+            }
+            continue;
+        }
+
         const sm_guards_t g = current_guards();
         const sm_out_t out  = sm_step(s_state, ev, &g);
 
@@ -428,7 +466,17 @@ static void sm_task(void *arg)
                 ESP_LOGI(TAG, "keying cut short; %d dictation(s) can no longer be undone",
                          undo_depth(&s_undo));
             }
-            undo_clear(&s_undo);
+            forget_all();
+        }
+        /* An Undo done: run the next one if PWR was tapped again meanwhile. */
+        if (prev == ST_SENDING && out.next != ST_SENDING) {
+            s_undoing = false;
+            if (ev == EV_TYPE_DONE && s_undo_queued > 0 && undo_depth(&s_undo) > 0) {
+                s_undo_queued--;
+                app_sm_post(EV_UNDO);
+            } else {
+                s_undo_queued = 0;
+            }
         }
 
         ui_set_state(s_state);

@@ -20,3 +20,8 @@ app_state_t app_sm_state(void);
  * so Send and Undo would act on something. Same snapshot rules as
  * app_sm_state(). */
 bool app_sm_has_pending(void);
+
+/* An Undo now would take something back: idle with a dictation to undo, or in
+ * the middle of an Undo with more dictations left than Undos already waiting
+ * behind it (app_sm queues those). Same snapshot rules as app_sm_state(). */
+bool app_sm_can_undo(void);

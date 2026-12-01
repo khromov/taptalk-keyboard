@@ -226,8 +226,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             advertise();
             return 0;
         }
+        s_connections++; /* first: ble_kbd_ready() must never pair the new link with the old count */
         s_conn = event->connect.conn_handle;
-        s_connections++;
         if (!s_enabled) {
             /* Switched off while this connection was being made. */
             ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);

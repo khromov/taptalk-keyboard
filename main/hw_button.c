@@ -40,9 +40,10 @@ static bool can_act(void)
 }
 
 /* PWR undoes the newest dictation not yet sent; tapped again, the one before
- * it. With nothing to undo the state machine would ignore it in silence, which
- * without looking at the screen reads as a dead button, so say so with the
- * error tone instead.
+ * it, even while the first is still being backspaced (the state machine queues
+ * it). With nothing to undo the state machine would ignore it in silence,
+ * which without looking at the screen reads as a dead button, so say so with
+ * the error tone instead.
  *
  * Only a tap is ours. A press of a second or more is a long press, the start
  * of holding PWR down to power the board off: ui_pwr_event() itself shows the
@@ -54,7 +55,7 @@ static void pwr_poll(void)
         return;
     }
     ui_note_hw_button();
-    if (!can_act()) {
+    if (!app_sm_can_undo()) {
         ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
         return;

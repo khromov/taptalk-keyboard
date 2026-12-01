@@ -43,6 +43,7 @@ static hid_link_t s_last_typed_link; /* where the text Send and Undo act on land
  * dictation never straddles two machines. */
 static hid_host_t s_host;
 static hid_link_t s_link;
+static bool s_held; /* the last report that went out had a key or modifier down */
 
 /* Enumerations by a USB host since boot, counted by TinyUSB's task: what
  * makes the cable moved to another computer a new link. */
@@ -76,13 +77,16 @@ static void type_task(void *arg);
 
 static const uint8_t s_hid_report_desc[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_RID_KBD))};
 
-/* SET_CONFIGURATION from a host: a new link, even if tud_mounted() never
- * looked false in between (a KVM switching, or a cable moved faster than
- * anyone polls). */
+/* A host configuring us (SET_CONFIGURATION) is a new link, even if
+ * tud_mounted() never looked false to anyone polling in between: a cable
+ * moved quickly, or a KVM that re-enumerates the devices it switches. (One
+ * that emulates them for each computer never tells us, and cannot be told
+ * apart.) Losing the configuration counts too, so that the old count cannot
+ * outlive the old link. */
 static void usb_event(tinyusb_event_t *event, void *arg)
 {
     (void)arg;
-    if (event->id == TINYUSB_EVENT_ATTACHED) {
+    if (event->id == TINYUSB_EVENT_ATTACHED || event->id == TINYUSB_EVENT_DETACHED) {
         s_usb_mounts++;
     }
 }
@@ -296,6 +300,7 @@ static bool send_frame(const hid_step_t *f)
     default:           ok = false; break;
     }
     if (ok) {
+        s_held = f->mod != 0 || f->key != 0;
         vTaskDelay(pdMS_TO_TICKS(gap_ms));
     }
     return ok;
@@ -455,6 +460,15 @@ static void type_task(void *arg)
         case OP_UNDO: undo_backspaces(); break;
         case OP_TYPE:
         default:      type_out(s_text); break;
+        }
+
+        /* Cut short between a press and its release, a key stays down on the
+         * host, which repeats it: a held Backspace goes on deleting until the
+         * next report, whenever that is. One try to let go. */
+        if (s_held) {
+            const hid_step_t up = {.mod = 0, .key = 0};
+            ESP_LOGW(TAG, "operation ended with a key down; releasing it");
+            (void)send_frame(&up);
         }
     }
 }
