@@ -8,6 +8,7 @@
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
+#include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
 #include "esp_log.h"
@@ -35,16 +36,34 @@ static app_config_t s_cfg;
  * at the moment it is asked. Written only by the sm task. */
 static bool s_wifi_up, s_time_ok, s_usb;
 
-/* True from the moment a dictation finishes typing until it is sent, undone, or
- * superseded by the next recording. Gates the Send and Undo buttons. */
-static bool s_has_pending;
+/* The dictations typed since the last Send, newest on top, and the link they
+ * were all typed over (hid_kbd_link()). Each Undo takes one back; Send takes
+ * them all. Anything the device can tell leaves the screen not matching it --
+ * typing, a Send or an Undo cut short, or typing now going over another link --
+ * forgets them all. What it cannot see, it cannot account for: the cursor
+ * moved or another window focused on the computer, or text typed or sent from
+ * its own keyboard, and an Undo then backspaces from wherever the cursor now
+ * is. Non-empty is what lights the Send and Undo buttons. Written only by the
+ * sm task. */
+static undo_stack_t s_undo;
+static hid_link_t s_undo_link = HID_LINK_NONE;
+
+/* PWR taps that came while an Undo was still backspacing: each is one more
+ * Undo, run the moment the one before it finishes, so that three quick taps
+ * take three dictations back. Never more than the stack still holds. Written
+ * only by the sm task. */
+static int s_undo_queued;
+static bool s_undoing; /* ST_SENDING is running an Undo, not a Send */
+
+static void forget_all(void)
+{
+    undo_clear(&s_undo);
+    s_undo_queued = 0;
+}
 
 /* A LAN settings save that arrived mid-dictation, held until the machine is
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
 static app_event_t s_deferred = EV_NONE;
-
-/* Where the dictation that Send and Undo would act on was typed. */
-static hid_host_t s_host = HID_HOST_NONE;
 
 /* What a refused press said was missing (ACT_HINT_NOT_READY), for as long as
  * that line is on the screen; NULL otherwise. An error reports something that
@@ -102,8 +121,32 @@ static int deferred_rank(app_event_t ev)
     return ev == EV_ENTER_SETUP ? 3 : ev == EV_NET_CHANGED ? 2 : ev == EV_SETTINGS_CHANGED ? 1 : 0;
 }
 
+/* Send and Undo act on what was typed over one link to one computer. Once
+ * typing would go anywhere else -- another host, the same one connected
+ * again, or nowhere -- they have nothing to act on: Undo would backspace over
+ * text it did not type. Checked on every event as well as on the idle tick,
+ * so that a Send or Undo is never judged against a link that has gone. */
+static void forget_if_link_changed(void)
+{
+    if (undo_depth(&s_undo) > 0 && hid_kbd_link() != s_undo_link) {
+        ESP_LOGI(TAG, "the host changed; %d dictation(s) can no longer be sent or undone",
+                 undo_depth(&s_undo));
+        forget_all();
+        ui_set_pending(false);
+    }
+}
+
 app_state_t app_sm_state(void) { return s_state; }
-bool app_sm_has_pending(void) { return s_has_pending; }
+bool app_sm_has_pending(void) { return undo_depth(&s_undo) > 0; }
+
+bool app_sm_can_undo(void)
+{
+    const app_state_t st = s_state;
+    const int left = undo_depth(&s_undo);
+    return st == ST_IDLE_READY ? left > 0
+         : st == ST_SENDING    ? s_undoing && s_undo_queued < left
+                               : false;
+}
 
 void app_sm_post(app_event_t event)
 {
@@ -128,7 +171,7 @@ static sm_guards_t current_guards(void)
         /* A host that has enumerated us, not merely a cable delivering power. */
         .usb_mounted  = s_usb,
         .clip_usable  = audio_clip_usable(),
-        .has_pending  = s_has_pending,
+        .has_pending  = undo_depth(&s_undo) > 0,
         .wifi_retries = net_wifi_retries(),
     };
     return g;
@@ -248,6 +291,9 @@ static void run_actions(uint32_t actions)
         hid_kbd_abort();
     }
     if (actions & ACT_SEND_KEY) {
+        /* Enter submits everything typed so far: none of it is Undo's now. */
+        forget_all();
+        s_undoing = false;
         uint8_t mod, key;
         send_key_chord(s_cfg.send_key, &mod, &key);
         if (hid_kbd_send(mod, key) != ESP_OK) {
@@ -255,7 +301,13 @@ static void run_actions(uint32_t actions)
         }
     }
     if (actions & ACT_UNDO) {
-        if (hid_kbd_undo() != ESP_OK) {
+        /* The newest dictation, and only that one: the next Undo takes the
+         * one before it. */
+        const int chars = undo_pop(&s_undo);
+        s_undoing = true;
+        ESP_LOGI(TAG, "undo %d characters, %d more dictation(s) left to undo", chars,
+                 undo_depth(&s_undo));
+        if (hid_kbd_undo(chars) != ESP_OK) {
             app_sm_post(EV_TYPE_ABORT);
         }
     }
@@ -321,18 +373,7 @@ static void sm_task(void *arg)
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
-            /* Send and Undo act on what was typed into one particular host. If
-             * that host has gone, or typing now goes somewhere else, they have
-             * nothing to act on: Undo would backspace over someone else's text. */
-            const hid_host_t host = hid_kbd_host();
-            if (host != s_host) {
-                s_host = host;
-                if (s_has_pending) {
-                    ESP_LOGI(TAG, "the host changed; the last dictation can no longer be sent or undone");
-                    s_has_pending = false;
-                    ui_set_pending(false);
-                }
-            }
+            forget_if_link_changed();
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
@@ -378,6 +419,18 @@ static void sm_task(void *arg)
         if (ev == EV_USB_MOUNT) s_usb = true;
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
+        forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
+
+        /* Another Undo while one is still backspacing: queue it rather than
+         * drop it, and run it when this one is done (below). */
+        if (ev == EV_UNDO && s_state == ST_SENDING) {
+            if (s_undoing && s_undo_queued < undo_depth(&s_undo)) {
+                s_undo_queued++;
+                ESP_LOGI(TAG, "undo queued behind the one running (%d waiting)", s_undo_queued);
+            }
+            continue;
+        }
+
         const sm_guards_t g = current_guards();
         const sm_out_t out  = sm_step(s_state, ev, &g);
 
@@ -390,19 +443,43 @@ static void sm_task(void *arg)
         const app_state_t prev = s_state;
         s_state = out.next;
 
-        /* A dictation is Send/Undo-able from the moment it finishes typing
-         * until it is acted on or a new recording supersedes it. Typed-then-
-         * done is the only thing that arms it; entering send/undo or a fresh
-         * recording clears it. */
+        /* A dictation becomes Undo's the moment it finishes typing, on top of
+         * the ones before it: a new recording no longer pushes them out, so
+         * several phrases can be dictated, then undone one by one. Typing or
+         * keying cut short leaves an unknown amount on screen, so from there
+         * no count can be trusted. (Send and Undo themselves are taken off in
+         * run_actions, as they are issued.) */
+        const bool keying = prev == ST_TYPING || prev == ST_SENDING;
         if (ev == EV_TYPE_DONE && prev == ST_TYPING) {
-            s_has_pending = true;
-        } else if (out.next == ST_SENDING ||
-                   (out.next == ST_RECORDING && prev != ST_RECORDING)) {
-            s_has_pending = false;
+            hid_link_t where;
+            const int chars = hid_kbd_last_typed(&where);
+            if (chars > 0 && where != s_undo_link) {
+                undo_clear(&s_undo); /* typed over a new link: the old ones are not there */
+                s_undo_link = where;
+            }
+            undo_push(&s_undo, chars);
+            /* And if the link went while this one was typing, this one is not
+             * where typing goes now either. */
+            forget_if_link_changed();
+        } else if (keying && out.next != prev && ev != EV_TYPE_DONE) {
+            if (undo_depth(&s_undo) > 0) {
+                ESP_LOGI(TAG, "keying cut short; %d dictation(s) can no longer be undone",
+                         undo_depth(&s_undo));
+            }
+            forget_all();
+        }
+        /* An Undo done: run the next one if PWR was tapped again meanwhile. */
+        if (prev == ST_SENDING && out.next != ST_SENDING) {
+            s_undoing = false;
+            if (ev == EV_TYPE_DONE && s_undo_queued > 0 && undo_depth(&s_undo) > 0) {
+                s_undo_queued--;
+                app_sm_post(EV_UNDO);
+            } else {
+                s_undo_queued = 0;
+            }
         }
 
         ui_set_state(s_state);
-        ui_set_pending(s_has_pending);
 
         /* Outcomes the action mask cannot express: a finished burst should
          * clear "Typing…", and a silent clip deserves to say so rather than
@@ -414,6 +491,7 @@ static void sm_task(void *arg)
         }
 
         run_actions(out.actions);
+        ui_set_pending(undo_depth(&s_undo) > 0); /* after run_actions: Send and Undo take from it */
 
         /* A hint is true only while the thing it names is missing. The moment
          * that changes -- the computer or the network is back, or something

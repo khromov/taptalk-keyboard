@@ -41,6 +41,17 @@ typedef enum {
 
 hid_host_t hid_kbd_host(void);
 
+/* Which connection a keystroke would go over now: the host hid_kbd_host()
+ * names, and which time that host was connected. The cable moved to another
+ * computer, a KVM switching, Bluetooth dropping and coming back: each makes a
+ * new link, however briefly the old one was gone, so that text typed over one
+ * link is never acted on over another. HID_LINK_NONE when there is no host.
+ * Safe from any task. */
+typedef uint32_t hid_link_t;
+#define HID_LINK_NONE 0u
+
+hid_link_t hid_kbd_link(void);
+
 /* Bluetooth is switched on (the Bluetooth screen's switch). It decides where
  * typing goes -- see hid_kbd_host(). */
 void hid_kbd_set_bluetooth(bool on);
@@ -59,11 +70,18 @@ esp_err_t hid_kbd_type(const char *utf8);
  * Send submits a dictation -- typically Enter, or a modifier + Enter. */
 esp_err_t hid_kbd_send(uint8_t mod, uint8_t key);
 
-/* Backspaces away exactly what the last hid_kbd_type() put on the host: one
- * Backspace per character that advanced the cursor, including any trailing
- * space. Reports back with EV_TYPE_DONE / EV_TYPE_ABORT. A no-op (still posts
- * EV_TYPE_DONE) if nothing has been typed since boot. */
-esp_err_t hid_kbd_undo(void);
+/* What the last hid_kbd_type() put on screen: the characters that advanced
+ * the cursor, including any trailing space, so that this many Backspaces take
+ * it back exactly. *link (may be NULL) is the link it went over. Read it after
+ * EV_TYPE_DONE; 0 if the typing was cut short or typed nothing, or has not
+ * finished yet. */
+int hid_kbd_last_typed(hid_link_t *link);
+
+/* Strikes `chars` Backspaces over the link the last dictation was typed over:
+ * how Undo takes one dictation back, given the count hid_kbd_last_typed()
+ * reported for it. Reports back with EV_TYPE_DONE / EV_TYPE_ABORT; does
+ * nothing (still EV_TYPE_DONE) if typing now goes over a different link. */
+esp_err_t hid_kbd_undo(int chars);
 
 void hid_kbd_abort(void);
 

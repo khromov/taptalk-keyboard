@@ -72,6 +72,7 @@ static bool s_synced; /* the host has synced: advertising can start (under s_adv
  * plain flags, which is all they need. */
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool s_encrypted;
+static volatile uint32_t s_connections; /* ble_kbd_connections() */
 
 /* Until when a new host may pair even though one is already paired. 64 bits,
  * so it is read and written under a spinlock: the window can be reopened from
@@ -225,6 +226,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             advertise();
             return 0;
         }
+        s_connections++; /* first: ble_kbd_ready() must never pair the new link with the old count */
         s_conn = event->connect.conn_handle;
         if (!s_enabled) {
             /* Switched off while this connection was being made. */
@@ -383,6 +385,8 @@ bool ble_kbd_ready(void)
     return s_enabled && s_conn != BLE_HS_CONN_HANDLE_NONE && s_encrypted;
 }
 
+uint32_t ble_kbd_connections(void) { return s_connections; }
+
 void ble_kbd_set_enabled(bool on)
 {
     if (on) {
@@ -508,6 +512,7 @@ esp_err_t ble_kbd_start(void) { return ESP_OK; }
 void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
 bool ble_kbd_ready(void) { return false; }
+uint32_t ble_kbd_connections(void) { return 0; }
 ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }

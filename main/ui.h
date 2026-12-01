@@ -55,8 +55,9 @@ void ui_set_ble(int status);
  * frame. */
 void ui_set_flip(bool flipped);
 
-/* A dictation has been typed and can now be Sent or Undone. Lights the Undo
- * and Send buttons; they are dimmed and inert otherwise. */
+/* At least one dictation has been typed since the last Send and can still be
+ * Sent or Undone. Lights the Undo and Send buttons; they are dimmed and inert
+ * otherwise. */
 void ui_set_pending(bool pending);
 
 /* Transient, low-stakes: "No speech detected". Shown under the state. */

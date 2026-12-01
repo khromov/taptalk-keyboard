@@ -5,8 +5,9 @@
 //              USB keyboard                      and what it needs you to know: the host, a hint, an error
 //
 //      ( Undo )   (  mic  )   ( Send )           the big button is hold-to-talk, and so are the two lines of text
-//                                                above it; Undo and Send act on the dictation just typed and are
-//                                                dimmed when there is none
+//                                                above it; Undo and Send act on what was typed since the last Send
+//                                                (Undo a dictation at a time, newest first) and are dimmed when
+//                                                there is none
 //                (   gear   )                    Settings (Wi-Fi, with the settings page's address and PIN, is its
 //                                                first row)
 //
