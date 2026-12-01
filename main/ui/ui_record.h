@@ -28,8 +28,8 @@
 #define RC_SMALL_DX 82.5f  // the small buttons: this far left and right of the middle
 #define RC_RING_HW 4.0f
 #define RC_WARN_MS 15000   // the ring turns amber this long before the recording's cap
-#define C_NOT_READY 0x4A4458     // the big button when a press would be refused
-#define C_ON_NOT_READY 0xA79EB8
+#define C_NOT_READY 0x23453A     // the big button when a press would be refused
+#define C_ON_NOT_READY 0x7FA898
 
 static Press rc_grp[3], rc_center, rc_small[2];
 static int rc_armed = -1, rc_last = 1, rc_small_armed = -1;

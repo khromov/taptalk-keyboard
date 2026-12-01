@@ -48,29 +48,32 @@ static const char *TAG = "ui";
 #define CY HALO_CY
 #define DP 2.0f  // 1 Wear OS dp ≈ 2 pixels of this screen
 
-// ---------- Colours: the Wear OS dark scheme of HaloWatch, and its player's lavender ----------
+// ---------- Colours: HaloWatch's Wear OS dark scheme, in emerald green ----------
+// One hue (emerald, ~160°) where HaloWatch's player has its lavender: brightest for the big button, a step
+// deeper for the side buttons, near-black for what is drawn on them. Recording is red and warnings
+// amber whatever the base colour
 #define TEXT 0xFFF8EE           // warm white
 #define DIM 0x9E9E9E            // secondary text
 #define CARD_HI 0x2E3034        // cards and pills (surfaceContainerHigh)
-#define C_PRIMARY 0xE9DDFF      // the big button
-#define C_PRIMARY_DIM 0xD0BCFF  // the side buttons
-#define C_ON_PRIMARY 0x210F48   // icons on them
-#define C_RING 0xF0EFFF         // the ring: filled
-#define C_RING_TRACK 0x272430   // the ring: the rest
-#define C_ON_SURFACE 0xF6EDFF   // the main screen's text
-#define C_SMALL 0x3B393D        // the small buttons
-#define C_ACCENT 0xD0BCFF       // sliders, switches, check marks, the PIN
-#define C_ON_ACCENT 0x381E72
+#define C_PRIMARY 0x34D399      // the big button
+#define C_PRIMARY_DIM 0x10B981  // the side buttons
+#define C_ON_PRIMARY 0x022C22   // icons on them
+#define C_RING 0x6EE7B7         // the ring: filled
+#define C_RING_TRACK 0x0D2B22   // the ring: the rest
+#define C_ON_SURFACE 0xECFDF5   // the main screen's text
+#define C_SMALL 0x373C39        // the small buttons
+#define C_ACCENT 0x34D399       // sliders, switches, check marks, the PIN
+#define C_ON_ACCENT 0x064E3B
 #define C_TRACK 0x45474D        // an empty bar; a pressed "−" / "+"
 #define C_OUTLINE 0x8E9099
 #define C_ON_DISC 0x1B1B1F      // an icon on a card's coloured disc
 #define C_REC 0xFF5449          // recording
 #define C_ON_REC 0x410002
 #define C_WARN 0xFFB95C         // errors; the last seconds of a recording
-#define C_OFF 0x2B2930          // a button that would do nothing now
-#define C_ON_OFF 0x6C6874
-#define C_BUSY 0x6F6787         // the big button while a dictation is being transcribed or typed
-#define C_ICON_OFF 0x49454F     // a status icon: not connected
+#define C_OFF 0x262B28          // a button that would do nothing now
+#define C_ON_OFF 0x66706A
+#define C_BUSY 0x1F6B54         // the big button while a dictation is being transcribed or typed
+#define C_ICON_OFF 0x434A46     // a status icon: not connected
 #define C_PAIRING 0x8AB4F8      // the Bluetooth icon while pairing is open
 
 static HaloSpringK K_PRESS, K_RELEASE, K_GROUP_PRESS, K_M3_FAST, K_M3_DEFAULT, K_M3X_FAST, K_POWER, K_LEVEL;
