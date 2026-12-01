@@ -153,7 +153,12 @@ class Compiler:
             else:
                 ui(f"voice {int(_num(args[0], name))}")
         elif name == "clip":
-            ui("clip " + ("auto" if not args or args[0] == "auto" else str(int(_num(args[0], name)))))
+            if args and args[0] == "from":  # counts like auto, starting at that many ms
+                if len(args) != 2:
+                    raise SceneError("clip auto | MS | from MS")
+                ui(f"clip from {int(_num(args[1], name))}")
+            else:
+                ui("clip " + ("auto" if not args or args[0] == "auto" else str(int(_num(args[0], name)))))
         elif name in ("error", "status"):
             ui(name if text in ("", "off") else f"{name} {text}")
         elif name in ("ssid", "ip", "pin"):

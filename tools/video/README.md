@@ -162,7 +162,7 @@ States and the world (each is a `ui` override; they can also be used at any time
 | `battery N [charging]` / `battery off` | the battery icon and the About page; off: no battery |
 | `level N` / `level off` | the microphone, 0–100 (only visible while listening) |
 | `voice on\|off\|SEED` | a speech-like level: syllables at ~5/s in words and phrases with pauses; each seed is a different "sentence" |
-| `clip auto\|MS` | the recording's length (timer and ring); auto counts from when the state turned to listening |
+| `clip auto\|MS\|from MS` | the recording's length (timer and ring); auto counts from when the state turned to listening; `from MS` counts the same way but starts at MS, as if the recording were already that far along |
 | `ssid TEXT`, `ip TEXT`, `pin TEXT` | what the Wi-Fi pages show |
 | `setup on\|back\|off` | the setup screen (back: with its Back button) |
 | `hotspot SSID PASSWORD` | the setup screen's network and QR code (world line or any time) |

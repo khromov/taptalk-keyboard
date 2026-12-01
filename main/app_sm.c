@@ -267,8 +267,8 @@ static void run_actions(uint32_t actions)
         beeper_play(BEEP_ERROR);
         /* Prefer the real reason over a generic one. */
         show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Wi-Fi"
-                   : stt_error()[0] != '\0'      ? stt_error()
-                                                 : "Error - wait, or open Wi-Fi");
+                 : stt_error()[0] != '\0'      ? stt_error()
+                                               : "Error - wait, or open Wi-Fi");
     }
 }
 

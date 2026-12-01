@@ -11,6 +11,8 @@
 //   ui host 0..2       where typing goes: none, USB, Bluetooth          ui usb 0|1       USB power
 //   ui level N         the microphone, 0..100       ui voice SEED|off   a voice in it: syllables, words, pauses
 //   ui clip MS|auto    the recording's length (auto — counted from when the state turned to listening)
+//   ui clip from MS    counted like auto, but starting at MS: a recording already that far along, for a take too
+//                      short to show the ring filling (it fills over the two minutes a recording may last)
 //   ui error [TEXT]    an error line (no text — none)    ui status [TEXT]   a remark under "Ready" (no text — none)
 //   ui ssid TEXT       ui ip TEXT       ui pin TEXT        the network, the settings page's address and its PIN
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
@@ -96,6 +98,7 @@ static struct {
   // The overrides (−1 — none), written by the command, applied by the frame task every frame
   volatile int state = -1, setup = -1, pending = -1, wifi = -1, ble = -1, bonded = -1, host = -1, usb = -1, level = -1;
   volatile int clip = -1;   // −2 — auto
+  volatile int clip_from = 0;  // auto: where the count starts, ms (`ui clip from`)
   volatile int batt = -2;   // −2 — the real battery, −1 — none, 0..100 — that much
   volatile bool batt_charging = false, dim = false;
   volatile uint32_t voice = 0;  // the voice's seed (0 — none)
@@ -468,7 +471,14 @@ static void dbg_command(const char *a) {
   } else if (!strcmp(key, "voice")) {
     dbg.voice = off || !strcmp(rest, "0") ? 0 : v > 0 ? v : 1;  // on — seed 1
   } else if (!strcmp(key, "clip")) {
-    dbg.clip = !strcmp(rest, "auto") ? -2 : off ? -1 : v;
+    int from = 0;
+    if (sscanf(rest, "from %d", &from) == 1) {  // counted like auto, from there
+      dbg.clip_from = from > 0 ? from : 0;
+      dbg.clip = -2;
+    } else {
+      dbg.clip_from = 0;
+      dbg.clip = !strcmp(rest, "auto") ? -2 : off ? -1 : v;
+    }
   } else if (!strcmp(key, "batt")) {
     dbg.batt = !strncmp(rest, "real", 4) || v < 0 ? -2 : off ? -1 : v > 100 ? 100 : v;
     dbg.batt_charging = strstr(rest, "charging") != nullptr;
@@ -491,6 +501,7 @@ static void dbg_command(const char *a) {
     for (volatile bool *p : {&dbg.has_error, &dbg.has_status, &dbg.has_ssid, &dbg.has_ip, &dbg.has_pin}) *p = false;
     dbg.batt = -2;
     dbg.voice = 0;
+    dbg.clip_from = 0;
   } else if (!strcmp(key, "demo")) {
     dbg.want_demo = v != 0;
     LOG("ui: demo %s from the next frame\n", v ? "on" : "off");
@@ -612,7 +623,7 @@ static void dbg_apply() {
   if (rec && !dbg.was_rec) dbg.rec_us = halo_us();
   dbg.was_rec = rec;
   if (dbg.clip >= 0) M.clip_ms = dbg.clip;
-  else if (dbg.clip == -2 || demo) M.clip_ms = rec ? (uint32_t)(halo_us() - dbg.rec_us) / 1000 : 0;
+  else if (dbg.clip == -2 || demo) M.clip_ms = rec ? dbg.clip_from + (uint32_t)(halo_us() - dbg.rec_us) / 1000 : 0;
 
   // The microphone: the voice, a level, or (outside demo mode) the real one — read once, for the whole frame
   const uint32_t seed = dbg.voice;
