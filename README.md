@@ -125,7 +125,9 @@ own preferences and any Bluetooth pairings.
   the first is not connected (that button is unavailable while it is). The
   Bluetooth icon next to USB is blue while pairing is open and green while a
   paired computer is connected. **Forget computer** (tap it twice) deletes
-  every pairing.
+  every pairing. Bluetooth is on by default, and while nothing is paired
+  anyone nearby can pair: switch it off if you only type over USB, or pair
+  your own computer first ([security notes](docs/security.md#bluetooth)).
 - **Settings on the device:** the gear button opens Settings — Wi-Fi,
   Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
   how soon the screen dims, rotation), Sound (the tones' volume, or silent) and

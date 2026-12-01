@@ -276,9 +276,13 @@ in.
 
 **A crash loop does not wedge the board.** Halo counts crash resets in RTC
 memory, and clears the count once the board has run for five seconds. After
-two in a row it starts once without the display, the touch screen or the I²C
-bus (so without the microphone and the tones too), and the log names the
-start-up stage that crashed; the start after that is a normal one again
+two in a row it starts once without the display and the touch screen, and the
+log names the start-up stage that crashed. The firmware then makes the I²C bus
+itself (`board_i2c_create`), so the power chip, the microphone, the tones, the
+BOOT button and the radios still work: BOOT still dictates, with no screen.
+The PWR key is read by Halo's touch task, so it does nothing in that start
+(holding it still powers the board off: that is the chip's own). The start
+after that is a normal one again
 (`0003-safe-mode-one-start.patch`: `tools/flash.sh` restarts the board with a
 watchdog reset, which Halo counts as a crash, so without it a fixed firmware
 would keep starting in safe mode until the power was cut).

@@ -123,6 +123,29 @@ computer** on the same screen (tap it twice) deletes every pairing; so does
 erasing the device. The switch on that screen turns Bluetooth off altogether:
 the board stops advertising, drops the connection and types over USB.
 
+**Bluetooth is on by default, and a device with nothing paired can be paired
+by anyone in radio range.** Pairing is "Just Works": the board has no way to
+ask for a confirmation, so the window above is the only gate, and while
+nothing is paired the window does not close. That is the state of a new
+device, and of one that has just been erased. Whoever pairs first becomes the
+keyboard's host: from then on every dictation is typed into their computer,
+over Bluetooth and nowhere else, even with a USB cable plugged into yours. The
+same holds for a device updated from firmware that preferred USB: if it has a
+pairing, it now types over Bluetooth.
+
+This is a known, accepted trade-off: Bluetooth works out of the box, with no
+switch to find first. What it asks of you:
+
+- **If you type over USB only, switch Bluetooth off** (Settings → Bluetooth).
+  Nothing can pair with it then.
+- **If you use Bluetooth, pair your own computer straight away** after setup
+  or an erase. Once it is paired the window shuts.
+- **Check what is paired if typing goes missing.** The Bluetooth screen says
+  "Connected" or "Not connected" when a computer is paired, and the main
+  screen says where typing goes ("USB keyboard" / "Bluetooth keyboard"). A
+  pairing you did not make is removed with **Forget computer**; then pair
+  again, or switch Bluetooth off.
+
 ## What is not logged
 
 The API key is never written to the log. `config_mask_key()` renders it as
@@ -148,6 +171,7 @@ both the Wi-Fi password and the key in plaintext.
 |---|---|
 | On your Wi-Fi network | Sees a page asking for the PIN, and nothing else. Without the PIN from the device's screen, cannot read the settings (network name, endpoint, model, layout) or change anything, and gets five guesses per visit to the device. Cannot read the key or the Wi-Fi password even with the PIN: the page never sends them. Can see what a save sends, PIN included, since the page is plain HTTP. |
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
+| In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Holding the device, flash encryption enabled | Does not have the key. Not implemented; see above. |
 
