@@ -44,7 +44,7 @@ export const CHAPTERS: Chapter[] = [
 	},
 	{
 		id: 'talk',
-		headline: 'Hold to talk.',
+		headline: 'Hold\nto talk.',
 		body: 'Press the big button, or the one on the side, and just say it.',
 		screen: 'talk',
 		bootKey: true

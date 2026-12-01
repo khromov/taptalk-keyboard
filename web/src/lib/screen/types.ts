@@ -25,9 +25,16 @@ export interface ScreenPlayer {
 	/**
 	 * Named moments in each scene, in seconds from its start, for the computer card:
 	 * type: { typing, typed } · send: { send } · undo: { undo } · usb: { plugged } · pair: { connected }
+	 * and for the stage: boot: { ready } (the screen says Ready) · talk: { press, release } (the big button goes
+	 * down; release is the scene's end, where it rests on Listening with the finger still down).
+	 * Empty until `ready`. With reduced motion `time` is the scene's resting moment, past all of its marks.
 	 */
 	readonly marks: Partial<Record<ScreenScene, Record<string, number>>>;
-	/** One still per scene (its resting frame), as an image URL, for places that show the screen in 2D. */
+	/**
+	 * One still per scene (its resting frame, 368 × 448), as an image URL, for places that show the screen in 2D.
+	 * The same URLs, and the setup screen at 736 × 896 (SETUP_STILL_2X), come from '#lib/screen/frames.ts' without a
+	 * player, so prerendered markup can use them.
+	 */
 	still(scene: ScreenScene): string;
 	dispose(): void;
 }

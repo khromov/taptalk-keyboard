@@ -24,6 +24,8 @@
 	--gutter: clamp(20px, 5vw, 72px);
 	--maxw: 1280px;
 	--radius: 12px;
+	--header-h: 64px;
+	--hairline: 1px solid var(--rule);
 
 	/* Motion */
 	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
