@@ -32,15 +32,21 @@ static volatile hid_op_t s_op;
 static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND strikes */
 static int s_undo_chars;               /* the Backspaces OP_UNDO strikes */
 
-/* What the last OP_TYPE put on screen, and where: written by the typing task
- * before it posts EV_TYPE_DONE, read by the state machine after it. */
+/* What the last OP_TYPE put on screen, and over which link: written by the
+ * typing task before it posts EV_TYPE_DONE, read by the state machine after
+ * it. */
 static int s_last_typed_units;
+static hid_link_t s_last_typed_link; /* where the text Send and Undo act on landed */
 
-/* Which host an operation goes to. Chosen once at the start of each operation
- * (hid_kbd_host()) and held to the end, so a dictation never straddles two
- * machines. */
+/* Which host an operation goes to, and over which link (hid_kbd_link()).
+ * Chosen once at the start of each operation and held to the end, so a
+ * dictation never straddles two machines. */
 static hid_host_t s_host;
-static hid_host_t s_last_typed_host; /* where the text Send and Undo act on landed */
+static hid_link_t s_link;
+
+/* Enumerations by a USB host since boot, counted by TinyUSB's task: what
+ * makes the cable moved to another computer a new link. */
+static volatile uint32_t s_usb_mounts;
 
 #define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
 /* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
@@ -69,6 +75,17 @@ static void type_task(void *arg);
 /* ------------------------------------------------------------ descriptors */
 
 static const uint8_t s_hid_report_desc[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_RID_KBD))};
+
+/* SET_CONFIGURATION from a host: a new link, even if tud_mounted() never
+ * looked false in between (a KVM switching, or a cable moved faster than
+ * anyone polls). */
+static void usb_event(tinyusb_event_t *event, void *arg)
+{
+    (void)arg;
+    if (event->id == TINYUSB_EVENT_ATTACHED) {
+        s_usb_mounts++;
+    }
+}
 
 enum { ITF_NUM_CDC = 0, ITF_NUM_CDC_DATA, ITF_NUM_HID, ITF_NUM_TOTAL };
 
@@ -184,6 +201,7 @@ esp_err_t hid_kbd_start(void)
                 .string_count      = sizeof(s_str_desc) / sizeof(s_str_desc[0]),
                 .full_speed_config = s_cfg_desc,
             },
+        .event_cb = usb_event,
     };
     ESP_RETURN_ON_ERROR(tinyusb_driver_install(&cfg), TAG, "tinyusb install");
 
@@ -244,6 +262,19 @@ hid_host_t hid_kbd_host(void)
     }
     return usb_up() ? HID_HOST_USB : HID_HOST_NONE;
 }
+
+static hid_link_t link_of(hid_host_t h)
+{
+    switch (h) {
+    case HID_HOST_USB: return (hid_link_t)(s_usb_mounts << 2) | HID_HOST_USB;
+    case HID_HOST_BLE: return (hid_link_t)(ble_kbd_connections() << 2) | HID_HOST_BLE;
+    default:           return HID_LINK_NONE;
+    }
+}
+
+static hid_host_t host_of(hid_link_t l) { return (hid_host_t)(l & 3u); }
+
+hid_link_t hid_kbd_link(void) { return link_of(hid_kbd_host()); }
 
 void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
 void hid_kbd_set_usb_power(bool present) { s_usb_power = present; }
@@ -322,13 +353,17 @@ static void type_out(const char *s)
     /* Lets you dictate several phrases without them running together. Never
      * Enter: that would submit whatever form the cursor is sitting in -- Send
      * is the deliberate way to do that now. The space is part of what was
-     * typed, so Undo must delete it too. */
-    (void)emit(' ', &skipped);
+     * typed, so Undo must delete it too; and if it did not go out, whether it
+     * landed is unknown, so this is typing cut short like any other. */
+    if (!emit(' ', &skipped)) {
+        app_sm_post(EV_TYPE_ABORT);
+        return;
+    }
     units++;
 #endif
 
     s_last_typed_units = (int)units;
-    s_last_typed_host  = s_host;
+    s_last_typed_link  = s_link;
 
     if (skipped > 0) {
         ESP_LOGW(TAG, "%u characters could not be typed on the %s layout", (unsigned)skipped,
@@ -381,9 +416,12 @@ static void type_task(void *arg)
 {
     (void)arg;
     for (;;) {
+        /* s_abort is cleared by whoever starts the operation, before the
+         * notify, and not here: an abort that lands between the two belongs
+         * to this operation. */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        s_abort = false;
-        s_host  = hid_kbd_host();
+        s_host = hid_kbd_host();
+        s_link = link_of(s_host);
 
         if (s_host == HID_HOST_NONE) {
 #if !CONFIG_TAPTALK_ENABLE_HID
@@ -404,9 +442,9 @@ static void type_task(void *arg)
          * last dictation went to a different one, Enter or a run of
          * backspaces here would land somewhere the user never dictated into.
          * Do nothing instead. */
-        if ((s_op == OP_SEND || s_op == OP_UNDO) && s_host != s_last_typed_host) {
-            ESP_LOGW(TAG, "last dictation went over %s, now on %s; ignoring %s",
-                     host_name(s_last_typed_host), host_name(s_host),
+        if ((s_op == OP_SEND || s_op == OP_UNDO) && s_link != s_last_typed_link) {
+            ESP_LOGW(TAG, "last dictation went over another link (%s, now %s); ignoring %s",
+                     host_name(host_of(s_last_typed_link)), host_name(s_host),
                      s_op == OP_SEND ? "Send" : "Undo");
             app_sm_post(EV_TYPE_DONE);
             continue;
@@ -454,6 +492,9 @@ esp_err_t hid_kbd_type(const char *utf8)
         }
     }
     snprintf(s_text, TYPE_CAP, "%s", utf8);
+    /* Zero now, not when the typing task gets to it: a late EV_TYPE_DONE from
+     * an operation aborted before this one must not read the last count. */
+    s_last_typed_units = 0;
     s_op    = OP_TYPE;
     s_abort = false;
     xTaskNotifyGive(s_task);
@@ -473,10 +514,10 @@ esp_err_t hid_kbd_send(uint8_t mod, uint8_t key)
     return ESP_OK;
 }
 
-int hid_kbd_last_typed(hid_host_t *host)
+int hid_kbd_last_typed(hid_link_t *link)
 {
-    if (host != NULL) {
-        *host = s_last_typed_host;
+    if (link != NULL) {
+        *link = s_last_typed_link;
     }
     return s_last_typed_units;
 }

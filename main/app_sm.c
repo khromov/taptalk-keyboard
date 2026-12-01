@@ -36,14 +36,14 @@ static app_config_t s_cfg;
  * at the moment it is asked. Written only by the sm task. */
 static bool s_wifi_up, s_time_ok, s_usb;
 
-/* The dictations typed since the last Send, newest on top, and the host they
- * were all typed into. Each Undo takes one back; Send takes them all. Anything
- * that leaves the screen not matching it -- typing, a Send or an Undo cut
- * short, or typing now going to another host -- forgets them all, so an Undo
- * never backspaces over text it did not type. Non-empty is what lights the
- * Send and Undo buttons. Written only by the sm task. */
+/* The dictations typed since the last Send, newest on top, and the link they
+ * were all typed over (hid_kbd_link()). Each Undo takes one back; Send takes
+ * them all. Anything that leaves the screen not matching it -- typing, a Send
+ * or an Undo cut short, or typing now going over another link -- forgets them
+ * all, so an Undo never backspaces over text it did not type. Non-empty is
+ * what lights the Send and Undo buttons. Written only by the sm task. */
 static undo_stack_t s_undo;
-static hid_host_t s_undo_host = HID_HOST_NONE;
+static hid_link_t s_undo_link = HID_LINK_NONE;
 
 /* A LAN settings save that arrived mid-dictation, held until the machine is
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
@@ -103,6 +103,21 @@ static void apply_config(void)
 static int deferred_rank(app_event_t ev)
 {
     return ev == EV_ENTER_SETUP ? 3 : ev == EV_NET_CHANGED ? 2 : ev == EV_SETTINGS_CHANGED ? 1 : 0;
+}
+
+/* Send and Undo act on what was typed over one link to one computer. Once
+ * typing would go anywhere else -- another host, the same one connected
+ * again, or nowhere -- they have nothing to act on: Undo would backspace over
+ * text it did not type. Checked on every event as well as on the idle tick,
+ * so that a Send or Undo is never judged against a link that has gone. */
+static void forget_if_link_changed(void)
+{
+    if (undo_depth(&s_undo) > 0 && hid_kbd_link() != s_undo_link) {
+        ESP_LOGI(TAG, "the host changed; %d dictation(s) can no longer be sent or undone",
+                 undo_depth(&s_undo));
+        undo_clear(&s_undo);
+        ui_set_pending(false);
+    }
 }
 
 app_state_t app_sm_state(void) { return s_state; }
@@ -331,15 +346,7 @@ static void sm_task(void *arg)
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
-            /* Send and Undo act on what was typed into one particular host. If
-             * that host has gone, or typing now goes somewhere else, they have
-             * nothing to act on: Undo would backspace over someone else's text. */
-            if (undo_depth(&s_undo) > 0 && hid_kbd_host() != s_undo_host) {
-                ESP_LOGI(TAG, "the host changed; %d dictation(s) can no longer be sent or undone",
-                         undo_depth(&s_undo));
-                undo_clear(&s_undo);
-                ui_set_pending(false);
-            }
+            forget_if_link_changed();
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
@@ -385,6 +392,7 @@ static void sm_task(void *arg)
         if (ev == EV_USB_MOUNT) s_usb = true;
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
+        forget_if_link_changed(); /* before the guards: has_pending is about the link of now */
         const sm_guards_t g = current_guards();
         const sm_out_t out  = sm_step(s_state, ev, &g);
 
@@ -405,13 +413,16 @@ static void sm_task(void *arg)
          * run_actions, as they are issued.) */
         const bool keying = prev == ST_TYPING || prev == ST_SENDING;
         if (ev == EV_TYPE_DONE && prev == ST_TYPING) {
-            hid_host_t where;
+            hid_link_t where;
             const int chars = hid_kbd_last_typed(&where);
-            if (chars > 0 && where != s_undo_host) {
-                undo_clear(&s_undo); /* typed somewhere new: the old ones are not here */
-                s_undo_host = where;
+            if (chars > 0 && where != s_undo_link) {
+                undo_clear(&s_undo); /* typed over a new link: the old ones are not there */
+                s_undo_link = where;
             }
             undo_push(&s_undo, chars);
+            /* And if the link went while this one was typing, this one is not
+             * where typing goes now either. */
+            forget_if_link_changed();
         } else if (keying && out.next != prev && ev != EV_TYPE_DONE) {
             if (undo_depth(&s_undo) > 0) {
                 ESP_LOGI(TAG, "keying cut short; %d dictation(s) can no longer be undone",

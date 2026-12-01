@@ -3,10 +3,12 @@
  * pops one and backspaces that many, so a run of Undos peels the dictations
  * off one at a time, newest first.
  *
- * Bounded: a push onto a full stack drops the oldest entry, whose text then
- * stays on screen for good. Nobody dictates UNDO_DEPTH phrases without sending
- * one, and the alternative, refusing the push, would make the NEWEST
- * dictation the one that cannot be undone.
+ * Bounded: a push onto a full stack merges the two oldest entries into one,
+ * so the last Undo takes those back together. Nothing typed ever drops out of
+ * the count, so Send, which is lit while the stack is non-empty, never goes
+ * dark over dictations still waiting to be sent. (Dropping the oldest would
+ * do just that; refusing the push would make the NEWEST dictation the one
+ * that cannot be undone.)
  *
  * Pure, so that test/host can check it; app_sm.c decides when to push, pop and
  * clear. */
@@ -17,7 +19,7 @@
 #define UNDO_DEPTH 32
 
 typedef struct {
-    int chars[UNDO_DEPTH]; /* [0] the oldest, [n - 1] the newest */
+    int chars[UNDO_DEPTH]; /* [0] the oldest (perhaps several merged), [n - 1] the newest */
     uint8_t n;
 } undo_stack_t;
 

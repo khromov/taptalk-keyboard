@@ -38,19 +38,28 @@ TEST_MAIN("undo", {
     CHECK_EQ_INT(undo_depth(&u), 0);
     CHECK_EQ_INT(undo_pop(&u), 0);
 
-    /* --- full: the oldest drops off the bottom, the newest are all kept --- */
+    /* --- full: the oldest merge, so every character stays accounted for --- */
+    int total = 0;
     for (int i = 1; i <= UNDO_DEPTH; i++) {
         undo_push(&u, i);
+        total += i;
     }
     CHECK_EQ_INT(undo_depth(&u), UNDO_DEPTH);
-    undo_push(&u, 100);
-    undo_push(&u, 101);
+    undo_push(&u, 100); /* 1 and 2 become one entry of 3 */
+    undo_push(&u, 101); /* and then that and 3, one of 6 */
+    total += 100 + 101;
     CHECK_EQ_INT(undo_depth(&u), UNDO_DEPTH);
     CHECK_EQ_INT(undo_pop(&u), 101);
     CHECK_EQ_INT(undo_pop(&u), 100);
-    for (int i = UNDO_DEPTH; i >= 3; i--) { /* 1 and 2 were dropped */
+    int popped = 201;
+    for (int i = UNDO_DEPTH; i >= 4; i--) {
         CHECK_EQ_INT(undo_pop(&u), i);
+        popped += i;
     }
+    CHECK_EQ_INT(undo_depth(&u), 1);
+    CHECK_EQ_INT(undo_pop(&u), 1 + 2 + 3);
+    popped += 6;
+    CHECK_EQ_INT(popped, total); /* Undo, all the way down, takes back exactly what was typed */
     CHECK_EQ_INT(undo_depth(&u), 0);
     CHECK_EQ_INT(undo_pop(&u), 0);
 });

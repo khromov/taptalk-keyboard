@@ -52,6 +52,12 @@ bool ble_kbd_enabled(void);
 /* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);
 
+/* How many connections have been made since boot. A link that dropped and was
+ * made again, by the same host or another, reads as a new number, however
+ * briefly it was down: the way to tell "still the link that text was typed
+ * over" from "connected again". Safe from any task. */
+uint32_t ble_kbd_connections(void);
+
 ble_kbd_status_t ble_kbd_status(void);
 
 /* At least one host is paired (a bond is stored). */

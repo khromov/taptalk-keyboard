@@ -8,7 +8,8 @@ void undo_push(undo_stack_t *u, int chars)
         return;
     }
     if (u->n == UNDO_DEPTH) {
-        memmove(&u->chars[0], &u->chars[1], (UNDO_DEPTH - 1) * sizeof(u->chars[0]));
+        u->chars[0] += u->chars[1];
+        memmove(&u->chars[1], &u->chars[2], (UNDO_DEPTH - 2) * sizeof(u->chars[0]));
         u->n--;
     }
     u->chars[u->n++] = chars;
