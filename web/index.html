@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TapTalk Keyboard — speak, and it types</title>
+<title>VocaKey — speak, and it types</title>
 <meta name="description" content="A hold-to-talk keyboard for the Waveshare ESP32-S3-Touch-AMOLED-1.8. Speak, and the transcript is typed into your computer over USB or Bluetooth, using any OpenAI-compatible transcription endpoint. No driver or companion app.">
-<meta property="og:title" content="TapTalk Keyboard">
+<meta property="og:title" content="VocaKey">
 <meta property="og:description" content="Hold the button. Speak. Let go. It types into your computer as an ordinary USB or Bluetooth keyboard, with OpenAI or your own compatible endpoint.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙️</text></svg>">
 <style>
@@ -336,7 +336,7 @@
     <div class="glass">
       <video class="screen" muted autoplay loop playsinline preload="auto"
              width="736" height="896" poster="media/hero-poster.jpg"
-             aria-label="The TapTalk screen. A finger holds the big green microphone button: it turns into a red wave that moves with the voice and reads Listening, with a timer. On release it reads Transcribing, then Typing, with an arc going round the ring. Once the words are typed, the Undo and Send buttons either side light up; Send is tapped, and the screen reads Ready again.">
+             aria-label="The VocaKey screen. A finger holds the big green microphone button: it turns into a red wave that moves with the voice and reads Listening, with a timer. On release it reads Transcribing, then Typing, with an arc going round the ring. Once the words are typed, the Undo and Send buttons either side light up; Send is tapped, and the screen reads Ready again.">
         <source src="media/hero.webm" type="video/webm" media="(prefers-reduced-motion: no-preference)">
         <source src="media/hero.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
       </video>
@@ -395,7 +395,7 @@
         <svg class="ic danger" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <span><b>Your endpoint and API key are stored unencrypted.</b> Anyone with
         the board and a cable can read them, so use a limited key.
-        <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/security.md">Here's why</a>.</span>
+        <a href="https://github.com/khromov/vocakey/blob/main/docs/security.md">Here's why</a>.</span>
       </li>
     </ul>
   </div>
@@ -405,7 +405,7 @@
   <h2>Setting it up</h2>
   <ol class="steps">
     <li><span>Flash it with the button above.</span></li>
-    <li><span>On first boot it starts a Wi-Fi hotspot, <code>TapTalk-XXXX</code>,
+    <li><span>On first boot it starts a Wi-Fi hotspot, <code>VocaKey-XXXX</code>,
       and shows a QR code. Scan it with your phone.</span></li>
     <li><span>Fill in the page that opens: Wi-Fi, transcription endpoint and
       model, your computer's keyboard layout, and an API key if needed.</span></li>
@@ -449,7 +449,7 @@
   <div class="cards two">
     <div class="card">
       <h3>Your computer</h3>
-      <p>USB out of the box. Pair "TapTalk Keyboard" over Bluetooth once and it
+      <p>USB out of the box. Pair "VocaKey Keyboard" over Bluetooth once and it
       reconnects by itself; from then on it types over Bluetooth, with or
       without a USB cable in. A switch in the device's Bluetooth settings goes
       back to USB.</p>
@@ -463,7 +463,7 @@
       <h3>A transcription service</h3>
       <p>Any OpenAI-compatible transcription endpoint. OpenAI is the default, and
       a server on your own network works too, without a key.</p>
-      <p class="fine"><a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Endpoint details</a></p>
+      <p class="fine"><a href="https://github.com/khromov/vocakey/blob/main/docs/custom-endpoints.md">Endpoint details</a></p>
     </div>
   </div>
 </section>
@@ -483,10 +483,10 @@
 
 <footer>
   <nav aria-label="Project links">
-    <a href="https://github.com/khromov/taptalk-keyboard">Source</a>
-    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/hardware.md">Hardware notes</a>
-    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/security.md">Security</a>
-    <a href="https://github.com/khromov/taptalk-keyboard/blob/main/docs/custom-endpoints.md">Custom endpoints</a>
+    <a href="https://github.com/khromov/vocakey">Source</a>
+    <a href="https://github.com/khromov/vocakey/blob/main/docs/hardware.md">Hardware notes</a>
+    <a href="https://github.com/khromov/vocakey/blob/main/docs/security.md">Security</a>
+    <a href="https://github.com/khromov/vocakey/blob/main/docs/custom-endpoints.md">Custom endpoints</a>
   </nav>
   <p>Forked from <a href="https://github.com/jrfferreira/taptalk-keyboard">jrfferreira/taptalk-keyboard</a>,
   the original TapTalk Keyboard by João Ferreira. Built for the Waveshare

@@ -38,7 +38,7 @@ if rev=$(git -C "${REPO_ROOT}" rev-parse --short=7 HEAD 2>/dev/null); then
   if [ -n "$(git -C "${REPO_ROOT}" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     rev="${rev}-dirty"
   fi
-  GIT_REV=("-DTAPTALK_GIT_REV=${rev}")
+  GIT_REV=("-DVOCAKEY_GIT_REV=${rev}")
 fi
 
 # ${a[@]+...}: an empty array is an error under `set -u` in macOS's bash 3.2.

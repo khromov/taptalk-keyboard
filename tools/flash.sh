@@ -23,7 +23,7 @@ command -v esptool.py >/dev/null 2>&1 || python3 -m esptool version >/dev/null 2
 }
 ESPTOOL=$(command -v esptool.py >/dev/null 2>&1 && echo "esptool.py" || echo "python3 -m esptool")
 
-for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin taptalk-keyboard.bin; do
+for f in bootloader/bootloader.bin partition_table/partition-table.bin ota_data_initial.bin vocakey.bin; do
   [ -f "${BUILD}/${f}" ] || { echo "error: ${BUILD}/${f} missing. Run tools/idf.sh build first." >&2; exit 1; }
 done
 
@@ -43,7 +43,7 @@ ${ESPTOOL} --chip esp32s3 --port "${PORT}" --baud 921600 \
   0x0     "${BUILD}/bootloader/bootloader.bin" \
   0x8000  "${BUILD}/partition_table/partition-table.bin" \
   0xf000  "${BUILD}/ota_data_initial.bin" \
-  0x20000 "${BUILD}/taptalk-keyboard.bin"
+  0x20000 "${BUILD}/vocakey.bin"
 
 echo
 echo "flashed. monitor with:  python3 -m esp_idf_monitor --port ${PORT}"

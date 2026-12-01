@@ -1,15 +1,18 @@
-# TapTalk Keyboard
+# VocaKey
 
-**Hold a button. Speak. Let go.** TapTalk turns the final transcript into
+**Hold a button. Speak. Let go.** VocaKey turns the final transcript into
 keystrokes, over USB or Bluetooth. To the connected host, it is simply a
 standard keyboard.
 
-[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/media/taptalk-showcase.jpg)](web/media/taptalk-showcase.mp4)
+*Formerly TapTalk Keyboard, forked from
+[jrfferreira/taptalk-keyboard](https://github.com/jrfferreira/taptalk-keyboard).*
+
+[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/media/vocakey-showcase.jpg)](web/media/vocakey-showcase.mp4)
 
 *30 seconds, no sound. The device's screen is the real firmware, recorded frame
 by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
 
-### [→ Install it from your browser](https://khromov.github.io/taptalk-keyboard/)
+### [→ Install it from your browser](https://khromov.github.io/vocakey/)
 
 No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a
 minute. After setup, there is no driver, desktop app, browser tab, or companion
@@ -58,7 +61,7 @@ backspaces.
 
 ## Your transcription, your choice
 
-TapTalk is not tied to an account or a hosted service. Its setup screen accepts
+VocaKey is not tied to an account or a hosted service. Its setup screen accepts
 any OpenAI-compatible `POST /v1/audio/transcriptions` endpoint, model name, an
 optional language, and an optional bearer key.
 
@@ -76,14 +79,14 @@ format and local-network security guidance.
 No credentials are compiled in. On first boot the device has no stored SSID, so
 it raises its own Wi-Fi network and shows a QR code.
 
-1. Scan the QR code, or join `TapTalk-XXXX` with the eight-digit password on
+1. Scan the QR code, or join `VocaKey-XXXX` with the eight-digit password on
    screen. That password is regenerated from the hardware RNG every boot.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), paste an API key if your service needs one, and choose the
    keyboard layout your computer is set to. The endpoint, model and language
    are under **Service**, set to OpenAI's by default. If the computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
-   section says the device is ready to pair: pair "TapTalk Keyboard" from the
+   section says the device is ready to pair: pair "VocaKey Keyboard" from the
    computer now, or later.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
@@ -130,7 +133,7 @@ they do on the device, rather than on Save.
   or not a USB cable is in (so it works the same on a computer's port, a
   charger, a power bank or its battery). Switched off, or on with nothing
   paired yet, it types over USB. Pair
-  "TapTalk Keyboard" from the computer's Bluetooth settings. A new computer can
+  "VocaKey Keyboard" from the computer's Bluetooth settings. A new computer can
   pair only while nothing is paired yet, in the first three minutes after
   power-on, or for three minutes after **Pair a computer** on the device or on
   its settings page.
@@ -231,7 +234,7 @@ text interactively on screen.
 The display engine comes from a git submodule, so clone with it:
 
 ```sh
-git clone --recurse-submodules https://github.com/khromov/taptalk-keyboard.git
+git clone --recurse-submodules https://github.com/khromov/vocakey.git
 ```
 
 In a clone made without it, run `git submodule update --init` once.

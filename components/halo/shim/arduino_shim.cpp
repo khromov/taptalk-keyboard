@@ -50,14 +50,14 @@ void pinMode(uint8_t pin, uint8_t mode) {
 
 // ---------- Serial over stdio, for bring-up. stdio is text (the VFS turns \n into \r\n), so Halo's binary dumps
 // (shot, trace dump, rec dump) come out mangled: an app defines these two (C linkage) to give Halo a raw channel,
-// e.g. tinyusb_cdcacm_write_queue / tinyusb_cdcacm_read on TapTalk's CDC port ----------
+// e.g. tinyusb_cdcacm_write_queue / tinyusb_cdcacm_read on VocaKey's CDC port ----------
 extern "C" __attribute__((weak)) size_t halo_serial_out(const uint8_t *buf, size_t n) {
   const size_t w = fwrite(buf, 1, n, stdout);
   fflush(stdout);
   return w;
 }
 extern "C" __attribute__((weak)) int halo_serial_in(void) {  // a byte, or -1 if none is waiting; never blocks
-  // Re-asserted every call: the console can be re-targeted at run time (TapTalk moves it to TinyUSB CDC), and a
+  // Re-asserted every call: the console can be re-targeted at run time (VocaKey moves it to TinyUSB CDC), and a
   // blocking read here would hang halo_loop()
   const int fl = fcntl(STDIN_FILENO, F_GETFL);
   if (fl >= 0 && !(fl & O_NONBLOCK)) fcntl(STDIN_FILENO, F_SETFL, fl | O_NONBLOCK);

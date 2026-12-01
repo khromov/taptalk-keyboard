@@ -2,7 +2,7 @@
 """Edit captured takes into the finished videos: the website's header loop and the 16:9 showcase.
 
   compose.py hero        web/media/hero.mp4, hero.webm, hero-poster.jpg — the screen alone, a seamless loop
-  compose.py showcase    web/media/taptalk-showcase.mp4 and taptalk-showcase.jpg (its poster, for README.md)
+  compose.py showcase    web/media/vocakey-showcase.mp4 and vocakey-showcase.jpg (its poster, for README.md)
   compose.py all         both
 
 Options:
@@ -549,7 +549,7 @@ class Showcase:
         cap = lambda head, sub: text_block(  # noqa: E731  above the computer
             [(head, 60, 620, TEXT, 0, 0), (sub, 33, 450, DIM, 0, 12)], COL_W, x, 112)
         self.opening = text_block([
-            ("TAPTALK KEYBOARD", 26, 650, ACCENT, 4, 0),
+            ("VOCAKEY", 26, 650, ACCENT, 4, 0),
             ("A keyboard you talk to", 84, 620, TEXT, 0, 22),
             ("Hold the button and speak. It types the words into your computer.", 38, 450, DIM, 0, 22),
         ], COL_W, x, 0)
@@ -574,7 +574,7 @@ class Showcase:
             self.c_tour.append((a, b, blk))
         self.kick = [(a, b, text_block([(k, 26, 650, ACCENT, 4, 0)], COL_W, x, top - 62)) for a, b, k in kickers]
         self.end = text_block([
-            ("TapTalk Keyboard", 80, 620, TEXT, 0, 0),
+            ("VocaKey", 80, 620, TEXT, 0, 0),
             ("Hold to talk. It types what you said,\nover USB or Bluetooth. No driver, no app.", 38, 450, DIM, 0, 24),
             ("Open-source firmware for the Waveshare\nESP32-S3-Touch-AMOLED-1.8", 28, 500, FAINT, 0, 40),
         ], COL_W, x, 0)
@@ -740,13 +740,13 @@ def showcase(takes, out_dir, jobs, still=None):
         Image.fromarray(s.frame(int(round(still * FPS)))).save(p)
         print(p)
         return
-    path = os.path.join(out_dir, "taptalk-showcase.mp4")
+    path = os.path.join(out_dir, "vocakey-showcase.mp4")
     run_frames(s.frame, s.n, jobs, [encoder(path, (SW, SH), "mp4", crf=20, audio=True)], "showcase")
     # The poster for README.md: the moment the dictation has been typed, with a play button on it
     t = s.t_dict + (s.dict.find("ui pending 1") + 72) / FPS  # (the caret is lit then)
     poster = Image.fromarray(s.frame(int(round(t * FPS)))).convert("RGBA")
     poster.alpha_composite(play_button(poster.size))
-    poster.convert("RGB").save(os.path.join(out_dir, "taptalk-showcase.jpg"), quality=88, optimize=True,
+    poster.convert("RGB").save(os.path.join(out_dir, "vocakey-showcase.jpg"), quality=88, optimize=True,
                                progressive=True)
     print(f"showcase: {s.n} frames ({s.n / FPS:.2f} s)")
 

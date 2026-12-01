@@ -1,4 +1,4 @@
-// ui.cpp — TapTalk's screens, on Halo (components/halo).
+// ui.cpp — VocaKey's screens, on Halo (components/halo).
 //
 // One translation unit, the way the HaloWatch sketch is built: this file holds what every screen shares — the model
 // the other tasks write, the worker that does the slow things, the frame — and includes the screens themselves:
@@ -37,7 +37,7 @@ extern "C" {
 #include "provisioning.h"
 #include "qrcode.h"
 }
-#if !CONFIG_TAPTALK_ENABLE_HID
+#if !CONFIG_VOCAKEY_ENABLE_HID
 #include "driver/usb_serial_jtag_vfs.h"
 #include "hal/usb_serial_jtag_ll.h"
 #endif
@@ -80,7 +80,7 @@ static const char *TAG = "ui";
 
 // A bring-up build can show the screens in states the hardware is not in, and play them through in a demo mode where
 // nothing leaves the screen (ui_debug.h)
-#define UI_DEBUG (!CONFIG_TAPTALK_ENABLE_HID)
+#define UI_DEBUG (!CONFIG_VOCAKEY_ENABLE_HID)
 #if UI_DEBUG
 static volatile bool demo;  // demo mode, as the frame task took it at the start of this frame
 #define DEMO demo
@@ -299,7 +299,7 @@ static void info_refresh(bool with_config) {
   n.sta = net_wifi_sta_info(n.ssid, sizeof(n.ssid), n.ip, sizeof(n.ip));
   if (!n.sta) n.ssid[0] = n.ip[0] = 0;
   n.host = (int)hid_kbd_host();
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
   n.ble_bonded = ble_kbd_bonded();
 #endif
   if (with_config) {
@@ -395,7 +395,7 @@ static void worker_task(void *) {
 #endif
 
   HaloConfig cfg;
-  cfg.name = "taptalk";
+  cfg.name = "vocakey";
   cfg.brightness = pw_start_level();
   // One core draws. The second would be a helper task on core 0, the radio's core, and the frame task waits for its
   // half of every wide band with no timeout: a busy Wi-Fi or Bluetooth stack would freeze the screen
@@ -403,7 +403,7 @@ static void worker_task(void *) {
   // Two bands of 11.8 KB instead of three: one being drawn while the other goes out. They are internal DMA memory,
   // which the radios need more than a third band helps a single drawing core
   cfg.buffers = 2;
-#if CONFIG_TAPTALK_ENABLE_HID
+#if CONFIG_VOCAKEY_ENABLE_HID
   cfg.report_ms = 0;  // the frame-rate line belongs to bring-up builds
 #endif
   start_ok = halo_begin(update, draw, cfg);
@@ -440,7 +440,7 @@ static void worker_task(void *) {
       else provisioning_pin(pin, sizeof(pin));
       info_pin(pin);
     }
-#if CONFIG_TAPTALK_ENABLE_BLE
+#if CONFIG_VOCAKEY_ENABLE_BLE
     if (todo & JOB_BLE_SWITCH) {  // on: this is also what starts the Bluetooth stack if it was off at power-on
       const bool on = prefs.bluetooth;
       ble_kbd_set_enabled(on);
@@ -497,7 +497,7 @@ static void worker_task(void *) {
 // ---------- Halo's port: commands only in a build that keeps the USB-Serial-JTAG console ----------
 // With the USB keyboard in (the shipping build) the console is a CDC interface of the keyboard itself, and whatever
 // computer it is plugged into could drive the screen and take screenshots of it — the PIN included. So no input there.
-#if CONFIG_TAPTALK_ENABLE_HID
+#if CONFIG_VOCAKEY_ENABLE_HID
 extern "C" int halo_serial_in(void) {
   return -1;
 }
@@ -542,7 +542,7 @@ extern "C" size_t halo_serial_out(const uint8_t *buf, size_t n) {
 
 // ---------- ui.h ----------
 extern "C" esp_err_t ui_init(void) {
-#if !CONFIG_TAPTALK_ENABLE_HID
+#if !CONFIG_VOCAKEY_ENABLE_HID
   // Halo's screenshot and trace dumps are binary: the console must not turn their 0x0A bytes into CR LF
   usb_serial_jtag_vfs_set_tx_line_endings(ESP_LINE_ENDINGS_LF);
 #endif

@@ -74,12 +74,12 @@ jobs:
           . "$IDF_PATH/export.sh"
           mkdir -p web/firmware
           esptool --chip esp32s3 merge-bin \
-            -o web/firmware/taptalk-v1.0.0-esp32s3-merged.bin \
+            -o web/firmware/vocakey-v1.0.0-esp32s3-merged.bin \
             --flash-mode dio --flash-freq 80m --flash-size 16MB \
             0x0     build/bootloader/bootloader.bin \
             0x8000  build/partition_table/partition-table.bin \
             0xf000  build/ota_data_initial.bin \
-            0x20000 build/taptalk-keyboard.bin
+            0x20000 build/vocakey.bin
 
       - name: Check the merged image is what the manifest promises
         shell: bash
