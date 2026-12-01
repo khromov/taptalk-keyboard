@@ -3,6 +3,7 @@ main/secrets.h
 
 # ESP-IDF build output
 build/
+build-*/
 sdkconfig
 sdkconfig.old
 managed_components/

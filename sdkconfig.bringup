@@ -1,0 +1,10 @@
+# A bring-up build: the USB keyboard is left out, so the console stays on the
+# USB-Serial-JTAG port for the whole run. That keeps the log on one port, lets
+# esptool reset the board into the bootloader by itself (no BOOT + PWR), and
+# makes the display engine accept its serial commands (tools/halo.py: taps,
+# swipes, screenshots). Typing then goes over Bluetooth only.
+#
+#   tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
+#       -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+#   BUILD_DIR=build-bringup tools/flash.sh
+CONFIG_TAPTALK_ENABLE_HID=n

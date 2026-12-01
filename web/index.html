@@ -119,78 +119,59 @@
   }
 
   /* --------------------------------------------------------------- device */
-  /* One clock for the whole scene, as on the device: hold -> the disc turns
-     red with a timer and the ring -> release -> "Transcribing..." over a dimmed
-     disc -> "Typing..." while the words land below -> Undo and Send appear.
-     Separate loops would drift apart and stop reading as cause and effect. */
+  /* The device's real screen: a video recorded frame by frame from the
+     firmware itself (tools/video: scenes/dictation.scene, compose.py hero),
+     the 368x448 panel at 2x. Hold -> "Listening", the button becomes a red
+     wave that follows the voice -> release -> "Transcribing", then "Typing",
+     an arc going round the ring -> "Send or undo", Undo and Send lit -> Send.
+     The case around it is drawn here. One unit (--u) is a pixel of the old
+     432-wide drawing, so the proportions are the board's. */
   .stage {
-    --cycle: 8s;
     display: flex; flex-direction: column; align-items: center;
-    gap: 20px;
+    gap: 22px;
     margin: 40px 0 38px;
   }
 
-  /* Portrait: the panel's native frame, and the firmware's default. */
-  .device { width: min(300px, 74vw); height: auto; filter: drop-shadow(0 30px 60px rgba(0,0,0,.6)); }
-
-  .device .rec,
-  .device .ring { opacity: 0; animation: rec var(--cycle) linear infinite; }
-  @keyframes rec {
-    0%, 7.5%   { opacity: 0 }
-    8.5%, 45%  { opacity: 1 }
-    46%, 100%  { opacity: 0 }
+  .device {
+    --u: calc(min(300px, 74vw) / 432);
+    position: relative;
+    width: calc(var(--u) * 412);
+    padding: calc(var(--u) * 12);
+    border-radius: calc(var(--u) * 66);
+    background: linear-gradient(160deg, #2c3641, #11161c);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 1px rgba(255,255,255,.04),
+                0 30px 60px rgba(0,0,0,.6);
+  }
+  /* BOOT and PWR on the right edge, under your right thumb */
+  .device::before, .device::after {
+    content: ""; position: absolute; z-index: -1;
+    right: calc(var(--u) * -6); width: calc(var(--u) * 12); height: calc(var(--u) * 50);
+    border-radius: calc(var(--u) * 4);
+    background: linear-gradient(90deg, #1a2128, #3a4652);
+  }
+  .device::before { top: calc(var(--u) * 142); }
+  .device::after { top: calc(var(--u) * 206); }
+  /* The black glass around the panel, and a faint reflection across it */
+  .glass {
+    position: relative;
+    padding: calc(var(--u) * 10);
+    border-radius: calc(var(--u) * 54);
+    background: #030405;
+  }
+  .glass::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(135deg, rgba(255,255,255,.07), rgba(255,255,255,0) 36%);
+  }
+  /* The panel: 368x448 with 44 px corners (Halo's HALO_CORNER) */
+  .screen {
+    display: block; width: 100%; height: auto; aspect-ratio: 368 / 448;
+    border-radius: 11.957% / 9.821%;
+    background: #000; object-fit: cover;
   }
 
-  /* The ring is one full turn per two-minute clip, so a few seconds of speech
-     is a short arc at 12 o'clock -- drawn to that scale, not exaggerated.
-     It rewinds while hidden. */
-  .device .arc { stroke-dasharray: 0 900; animation: arc var(--cycle) linear infinite; }
-  @keyframes arc {
-    0%, 8%     { stroke-dasharray: 0 900 }
-    45.5%, 100% { stroke-dasharray: 20.4 900 }
-  }
-
-  /* Recording timer: one label per half second, each shown for its slot. */
-  .device .tm { opacity: 0; animation: tm var(--cycle) step-end infinite; }
-  @keyframes tm { 0% { opacity: 1 } 6.25%, 100% { opacity: 0 } }
-
-  /* The green disc steps aside while the red one shows (its glow would tint
-     the red one's), then comes back dimmed to 40% while busy (transcribing,
-     then typing), with the spinner in the mic's place. */
-  .device .idle { animation: busy var(--cycle) linear infinite; }
-  @keyframes busy {
-    0%, 7.5%     { opacity: 1 }
-    8.5%, 45%    { opacity: 0 }
-    46%, 71.5%   { opacity: .4 }
-    72.5%, 100%  { opacity: 1 }
-  }
-  .device .mic { animation: mic var(--cycle) linear infinite; }
-  @keyframes mic {
-    0%, 7.5%     { opacity: 1 }
-    8.5%, 71.5%  { opacity: 0 }
-    72.5%, 100%  { opacity: 1 }
-  }
-  .device .spin { opacity: 0; animation: spinshow var(--cycle) linear infinite; }
-  @keyframes spinshow {
-    0%, 45%      { opacity: 0 }
-    46%, 71.5%   { opacity: 1 }
-    72.5%, 100%  { opacity: 0 }
-  }
-  .device .sarc { transform-box: fill-box; transform-origin: center; animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg) } }
-
-  .device .st1 { opacity: 0; animation: st1 var(--cycle) linear infinite; }
-  @keyframes st1 { 0%, 45% { opacity: 0 } 46%, 57.5% { opacity: 1 } 58%, 100% { opacity: 0 } }
-  .device .st2 { opacity: 0; animation: st2 var(--cycle) linear infinite; }
-  @keyframes st2 { 0%, 57.5% { opacity: 0 } 58%, 71.5% { opacity: 1 } 72.5%, 100% { opacity: 0 } }
-
-  /* Undo and Send appear once a dictation has landed. */
-  .device .act { opacity: 0; animation: act var(--cycle) ease infinite; }
-  @keyframes act { 0%, 72% { opacity: 0 } 74%, 94% { opacity: 1 } 97%, 100% { opacity: 0 } }
-
-  /* ---- below: the words land on the computer ---- */
+  /* ---- below: the words land on the computer, in step with the video ---- */
   .typed-out {
-    width: min(320px, 86vw);
+    width: min(340px, 86vw);
     text-align: center;
   }
   .typed-out .cap {
@@ -200,37 +181,29 @@
   }
   .typed-out .field {
     display: block;
+    min-height: calc(2 * 1.5em + 22px);  /* two lines: typing never moves the page */
     padding: 11px 16px; border-radius: 11px;
     background: var(--bg-elev); border: 1px solid var(--line);
     font: 500 15px/1.5 var(--mono);
     color: var(--fg);
     text-align: left;
-    animation: fieldfade var(--cycle) linear infinite;
+    transition: border-color .5s ease;
   }
-  @keyframes fieldfade { 0%, 94% { color: var(--fg) } 97%, 100% { color: transparent } }
-  /* steps() quantises the width so characters appear one at a time rather
-     than sliding into view. They start only after "Transcribing...": TapTalk
-     types once the whole transcript is back. */
-  .typed {
-    display: inline-block; vertical-align: bottom; box-sizing: content-box;
-    overflow: hidden; white-space: nowrap; width: 0;
-    border-right: 2px solid var(--mint);
-    animation: type var(--cycle) steps(16, end) infinite,
-               caret .9s step-end infinite;
+  .typed-out .field.sent { border-color: var(--mint-dim); transition: none; }
+  /* The caret: steady while keys arrive, blinking while it waits */
+  .typed-out .caret {
+    display: inline-block; width: 2px; height: 1.15em; margin-left: 1px;
+    vertical-align: -.2em; background: var(--mint);
+    animation: caret 1s step-end infinite;
   }
-  @keyframes type {
-    0%, 58%    { width: 0 }
-    71%, 100%  { width: 16ch }
-  }
-  @keyframes caret { 0%, 100% { border-color: var(--mint) } 50% { border-color: transparent } }
+  .typed-out.typing .caret { animation: none; }
+  @keyframes caret { 0%, 100% { opacity: 1 } 50% { opacity: 0 } }
 
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
-    .eyebrow .dot, .device *, .typed, .typed-out .field { animation: none !important; }
-    /* A still frame: a dictation has just landed. */
-    .device .rec, .device .ring, .device .spin, .device .st1, .device .st2, .device .tm { opacity: 0; }
-    .device .idle, .device .mic, .device .act { opacity: 1; }
-    .typed { width: 16ch; border-right-color: transparent; }
+    .eyebrow .dot, .typed-out .caret { animation: none !important; }
+    /* The poster instead of the video: a dictation has just landed. */
+    .typed-out .caret { opacity: 0; }
   }
 
   /* --------------------------------------------------------------- install */
@@ -353,160 +326,30 @@
 </header>
 
 <div class="stage">
-  <!-- The TapTalk main screen as the firmware draws it (main/ui.c), on the
-       368x448 portrait panel at (30,30): disc r98 centred 8px above the middle,
-       the ring r130 x 8, corner icons, Undo/Send in 96px corner targets. -->
-  <svg class="device" viewBox="0 0 432 508" role="img" aria-label="The TapTalk screen, upright, on a pure black background: a big green microphone button in the middle, USB and Bluetooth icons top-left, a Wi-Fi icon top-right, and two hardware buttons, BOOT and PWR, on the device's right edge. Holding the button turns it red, with a recording timer and a thin white ring around it. On release it reads Transcribing, then Typing, and once the words are typed, Undo and Send appear in the bottom corners.">
-    <defs>
-      <linearGradient id="caseFill" x1="0" y1="0" x2=".35" y2="1">
-        <stop offset="0" stop-color="#2c3641"/><stop offset="1" stop-color="#11161c"/>
-      </linearGradient>
-      <linearGradient id="caseLip" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#fff" stop-opacity=".18"/>
-        <stop offset=".5" stop-color="#fff" stop-opacity=".03"/>
-        <stop offset="1" stop-color="#fff" stop-opacity=".08"/>
-      </linearGradient>
-      <linearGradient id="keyFill" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stop-color="#1a2128"/><stop offset="1" stop-color="#3a4652"/>
-      </linearGradient>
-      <linearGradient id="glassSheen" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#fff" stop-opacity=".07"/>
-        <stop offset=".36" stop-color="#fff" stop-opacity="0"/>
-      </linearGradient>
-      <!-- The disc as tools/bake_button.py shades it: a lit dome with a soft
-           outer glow. -->
-      <radialGradient id="discIdle" cx=".5" cy=".36" r=".66">
-        <stop offset="0" stop-color="#c2ffe2"/>
-        <stop offset=".42" stop-color="#62efb1"/>
-        <stop offset="1" stop-color="#148a54"/>
-      </radialGradient>
-      <radialGradient id="discRec" cx=".5" cy=".36" r=".66">
-        <stop offset="0" stop-color="#ffd3cd"/>
-        <stop offset=".42" stop-color="#ff8576"/>
-        <stop offset="1" stop-color="#c12a1e"/>
-      </radialGradient>
-      <radialGradient id="glowIdle" cx=".5" cy=".5" r=".5">
-        <stop offset=".79" stop-color="#3ddc97" stop-opacity=".38"/>
-        <stop offset=".88" stop-color="#3ddc97" stop-opacity=".1"/>
-        <stop offset="1" stop-color="#3ddc97" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="glowRec" cx=".5" cy=".5" r=".5">
-        <stop offset=".79" stop-color="#ff6e5e" stop-opacity=".38"/>
-        <stop offset=".88" stop-color="#ff6e5e" stop-opacity=".1"/>
-        <stop offset="1" stop-color="#ff6e5e" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="spec" cx=".5" cy=".5" r=".5">
-        <stop offset="0" stop-color="#fff" stop-opacity=".5"/>
-        <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
+  <!-- The real firmware's screen, recorded from the device (tools/video). Its
+       <source>s ask for no reduced motion, so with reduced motion asked for,
+       nothing plays and the poster stays: a dictation just typed.
+       Icons on the screen: Font Awesome Free 6 by @fontawesome,
+       https://fontawesome.com, license https://fontawesome.com/license/free
+       (icons: CC BY 4.0). -->
+  <div class="device">
+    <div class="glass">
+      <video class="screen" muted autoplay loop playsinline preload="auto"
+             width="736" height="896" poster="media/hero-poster.jpg"
+             aria-label="The TapTalk screen. A finger holds the big green microphone button: it turns into a red wave that moves with the voice and reads Listening, with a timer. On release it reads Transcribing, then Typing, with an arc going round the ring. Once the words are typed, the Undo and Send buttons either side light up; Send is tapped, and the screen reads Ready again.">
+        <source src="media/hero.webm" type="video/webm" media="(prefers-reduced-motion: no-preference)">
+        <source src="media/hero.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
+      </video>
+    </div>
+  </div>
 
-    <!-- BOOT and PWR, on the right edge: under your right thumb in portrait. -->
-    <rect x="414" y="150" width="12" height="50" rx="4" fill="url(#keyFill)"/>
-    <rect x="414" y="214" width="12" height="50" rx="4" fill="url(#keyFill)"/>
-
-    <!-- the case, the glass, and the panel (pure black: an off pixel) -->
-    <rect x="8" y="8" width="412" height="492" rx="66" fill="url(#caseFill)"/>
-    <rect x="8.75" y="8.75" width="410.5" height="490.5" rx="65.25" fill="none" stroke="url(#caseLip)" stroke-width="1.5"/>
-    <rect x="20" y="20" width="388" height="468" rx="54" fill="#030405"/>
-    <rect x="30" y="30" width="368" height="448" rx="44" fill="#000"/>
-
-    <!-- top-left: USB (grey: not plugged into a computer) -->
-    <g transform="translate(78 72)" stroke="#39434d" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M0 15V-11"/><path d="M-4.5 -6.5 0 -13l4.5 6.5"/>
-      <circle cx="0" cy="15" r="2.8" fill="#39434d" stroke="none"/>
-      <path d="M0 4-7.5 0v-4.5"/><rect x="-10" y="-9.5" width="5" height="5" rx="1" fill="#39434d" stroke="none"/>
-      <path d="M0 8.5 7.5 4.5V0"/><circle cx="7.5" cy="-2.5" r="2.6" fill="#39434d" stroke="none"/>
-    </g>
-    <!-- next to it: Bluetooth (green: a paired computer is connected) -->
-    <g transform="translate(114 72)" stroke="#3ddc97" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M-7 -6.5 7 6.5 0 13V-13l7 6.5L-7 6.5"/>
-    </g>
-    <!-- top-right: Wi-Fi; tapping it shows the settings address and PIN -->
-    <g transform="translate(350 70)" stroke="#3ddc97" stroke-width="2.6" fill="none" stroke-linecap="round">
-      <path d="M-6.4 2.6a9 9 0 0 1 12.8 0"/>
-      <path d="M-12 -3a17 17 0 0 1 24 0"/>
-      <path d="M-17.7 -8.7a25 25 0 0 1 35.4 0"/>
-      <circle cx="0" cy="9" r="2.7" fill="#3ddc97" stroke="none"/>
-    </g>
-
-    <!-- the button: green at rest, dimmed while busy -->
-    <g class="idle">
-      <circle cx="214" cy="246" r="124" fill="url(#glowIdle)"/>
-      <circle cx="214" cy="246" r="98" fill="url(#discIdle)"/>
-      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
-      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
-    </g>
-    <!-- ...and red while you hold it -->
-    <g class="rec">
-      <circle cx="214" cy="246" r="124" fill="url(#glowRec)"/>
-      <circle cx="214" cy="246" r="98" fill="url(#discRec)"/>
-      <ellipse cx="214" cy="205" rx="40" ry="26" fill="url(#spec)"/>
-      <circle cx="214" cy="246" r="95" fill="none" stroke="#000" stroke-opacity=".16" stroke-width="6"/>
-    </g>
-
-    <!-- microphone glyph, the same shape tools/bake_mic.py bakes -->
-    <g class="mic" transform="translate(214 242.7) scale(1.333)" fill="#04150e">
-      <rect x="-15" y="-44" width="30" height="56" rx="15"/>
-      <path d="M-30 -8a30 30 0 0 0 60 0" fill="none" stroke="#04150e" stroke-width="6" stroke-linecap="round"/>
-      <rect x="-3.5" y="20" width="7" height="16" rx="3"/>
-      <rect x="-17" y="34" width="34" height="6" rx="3"/>
-    </g>
-
-    <!-- the recording timer, in place of the mic -->
-    <g fill="#fff" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="30" font-weight="600" text-anchor="middle">
-      <text class="tm" x="214" y="257" style="animation-delay:.64s">0.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:1.14s">0.5s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:1.64s">1.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:2.14s">1.5s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:2.64s">2.0s</text>
-      <text class="tm" x="214" y="257" style="animation-delay:3.14s">2.5s</text>
-    </g>
-
-    <!-- the ring: a faint full track, and the arc filling clockwise from the
-         top. Rotated -90 because an SVG circle's dash starts at 3 o'clock. -->
-    <g class="ring" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" transform="rotate(-90 214 246)">
-      <circle cx="214" cy="246" r="130" stroke-opacity=".2"/>
-      <circle class="arc" cx="214" cy="246" r="130"/>
-    </g>
-
-    <!-- busy spinner, concentric with the button -->
-    <g class="spin" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round">
-      <circle cx="214" cy="246" r="43" stroke-opacity=".2"/>
-      <circle class="sarc" cx="214" cy="246" r="43" stroke-dasharray="150 270.2"/>
-    </g>
-
-    <!-- status line, bottom-left -->
-    <g fill="#8a97a3" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17">
-      <text class="st1" x="46" y="432">Transcribing...</text>
-      <text class="st2" x="46" y="432">Typing...</text>
-    </g>
-
-    <!-- bottom corners: Undo (amber) and Send (green), after a dictation -->
-    <g class="act" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" font-size="17" font-weight="500" text-anchor="middle">
-      <g transform="translate(94 414)">
-        <text y="-14" fill="#f5b638">Undo</text>
-        <g transform="translate(0 14) scale(1.3) translate(0 -7)" stroke="#f5b638" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path stroke-width="2.2" d="M-12 7-4 -.5H9.5a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H-4Z"/>
-          <path stroke-width="2" d="M-.5 3.5 6.5 10.5M6.5 3.5-.5 10.5"/>
-        </g>
-      </g>
-      <g transform="translate(334 414)">
-        <text y="-14" fill="#3ddc97">Send</text>
-        <g transform="translate(0 14) scale(1.3) translate(-1.5 -5.5)" stroke="#3ddc97" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M11 -2v9H-8"/>
-          <path d="M-2 1-8 7l6 6"/>
-        </g>
-      </g>
-    </g>
-
-    <!-- a faint reflection on the glass -->
-    <rect x="20" y="20" width="388" height="468" rx="54" fill="url(#glassSheen)"/>
-  </svg>
-
-  <div class="typed-out" aria-hidden="true">
+  <!-- Typed in step with the video: data-* are the loop's length and, from its
+       start, when Send takes the words away and when typing begins, in seconds;
+       cps is keys a second. compose.py hero prints them (and warns when these
+       differ). -->
+  <div class="typed-out" aria-hidden="true" data-loop="9.933" data-sent="0.983" data-type="7.483" data-cps="40">
     <span class="cap">typed on your computer</span>
-    <span class="field"><span class="typed">meet me at seven</span></span>
+    <span class="field"><span class="typed">Running ten minutes late, probably twenty.</span><span class="caret"></span></span>
   </div>
 </div>
 
@@ -535,9 +378,8 @@
     <ul class="tips">
       <li id="boards">
         <svg class="ic good" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16.5 9.5"/></svg>
-        <span><b>V1 or V2, either works.</b> One image runs on both and detects
-        the board at boot. V2 is tested on hardware. V1 is supported, but this
-        build hasn't run on a V1 yet.</span>
+        <span><b>This firmware is for the V2 board.</b> V1 has a different
+        display and touch chip, and it isn't supported.</span>
       </li>
       <li>
         <svg class="ic warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
@@ -568,37 +410,38 @@
     <li><span>Fill in the page that opens: Wi-Fi, transcription endpoint and
       model, your computer's keyboard layout, and an API key if needed.</span></li>
   </ol>
-  <p class="after">To change settings later, tap the Wi-Fi icon on the device for
-  its address and a 6-digit PIN. Open the address in a browser; saving asks for
-  the PIN.</p>
+  <p class="after">The keyboard layout, Send key, Bluetooth, display and sound
+  are in the device's own Settings. For everything else, open Settings, then
+  Wi-Fi, on the device for its address and a 6-digit PIN. Open the address in a browser;
+  it asks for the PIN first. Bluetooth is on that page too.</p>
 </section>
 
 <section id="using">
   <h2>Using it</h2>
-  <p class="lede">The side buttons work with the screen dark. A short tone confirms
-  each press.</p>
+  <p class="lede">The side buttons work without looking. A short tone confirms
+  each press, and either button wakes a dimmed screen.</p>
   <div class="cards three">
     <div class="card ctl">
       <div class="how"><kbd>BOOT</kbd> hold</div>
       <h3>Talk</h3>
       <p>Same as holding the big button on screen. It types once the whole
-      transcript is back.</p>
+      transcript is back. Hold again to add another phrase.</p>
+    </div>
+    <div class="card ctl">
+      <div class="how"><kbd>BOOT</kbd> tap</div>
+      <h3>Send</h3>
+      <p>Once something is typed: presses Enter for chat apps, or
+      Cmd/Ctrl/Shift+Enter if you set that. It never presses Enter by itself.</p>
     </div>
     <div class="card ctl">
       <div class="how"><kbd>PWR</kbd> tap</div>
-      <h3>Send</h3>
-      <p>Presses Enter for chat apps, or Cmd/Ctrl/Shift+Enter if you set that.
-      It never presses Enter by itself.</p>
-    </div>
-    <div class="card ctl">
-      <div class="how"><kbd>PWR</kbd> double-tap</div>
       <h3>Undo</h3>
-      <p>Deletes what it just typed.</p>
+      <p>Deletes what it just typed. Hold it for four seconds to power off.</p>
     </div>
   </div>
-  <p class="note">Send and Undo are on screen too. Portrait is the default, with
-  both buttons under your right thumb; settings can rotate the screen or
-  auto-rotate it.</p>
+  <p class="note">Send and Undo are on screen too, either side of the big
+  button. Upright is the default, with both buttons under your right thumb;
+  settings can turn the screen upside down or let it follow how you hold it.</p>
 </section>
 
 <section id="connect">
@@ -606,11 +449,15 @@
   <div class="cards two">
     <div class="card">
       <h3>Your computer</h3>
-      <p>USB when it's plugged into the computer. On a charger or battery it
-      switches to Bluetooth: pair "TapTalk Keyboard" once and it reconnects by
-      itself.</p>
-      <p class="fine">A new computer can only pair in the first 3 minutes after
-      power-on, or while nothing is paired yet. That keeps strangers out.</p>
+      <p>USB out of the box. Pair "TapTalk Keyboard" over Bluetooth once and it
+      reconnects by itself; from then on it types over Bluetooth, with or
+      without a USB cable in. A switch in the device's Bluetooth settings goes
+      back to USB.</p>
+      <p class="fine">A new computer can only pair while nothing is paired yet,
+      in the first 3 minutes after power-on, or after you tap Pair a computer on
+      the device while no computer is connected. That keeps strangers out. Try
+      to dictate with no computer to type into and the device opens its
+      Bluetooth settings for you.</p>
     </div>
     <div class="card">
       <h3>A transcription service</h3>
@@ -648,5 +495,48 @@
 
 </div>
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<script>
+  // Type the dictation into the field as the video types it, from the video's
+  // own clock. Without this script the whole sentence simply stands there.
+  (() => {
+    const video = document.querySelector('.screen');
+    const out = document.querySelector('.typed-out');
+    if (!video || !out) return;
+    const typed = out.querySelector('.typed');
+    const field = out.querySelector('.field');
+    const text = typed.textContent;
+    const { sent, type, cps } = Object.fromEntries(
+      Object.entries(out.dataset).map(([k, v]) => [k, parseFloat(v)]));
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    let shown = -1;
+    function draw() {
+      if (!still.matches && !video.paused && video.readyState >= 2) {
+        const t = video.currentTime;
+        const n = t < sent ? text.length
+                : t < type ? 0
+                : Math.min(text.length, Math.floor((t - type) * cps) + 1);
+        if (n !== shown) {
+          if (n === 0 && shown > 0) {  // Send: the words leave, as Enter sends them
+            field.classList.add('sent');
+            requestAnimationFrame(() => requestAnimationFrame(() => field.classList.remove('sent')));
+          }
+          typed.textContent = text.slice(0, n);
+          out.classList.toggle('typing', n > 0 && n < text.length);
+          shown = n;
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+    // A browser that ignores <source media> would play it anyway: stop it there
+    const settle = () => {
+      if (still.matches) { video.pause(); typed.textContent = text; shown = -1; }
+      else if (video.paused) video.play().catch(() => {});
+    };
+    still.addEventListener('change', () => { video.load(); settle(); });  // re-picks the sources (or none: the poster)
+    video.addEventListener('playing', settle);
+    settle();
+    requestAnimationFrame(draw);
+  })();
+</script>
 </body>
 </html>

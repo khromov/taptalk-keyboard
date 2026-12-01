@@ -1,86 +1,137 @@
-# Hardware: Waveshare ESP32-S3-Touch-AMOLED-1.8 (V1 and V2)
+# Hardware: Waveshare ESP32-S3-Touch-AMOLED-1.8 (V2)
 
-## Two boards, one image
+## Which board
 
-Waveshare ships **two different boards under one product name**:
+Waveshare ships **two different boards under one product name**. They share
+every pin and differ in the panel and the touch controller:
 
-| Revision | Display | Touch (I2C) | Waveshare's BSP |
+| Revision | Display | Touch (I²C) | This firmware |
 |---|---|---|---|
-| V1 | SH8601 | FT3168 at `0x38` | `waveshare/esp32_s3_touch_amoled_1_8` 1.x |
-| V2 | CO5300 | CST816 at `0x15` | the same component, 2.x |
+| V2 | CO5300 | CST820 at `0x15` | supported |
+| V1 | SH8601 | FT3168 at `0x38` | **not supported** |
 
-They share every pin. They differ in panel and touch controller and, as
-measured on V2, in how the panel behaves after a warm reset. Waveshare's two
-BSP lines are mutually exclusive: 1.x drives only the SH8601 and 2.x only the
-CO5300, and a board running the other line's image boots to a **black screen
-with no error in the log**.
+The display engine looks for the touch controller at start and names the
+board in the boot log, on the port you flashed from:
 
-TapTalk ships one image for both. `components/waveshare_amoled_1_8` is BSP
-2.0.3, changed to read the touch controller at boot (`bsp_board_revision()`)
-and bring the panel up with that revision's own driver and init sequence:
-SH8601 exactly as 1.1.4 does, CO5300 exactly as 2.0.3 does. `app_main.c` then
-picks the revision's touch calibration. The V1 path is Waveshare's 1.1.4 code
-unchanged, but has not yet been run on a V1 board since the switch to one
-image.
-
-This document began as the V1 bring-up notes; the V2 differences are at the end.
+```
+board: AMOLED-1.8 V2 (CO5300, CST820)
+```
 
 ## What is actually on the board
 
 From the sticker and the [schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-1.8/ESP32-S3-Touch-AMOLED-1.8.pdf):
 
 - **MCU** ESP32-S3R8 — 16 MB external flash (W25Q128), **8 MB in-package OCTAL PSRAM**
-- **Display** SH8601, 368×448 AMOLED, QSPI
-- **Touch** FT3168 on I²C, driven by the `esp_lcd_touch_ft5x06` component
+- **Display** CO5300, 368×448 AMOLED, QSPI, with a tearing-effect (TE) line
+- **Touch** CST820 on I²C
 - **Audio** ES8311 codec; **analog** microphone into its ADC; NS4150B amp + speaker
 - **PMIC** AXP2101
-- **IO expander** TCA9554 — owns `LCD_RESET`, `DSI_PWR_EN`, `TP_RESET`
-- **IMU** QMI8658 · **RTC** PCF85063 · microSD
+- **IO expander** TCA9554 — owns `LCD_RESET`, the panel's power, `TP_RESET`
+- **IMU** QMI8658 · **RTC** PCF85063 (unused here) · microSD
 - **Buttons** BOOT and PWR. **There is no RESET button.**
 
 ### Pin map
 
-Everything shares one I²C bus.
+Everything on I²C shares one bus.
 
 | Signal | GPIO |
 |---|---|
 | I²C SCL / SDA | 14 / 15 |
+| Display QSPI SD0–SD3 | 4, 5, 6, 7 |
+| Display QSPI SCLK / CS | 11 / 12 |
+| Display TE | 13 |
+| Touch INT | 21 |
 | I²S MCLK | 16 |
 | I²S BCLK (SCLK) | 9 |
 | I²S LRCK (WS) | 45 |
 | I²S DOUT (S3→codec) | 8 |
 | I²S DSIN (codec→S3) | 10 |
 | Speaker amp enable | 46 |
-| Touch INT | 21 |
+| BOOT | 0 |
 | USB D− / D+ | 19 / 20 |
 
-`LCD_RESET`, `TP_RESET`, `DSI_PWR_EN`, and the SD card CS are on the TCA9554
-expander, not on GPIOs.
+The TCA9554 (`0x20`) carries the panel's reset (P0) and power (P1), the touch
+reset (P2), and the SD card's CS (P7) as outputs; the RTC interrupt, the PWR
+key, the AXP2101's IRQ and the IMU's INT1 come in on the rest. The expander's
+own interrupt line reaches no ESP32 pin, so those inputs can only be polled.
 
-## The AXP2101 trap
+The I²C devices: CST820 `0x15`, ES8311 `0x18`, TCA9554 `0x20`, AXP2101 `0x34`,
+PCF85063 `0x51`, QMI8658 `0x6B` (`orient.c` also tries `0x6A`).
 
-**The BSP never configures the PMIC.** `grep -ri 'axp\|pmu\|aldo' ` over the
-BSP source returns nothing. But per the schematic, **ALDO1 supplies the ES8311's
-analog rail and the microphone**. If the PMU's power-on defaults leave ALDO1
-off, the codec still enumerates on I²C and `esp_codec_dev_read()` still
-succeeds — it just returns silence, with nothing in any log to explain why.
+## Who drives what
 
-`main/pmic.c` asserts the rail itself: probe chip ID `0x03` (expect `0x4A`,
-some dies report `0x47`), set `0x92[4:0] = 0x1C` (3.3 V), set `0x90` bit 0.
+The display, the touch screen and the UI are **Halo**, the engine of
+[HaloWatch](https://github.com/khromov/HaloWatch), built from the
+`third_party/HaloWatch` submodule by `components/halo/`. Halo creates the I²C
+bus and owns the chips the screen needs; everything else adds its own device to
+Halo's bus. The ESP-IDF `i2c_master` driver serialises transactions between
+devices, so nobody has to coordinate with Halo beyond not touching its chips.
 
-**Measured on real hardware, the rail is already up:**
+| Part | Driven by |
+|---|---|
+| I²C bus (`I2C_NUM_0`) | Halo creates it in `ui_init()`; `board_i2c_bus()` hands it to the rest |
+| TCA9554, CO5300 (QSPI + DMA), CST820 | Halo |
+| AXP2101 | Halo, for the PWR key and the battery gauge; `main/pmic.c`, for the microphone's rail and VBUS |
+| QMI8658 | `main/orient.c`, through the `waveshare/qmi8658` component |
+| I2S1, ES8311, NS4150B | `main/board.c`, through `espressif/esp_codec_dev` |
+| BOOT (GPIO0) | `main/hw_button.c` |
+| USB PHY | USB-Serial-JTAG until `hid_kbd_start()`, then TinyUSB (see below) |
 
-```
-pmic: AXP2101 found, chip id 0x4A
-pmic: 0x90 = 0xFF    ALDO1=1 ALDO2=1 ALDO3=1 ALDO4=1
-pmic: 0x92 = 0x1C    (3300 mV)
-```
+## Boot order, and why
 
-Both before and after our write. So on this board the write is a no-op, and the
-schematic's warning turned out to be theoretical. It stays because it costs
-nothing, it verifies the chip, it dumps the rails when the microphone misbehaves,
-and it would rescue a unit whose power-on defaults differ. The read-modify-write
-discipline is what made a pointless write harmless rather than a brownout.
+`main/app_main.c` brings the board up in this order, and the order is
+load-bearing:
+
+1. **Wait 200 ms.** The rails and the I²C devices need a moment after the
+   AXP2101 lets go.
+2. **NVS.** The screen reads its brightness from it for the very first frame.
+3. **Halo (`ui_init()`).** It creates the I²C bus, powers the panel and resets
+   it and the touch chip through the expander, starts the panel and the touch
+   chip, and on the way switches the AXP2101's unused rails off — **ALDO1, the
+   microphone's rail, included** (next section).
+4. **`pmic_init()`**, straight after, to put ALDO1 back.
+5. Networking and the stored settings, then the state machine.
+6. **The accelerometer**, on Halo's bus.
+7. **Audio:** the microphone, then the speaker. ALDO1 is up by now, and
+   microphone first, then speaker, is the order the ES8311's two halves are
+   known to come up in.
+8. **The BOOT button**, after the speaker, so the very first press already
+   clicks.
+9. **Bluetooth**, before TinyUSB so its bring-up still logs on the port you
+   flashed from, and so the boot log can say how much internal RAM it took.
+10. **TinyUSB, last.** Installing it costs the USB-Serial-JTAG console (see
+    [USB](#usb-the-console-and-reflashing)), so everything worth watching has
+    already logged by then.
+
+If Halo does not start, the rest carries on without a screen.
+
+**The panel needs powering up at every start.** A chip reset — the one esptool
+does after flashing — leaves the panel and the expander in whatever state the
+previous firmware left them, and from there a panel can stay black. Halo
+therefore drives the expander's reset and power lines low, then high, on every
+start, and waits 150 ms before it looks for the touch chip.
+
+**The CO5300's columns start 16 pixels in**; Halo offsets for it.
+
+## The microphone's rail (AXP2101)
+
+Per the schematic, **ALDO1 supplies the ES8311's analog rail and the
+microphone**. With ALDO1 off, the codec still enumerates on I²C and
+`esp_codec_dev_read()` still succeeds — it just returns silence, with nothing in
+any log to explain why.
+
+The AXP2101 powers up with every rail on: read on a board before anything had
+written to it, `0x90 = 0xFF` (ALDO1–4 all on) and `0x92 = 0x1C` (ALDO1 at
+3.3 V), chip ID `0x4A`.
+
+Halo's bring-up switches off the rails that have nothing on them — DCDC2–4, and
+the whole of register `0x90`, which includes ALDO1. On the watch it was written
+for, the audio module switches ALDO1 back on around each sound it plays; that
+module is never started here. So `pmic_init()` runs after `ui_init()` and before
+the codec is opened, and puts ALDO1 back at 3.3 V itself: probe chip ID `0x03`
+(expect `0x4A`; some dies report `0x47`), set `0x92[4:0] = 0x1C` (3.3 V), set
+`0x90` bit 0. It dumps the rails before and after, so the log shows ALDO1 off
+and then on, at every boot.
 
 **Registers that must never be blind-written:**
 
@@ -93,121 +144,149 @@ discipline is what made a pointless write harmless rather than a brownout.
 Every write in `pmic.c` is read-modify-write, and it refuses to write at all if
 the chip ID does not match.
 
-## USB, and why flashing gets awkward
+Two more things live on this chip:
+
+- **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
+  clears them (`0x49`) every 100 ms, handing short and long presses and the
+  key's edges to `hw_button.c`. `pmic.c` never touches those registers: a
+  second reader would steal presses.
+- **Powering off.** Holding PWR powers the board off, and that is the PMIC's
+  own doing: no firmware takes part, and none can stop it. `pmic.c` only sets
+  how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
+  comes up with 6), and a press counts as long after 1 s (`IRQLEVEL`; 1.5 by
+  default). It reads the register back, and the screen goes by what it read.
+  From the long press on, the screen shows a ring that closes as the four
+  seconds run out (`main/ui/ui_off.h`). The chip never says "released"; it
+  reports the key's edges without saying which, and after a long press the
+  next edge can only be the release, which takes the ring down. The press that
+  powers the board on (`ONLEVEL`, 128 ms) is left alone. A finger still on PWR
+  from switching on counts as a hold like any other, so the ring is held back
+  for the first 2.5 s after start: a press that only started the board is over
+  by then, and one that is still going really is about to switch it off again.
+- **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
+  present whenever the firmware runs — and this board keeps running on battery
+  after the cable is pulled. The USB icon therefore follows the AXP2101's
+  VBUS-good bit (`0x00` bit 5) instead, and `hid_kbd.c` believes "a host has
+  enumerated us" only while that bit is set.
+
+## Audio
+
+`main/board.c` runs I2S1 as one duplex pair at **16 kHz**, 16-bit mono, with
+two `esp_codec_dev` handles on the one ES8311: the microphone, and the speaker.
+The pair shares its clocks, so the speaker plays at the microphone's rate: a
+tone rendered at any other rate plays at the wrong pitch, and a recording
+clocked at any other rate transcribes as gibberish. `audio_capture.c` checks
+the two rates match at compile time.
+
+## Internal RAM
+
+Internal RAM is the pool this board runs out of first. The display's DMA
+buffers, the Wi-Fi driver, the Bluetooth controller and every task stack all
+come out of it, and on the S3 any code left in IRAM is carved from the same
+SRAM. What keeps it in hand:
+
+- **Statics in PSRAM.** `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` lets
+  zero-initialised statics live in PSRAM, which moves the `.bss` of lwIP and
+  the Wi-Fi libraries there by itself; `main/linker.lf` sends the screens' own
+  state (about 20 KB of drawing items) after them. The Settings lists' items,
+  some 15 KB each, are allocated in PSRAM too.
+- **Wi-Fi and lwIP buffers in PSRAM** (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`).
+- **A lean display engine.** Halo draws on one core, with two 11.8 KB DMA band
+  buffers rather than three: one being drawn while the other goes out. A second
+  drawing core would be a helper task on core 0, the radio's core, and the frame
+  task waits for its half of every band with no timeout, so a busy Wi-Fi or
+  Bluetooth stack would freeze the screen.
+- **Code out of IRAM:** the BLE controller (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`)
+  and Wi-Fi's fast paths (`CONFIG_ESP_WIFI_IRAM_OPT=n`,
+  `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`). A keyboard sends a few reports a second,
+  and the only bulk transfer is one clip upload per dictation.
+- **NimBLE and mbedTLS allocate from PSRAM**, and TLS frees its handshake
+  buffers between requests.
+
+Measured on the device in setup-hotspot mode with Bluetooth on: about 60 KB of
+internal heap free, largest block 31 KB. The boot log prints the internal heap
+after the display comes up, and what Bluetooth took.
+
+The CPU stays at 240 MHz (`halo_cpu_scaling(false)`). Halo would otherwise drop
+it to 80 MHz whenever the screen is still, by writing the clock registers
+directly: measured and safe on a watch with its radios off, and neither here.
+ESP-IDF power management stays off, because Halo switches the CPU clock itself
+and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
+1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
+
+## The accelerometer
+
+**The QMI8658 keeps its state across an ESP32 reset.** Until it is soft-reset
+at boot (`0x60` ← `0xB0`, in `main/orient.c`), every sample can read 0, 0, 0.
+The component's own `qmi8658_reset()` does not do this: it writes `0x80` to
+CTRL1, which selects 3-wire SPI rather than resetting anything.
+
+Held upright (the panel's native portrait frame), it reads +1 g on X, and −1 g
+on X turned 180°. Automatic rotation acts only on a clear reading along X held
+for three samples; lying flat or on its side (gravity along Y), the screen
+stays as it was.
+
+## USB, the console, and reflashing
 
 The single USB-C port is wired **directly to the S3's native USB pins**
 (GPIO19/20) through 22 Ω series resistors. There is **no CH343/CP2102 UART
 bridge** anywhere on the board. That is what makes USB HID possible at all.
 
 It also means the USB-Serial-JTAG controller and the USB-OTG controller share
-one PHY. Once firmware calls `tinyusb_driver_install()` to become an HID
-keyboard, **the serial console disappears** and you can no longer flash over
-USB while the app is running.
-
-Consequences:
-
-- Chunk 1 deliberately ships **no TinyUSB**, so the console works during
-  bring-up. HID lands last, not at "Phase 2".
-- To reflash once HID firmware is running, force the ROM bootloader:
-  **hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT.**
-  There is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`.
-- `tools/flash.sh` passes `--after watchdog-reset`. A USB-Serial-JTAG reset is
-  only a *core* reset and does not re-sample the strapping pins, so without
-  this the chip can get stuck in download mode.
-- A planned mitigation is an on-screen "Firmware Update" button that writes
-  `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in `RTC_CNTL_OPTION1_REG` and reboots
-  straight into download mode, turning a hardware ritual into a tap.
-
-## Two ways this board bites during boot
-
-**The touch controller NACKs if you rush it.** Bring the display up the instant
-power arrives and `esp_lcd_touch_new_i2c_ft5x06()` fails with an I2C NACK. The
-BSP wraps that in `ESP_ERROR_CHECK`, so the whole application aborts and
-reboots; it survives the warm retry, which is what makes it look random.
-
-The driver hints at the cause first:
-
-```
-W i2c.master: Please check pull-up resistances whether be connected properly.
-E i2c.master: I2C hardware NACK detected
-E FT5x06: Touch controller FT5x06 initialization failed!
-abort() ... Rebooting...
-```
-
-`app_main()` therefore settles for 200 ms, brings up I2C and the PMIC, and only
-then starts the display. The shared bus also runs at **100 kHz**, not 400
-(`CONFIG_BSP_I2C_FAST_MODE=n`). Nothing on it — PMIC, expander, codec, touch —
-needs the speed.
-
-**The BSP's default LVGL buffer is slow enough to trip the watchdog.**
-`bsp_display_start()` asks for 20 rows in PSRAM with `buff_dma = false`. The SPI
-driver then bounces every flush through an internal DMA buffer, and with a
-nearly-full internal heap one screen took **twelve seconds** to paint:
-
-```
-E task_wdt: IDLE0 did not reset the watchdog ... CPU 0: taskLVGL
-I ui: ui up                                     <- 12.5 s after backlight on
-E ui: could not lock display for setup screen
-```
-
-Use `bsp_display_start_with_config()` with `buff_dma = true`,
-`buff_spiram = false` and a larger buffer. See `display_start()` in
-`main/app_main.c`. Wi-Fi and lwIP buffers move to PSRAM to pay for the internal
-memory, which is safe precisely because the display no longer touches PSRAM.
-
-## Audio
-
-`bsp_audio_init(NULL)` defaults to **22050 Hz**, and it no-ops on a second
-call. `bsp_audio_codec_microphone_init()` calls it with `NULL` if I²S is not
-already up. So to record at 16 kHz you must call `bsp_audio_init(&cfg_16k)`
-**first** — see `main/audio_capture.c`. Getting this wrong yields audio that
-plays back at the wrong speed and transcribes as gibberish.
-
-## After HID lands: the console moves, and so does reflashing
-
-Once `hid_kbd_start()` installs TinyUSB, the USB PHY belongs to the OTG
-controller. Two consequences, both permanent for that boot:
+one PHY. Once `hid_kbd_start()` installs TinyUSB to become a keyboard, the PHY
+belongs to the OTG controller, for the rest of that boot:
 
 **The console moves.** Every log line before that call arrives on the
 USB-Serial-JTAG port you flashed from. Everything after arrives on the
 composite CDC interface, because `tinyusb_console_init()` redirects it. The
 device re-enumerates at that moment, so your monitor will drop; reattach it to
-the new port. This is why HID is the *last* thing boot does — the AXP2101
-register dump, the audio bring-up and the Wi-Fi association are all already on
-the wire before the port changes.
+the new port. This is why TinyUSB is the *last* thing boot does.
 
-**Reflashing needs the button.** esptool can no longer reset the board into the
-ROM bootloader over USB, because the port it would talk to is a keyboard.
+**Reflashing needs the buttons.** esptool can no longer reset the board into
+the ROM bootloader over USB, because the port it would talk to is a keyboard,
+and there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`. To
+force the ROM bootloader:
 
-    hold BOOT, tap PWR, release BOOT
+    hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT
 
-Then flash. This applies to the browser installer too.
+Then flash. This applies to the browser installer too. `tools/flash.sh` passes
+`--after watchdog-reset`: a USB-Serial-JTAG reset is only a *core* reset and
+does not re-sample the strapping pins, so without it the chip can get stuck in
+download mode.
 
-To skip all of this during bring-up, build with HID off:
+**The shipping build takes no console input.** Halo has commands for taps,
+swipes and screenshots, but on the shipping build the console is the
+keyboard's own CDC interface, and any computer it is plugged into could drive
+the screen and read it, the settings PIN included. So input there is ignored
+(`halo_serial_in` in `main/ui/ui.cpp`).
 
-    idf.py menuconfig   # TapTalk -> Enumerate as a USB HID keyboard = n
+**The bring-up build** skips all of this. `sdkconfig.bringup` leaves the USB
+keyboard out, so the USB-Serial-JTAG console survives the whole run: esptool
+resets the board into the bootloader by itself, and Halo accepts its commands.
+Transcripts go out over Bluetooth only, and are logged when no computer is
+connected.
 
-The USB-Serial-JTAG console then survives, and transcripts are logged instead
-of typed.
+    tools/idf.sh -B build-bringup -DSDKCONFIG=build-bringup/sdkconfig \
+        -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+    BUILD_DIR=build-bringup tools/flash.sh
 
-## V2 differences (CO5300 + CST816)
+`tools/halo.py` sends those commands and turns `shot` into a PNG; the `ui`
+command (`main/ui/ui_debug.h`) shows the screens in states the hardware is not
+in.
 
-Same pins, same PMIC, same codec, same expander pinout. What differs, all
-confirmed on a V2 board:
+**A crash loop does not wedge the board.** Halo counts crash resets in RTC
+memory, and clears the count once the board has run for five seconds. After
+two in a row it starts once without the display and the touch screen, and the
+log names the start-up stage that crashed. The firmware then makes the I²C bus
+itself (`board_i2c_create`), so the power chip, the microphone, the tones, the
+BOOT button and the radios still work: BOOT still dictates, with no screen.
+The PWR key is read by Halo's touch task, so it does nothing in that start
+(holding it still powers the board off: that is the chip's own). The start
+after that is a normal one again
+(`0003-safe-mode-one-start.patch`: `tools/flash.sh` restarts the board with a
+watchdog reset, which Halo counts as a crash, so without it a fixed firmware
+would keep starting in safe mode until the power was cut).
 
-- **The panel needs powering up.** From power-off, a V2 panel comes up
-  without help. After a warm reset (the one esptool does after flashing) it
-  stays black, because a chip reset leaves the panel and its TCAL9534 expander
-  in whatever state the previous firmware left them. The BSP never touches
-  the expander. `panel_power_up()` in `main/app_main.c` drives P0 (LCD_RESET),
-  P1 (DSI_PWR_EN) and P2 (TP_RESET) the way Waveshare's factory firmware does:
-  all low, then power, then touch reset, then LCD reset. It runs on both
-  revisions, because V1's TCA9554 wires the same pins the same way, and it is
-  also what makes the touch controller answer in time for board detection.
-- **Touch is a CST816 at `0x15`.** The BSP applies a 16 px X gap to the panel
-  when it finds one. Its raw range is nearly the full panel (X 9..361,
-  Y 1..441 along the edges), unlike the FT3168's.
-- **The QMI8658 keeps its state across an ESP32 reset.** Until it was
-  soft-reset at boot (`0x60` <- `0xB0`, in `main/orient.c`), every sample read
-  0, 0, 0. With the board upright in portrait, it reads +1 g on X; in
-  landscape with USB-C at the top, +1 g on Y.
+A possible mitigation for the button ritual, not implemented: an on-screen
+"Firmware Update" button that writes `RTC_CNTL_FORCE_DOWNLOAD_BOOT` in
+`RTC_CNTL_OPTION1_REG` and reboots straight into download mode.

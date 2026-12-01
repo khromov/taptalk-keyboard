@@ -1,0 +1,89 @@
+diff --git a/libraries/Halo/src/Halo.h b/libraries/Halo/src/Halo.h
+index ef8a864..db3af44 100644
+--- a/libraries/Halo/src/Halo.h
++++ b/libraries/Halo/src/Halo.h
+@@ -80,10 +80,13 @@ void halo_cpu_scaling(bool on);
+ bool halo_boot_click();  // BOOT (GPIO0) pressed — in this frame, once per press (command boot — the same from the port)
+ // The PWR button — read by the AXP2101 power chip (polled every 100 ms): what happened since the last call — HALO_PWR_*
+ // bits. A short press — after release; a long one — after ~1.5 s, while it is still held (hold 6–10 s and the board
+-// powers off in hardware). The pwr and pwr long commands — the same from the port. Needs touch (cfg.touch): the chip
+-// is on its bus. Presses while the board sleeps (halo_sleep, really or "pretending") are not reported: PWR does not
+-// wake it, and the chip would hand them over only after the wake-up
+-enum : uint8_t { HALO_PWR_CLICK = 1, HALO_PWR_LONG = 2 };
++// powers off in hardware; both times are the chip's own settings, and its defaults). An edge — the button went down
++// or came up: the chip reports both, and does not say which. After a long press the next edge can only be the
++// release, which is how to tell that the button was let go before the board powered off. The pwr, pwr long and
++// pwr edge commands — the same from the port. Needs touch (cfg.touch): the chip is on its bus. Presses while the
++// board sleeps (halo_sleep, really or "pretending") are not reported: PWR does not wake it, and the chip would hand
++// them over only after the wake-up
++enum : uint8_t { HALO_PWR_CLICK = 1, HALO_PWR_LONG = 2, HALO_PWR_EDGE = 4 };
+ uint8_t halo_pwr_event();
+ // Battery — from the same power chip, every 2 s (from any task; the battery command — to the log)
+ struct HaloBattery {
+diff --git a/libraries/Halo/src/halo_touch.cpp b/libraries/Halo/src/halo_touch.cpp
+index 3a8d047..c3db3e9 100644
+--- a/libraries/Halo/src/halo_touch.cpp
++++ b/libraries/Halo/src/halo_touch.cpp
+@@ -13,7 +13,8 @@
+ // "lifted" event) — release at once; 60 ms without reports — likewise.
+ //
+ // On the same bus is the AXP2101 power chip (0x34): it reads the PWR button, not the ESP32. Every 100 ms the same task
+-// reads its interrupt flags (register 0x49: bit 3 — short press, after release; bit 2 — long, ~1.5 s, while held) and
++// reads its interrupt flags (register 0x49: bit 3 — short press, after release; bit 2 — long, ~1.5 s, while held;
++// bits 1 and 0 — the button went down, came up) and
+ // clears them by writing the same bits back, and asks the motion sensor whether it has seen motion (halo_power.cpp).
+ // The i2c_master driver has one bus for all the chips and interleaves them itself.
+ // Every 2 s — the battery: present (0x00, bit 3), USB (0x00 bit 5 and 0x01 bit 3 = 0), charging (0x01, bits 6..5 = 1),
+@@ -157,7 +158,7 @@ void ht_pwr_drop() {
+   uint8_t st;
+   if (!pmu) return;
+   ht_bus_lock();
+-  if (pmu_read(0x49, &st) && (st &= 0x0C)) reg_write(pmu, 0x49, st), LOG("pwr: pressed while asleep — ignored\n");
++  if (pmu_read(0x49, &st) && (st &= 0x0F)) reg_write(pmu, 0x49, st), LOG("pwr: pressed while asleep — ignored\n");
+   ht_bus_unlock();
+ }
+ 
+@@ -167,13 +168,14 @@ static void pmu_poll() {
+   uint8_t reg = 0x49, st = 0;
+   if (i2c_master_transmit_receive(pmu, &reg, 1, &st, 1, 20) != ESP_OK) return;
+   const bool drop = halo_asleep();
+-  if (!(st &= 0x0C)) return;
++  if (!(st &= 0x0F)) return;
+   const uint8_t clr[2] = {0x49, st};
+   i2c_master_transmit(pmu, clr, 2, 20);
+   if (drop) return (void)LOG("pwr: pressed while asleep — ignored\n");
+-  const uint8_t ev = (st & 0x08 ? HALO_PWR_CLICK : 0) | (st & 0x04 ? HALO_PWR_LONG : 0);
++  const uint8_t ev = (st & 0x08 ? HALO_PWR_CLICK : 0) | (st & 0x04 ? HALO_PWR_LONG : 0) | (st & 0x03 ? HALO_PWR_EDGE : 0);
+   __atomic_fetch_or(&pwr_ev, ev, __ATOMIC_RELAXED);
+-  LOG("pwr:%s%s\n", ev & HALO_PWR_CLICK ? " click" : "", ev & HALO_PWR_LONG ? " long" : "");
++  LOG("pwr:%s%s%s\n", ev & HALO_PWR_CLICK ? " click" : "", ev & HALO_PWR_LONG ? " long" : "",
++      st & 0x02 ? " down" : st & 0x01 ? " up" : "");
+ }
+ 
+ uint8_t halo_pwr_event() {
+@@ -424,10 +426,11 @@ bool ht_begin() {
+     found = dev != nullptr;
+     ht_touch_setup(false);  // full scan; the low-power one only in sleep
+   }
+-  // Power chip: interrupts for a short and a long PWR press (register 0x41, bits 3 and 2); clear the old flags
++  // Power chip: interrupts for a short and a long PWR press and for the button's two edges (register 0x41, bits 3
++  // to 0); clear the old flags
+   pmu = ht_i2c_device(0x34);
+   if (pmu) {
+-    pmu_update(0x41, 0x00, 0x0C);
++    pmu_update(0x41, 0x00, 0x0F);
+     reg_write(pmu, 0x49, 0x0F);
+     // Battery ADC, battery detection, fuel gauge
+     pmu_update(0x30, 0x00, 0x01), pmu_update(0x68, 0x00, 0x01), pmu_update(0x18, 0x00, 0x08);
+@@ -446,8 +449,9 @@ bool ht_begin() {
+     LOG("battery: %s, %d%%, %u mV, usb %s, %s\n", b.present ? "present" : "none", b.percent, b.mv, b.usb ? "yes" : "no",
+         b.charging ? "charging" : "not charging");
+   });
+-  halo_command("pwr", [](const char *a) {  // pwr / pwr long — the same as pressing the PWR button
+-    __atomic_fetch_or(&pwr_ev, strstr(a, "long") ? HALO_PWR_LONG : HALO_PWR_CLICK, __ATOMIC_RELAXED);
++  halo_command("pwr", [](const char *a) {  // pwr / pwr long / pwr edge — the same as the PWR button
++    __atomic_fetch_or(&pwr_ev, strstr(a, "long") ? HALO_PWR_LONG : strstr(a, "edge") ? HALO_PWR_EDGE : HALO_PWR_CLICK,
++                      __ATOMIC_RELAXED);
+   });
+ 
+   xTaskCreatePinnedToCore(touch_task, "halo_touch", 3072, nullptr, 12, &task, 0);

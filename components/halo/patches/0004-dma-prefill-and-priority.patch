@@ -1,0 +1,28 @@
+diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
+index cd13b97..159adc4 100644
+--- a/libraries/Halo/src/halo_display.cpp
++++ b/libraries/Halo/src/halo_display.cpp
+@@ -126,6 +126,13 @@ static void IRAM_ATTR own_px(const uint16_t *buf, int bytes) {  // pixels over D
+   gdma_ll_tx_clear_interrupt_status(&GDMA, dma_ch, GDMA_LL_EVENT_TX_TOTAL_EOF);
+   gdma_ll_tx_set_desc_addr(&GDMA, dma_ch, (uint32_t)desc);
+   gdma_ll_tx_start(&GDMA, dma_ch);
++  // Let the DMA put its first bytes into SPI's transmit FIFO before the clock starts. Started at once, SPI begins
++  // while that FIFO still reports "not ready" — on every band: the few instructions of go() are all the head start
++  // the DMA gets. If it ever loses that race (the memory bus is busy: Wi-Fi), SPI shifts out bits it does not have,
++  // the band goes to the panel as garbage and the queue stalls (take_free below). The flag clears within a handful of
++  // reads (5 at most, measured); the bound keeps a DMA that never delivers from hanging the interrupt handler
++  for (int i = 0; i < 400 && hw->dma_conf.outfifo_empty; i++) {
++  }
+   go();
+ }
+ 
+@@ -511,6 +518,9 @@ bool hd_begin(uint32_t hz, int buffers, uint8_t brightness, int x_offset) {
+     return false;
+   }
+   gdma_ll_tx_enable_interrupt(&GDMA, dma_ch, GDMA_LL_EVENT_TX_TOTAL_EOF, true);
++  // When several DMA channels want the bus, this one goes first (TLS runs AES and SHA through another one while
++  // it transfers): a byte late here is a band of garbage on the screen, a byte late there is a microsecond
++  gdma_ll_tx_set_priority(&GDMA, dma_ch, GDMA_LL_CHANNEL_MAX_PRIORITY);
+   free_sem = xSemaphoreCreateCounting(nbufs, nbufs);
+   spi_device_acquire_bus(dev_fast, portMAX_DELAY);  // the bus is ours for good: the driver no longer touches it
+ 

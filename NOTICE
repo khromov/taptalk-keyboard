@@ -4,28 +4,29 @@ TapTalk Keyboard
 The original source in this repository is dedicated to the public domain under
 CC0 1.0 Universal. See LICENSE.
 
-The exception is components/waveshare_amoled_1_8/: a modified copy of
-Waveshare's ESP32-S3-Touch-AMOLED-1.8 BSP 2.0.3, which stays under the Apache
-License 2.0 (see its LICENSE). Its README.md says what was changed.
+The exceptions are derived from HaloWatch (see below) and stay under its MIT
+License:
+
+  components/halo/patches/*.patch
+    Changes to HaloWatch's Halo library, applied at build time to a copy of its
+    sources: a run-time 180-degree flip, and keeping the application's log
+    levels while Halo streams binary data to the console.
+
+  main/ui/ui_shape.h
+    The big button's wave and ring rasteriser, taken from HaloWatch's music
+    player (HaloWatch/player.h) with one unused helper removed.
 
 Firmware binaries built from this repository statically link third-party
-components under the Apache License 2.0. Redistributing a binary requires
-retaining the following attributions.
+components under the Apache License 2.0 and the MIT License, and contain glyphs
+rendered from fonts and icons under the SIL Open Font License 1.1 and CC BY 4.0.
+Redistributing a binary requires retaining the following attributions.
 
   ESP-IDF
     Copyright (c) Espressif Systems (Shanghai) CO LTD
     Apache License 2.0
     https://github.com/espressif/esp-idf
 
-  Waveshare ESP32-S3-Touch-AMOLED-1.8 BSP (modified, see above),
-  esp_lcd_sh8601, qmi8658
-    Copyright (c) Waveshare
-    Apache License 2.0
-    https://github.com/waveshareteam/Waveshare-ESP32-components
-
-  esp_lcd_co5300, esp_lcd_touch, esp_lcd_touch_ft5x06,
-  esp_lcd_touch_cst816s, esp_codec_dev, esp_lvgl_port, esp_tinyusb,
-  esp_io_expander_tca9554, esp_lcd_panel_io_additions
+  esp_tinyusb, esp_codec_dev, qrcode
     Copyright (c) Espressif Systems (Shanghai) CO LTD
     Apache License 2.0
 
@@ -34,10 +35,39 @@ retaining the following attributions.
     MIT License
     https://github.com/hathach/tinyusb
 
-  LVGL
-    Copyright (c) 2021 LVGL Kft
+  QR Code generator library (bundled in qrcode)
+    Copyright (c) Project Nayuki
     MIT License
-    https://github.com/lvgl/lvgl
+    https://www.nayuki.io/page/qr-code-generator-library
+
+  qmi8658
+    Copyright (c) Waveshare
+    Apache License 2.0
+    https://github.com/waveshareteam/Waveshare-ESP32-components
+
+  HaloWatch: the Halo display, touch and UI library
+  (third_party/HaloWatch, a git submodule, compiled with the patches above)
+    Copyright (c) 2026 PopaSpinka
+    MIT License
+    https://github.com/khromov/HaloWatch
+    (original repository: https://github.com/PopaSpinka/HaloWatch)
+    Halo's ES8311 register sequence is based on Espressif's es8311 driver, and
+    its board start-up sequences on Waveshare's examples, both under the
+    Apache License 2.0.
+
+  Google Sans Flex (glyphs rendered into main/ui/src/halo_assets.cpp)
+    Copyright 2015 The Google Sans Flex Authors
+    SIL Open Font License 1.1
+    https://github.com/googlefonts/googlesans-flex
+
+  Font Awesome Free 6, Solid and Brands (glyphs rendered into
+  main/ui/src/halo_assets.cpp)
+    Copyright (c) Fonticons, Inc.
+    Icons: CC BY 4.0. Fonts: SIL Open Font License 1.1
+    https://fontawesome.com/license/free
+
+The installer page's drawing of the device (web/index.html) uses Font Awesome
+Free icon outlines, under CC BY 4.0; the attribution is in the page's source.
 
 The AXP2101 register map used in main/pmic.c was derived from XPowersLib
 (MIT License, Copyright (c) 2022 lewis he) and the AXP2101 datasheet v1.4.

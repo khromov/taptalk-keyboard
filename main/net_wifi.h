@@ -12,9 +12,9 @@
 #include "config_store.h"
 #include "esp_err.h"
 
-/* NVS, netif, the default event loop, and esp_wifi_init(). Must run before
- * either net_wifi_sta_connect() or provisioning_start(), which choose the
- * radio mode between them. */
+/* netif, the default event loop, and esp_wifi_init(). Must run after NVS is up
+ * (app_main does that first) and before either net_wifi_sta_connect() or
+ * provisioning_start(), which choose the radio mode between them. */
 esp_err_t net_init_common(void);
 
 /* Creates the station netif once. Provisioning needs it to scan; connecting
@@ -37,7 +37,7 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg);
  * credentials. The disconnect this causes is deliberate and posts nothing. */
 void net_wifi_sta_stop(void);
 
-/* The network we are on and our address on it, for the Wi-Fi sheet. False
+/* The network we are on and our address on it, for the Wi-Fi screen. False
  * while not associated with an address. */
 bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);
 

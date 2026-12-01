@@ -27,6 +27,21 @@ case "${1:-}" in
     ;;
 esac
 
+# The version stamp (CMakeLists.txt): the commit, plus -dirty for uncommitted
+# changes. Read here, on every run, and handed to CMake, for two reasons. CMake
+# reads git only when it configures, so an incremental build would keep the
+# commit the build directory was made at; a changed -D makes idf.py configure
+# again. And in a git worktree the container cannot read git at all: the
+# worktree's .git is a link to a directory that is not mounted.
+GIT_REV=()
+if rev=$(git -C "${REPO_ROOT}" rev-parse --short=7 HEAD 2>/dev/null); then
+  if [ -n "$(git -C "${REPO_ROOT}" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    rev="${rev}-dirty"
+  fi
+  GIT_REV=("-DTAPTALK_GIT_REV=${rev}")
+fi
+
+# ${a[@]+...}: an empty array is an error under `set -u` in macOS's bash 3.2.
 exec docker run --rm -t \
   -v "${REPO_ROOT}:/project" \
   -w /project \
@@ -34,4 +49,4 @@ exec docker run --rm -t \
   -e HOME=/tmp \
   "${ROOT_COMPONENTS[@]}" \
   "${IMAGE}" \
-  idf.py "$@"
+  idf.py ${GIT_REV[@]+"${GIT_REV[@]}"} "$@"

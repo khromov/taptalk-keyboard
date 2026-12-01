@@ -1,0 +1,245 @@
+#include "board.h"
+
+#include <stdbool.h>
+
+#include "driver/i2s_std.h"
+#include "esp_check.h"
+#include "esp_codec_dev_defaults.h"
+#include "esp_log.h"
+
+static const char *TAG = "board";
+
+/* I2S to the ES8311, per the board schematic and Waveshare's reference code. */
+#define I2S_PORT  I2S_NUM_1
+#define I2S_MCLK  16
+#define I2S_BCLK  9
+#define I2S_WS    45
+#define I2S_DOUT  8  /* ESP32 -> codec DAC -> speaker */
+#define I2S_DIN   10 /* microphone -> codec ADC -> ESP32 */
+
+/* The NS4150B speaker amplifier's enable line, active high. The codec driver
+ * switches it with the DAC; nothing else may drive this pin. */
+#define PA_ENABLE_GPIO 46
+
+/* The amplifier runs from 5 V and the codec's DAC from 3.3 V. esp_codec_dev
+ * turns these into a fixed hardware gain (20*log10(3.3/5) = -3.6 dB) that it
+ * offsets every output volume by; the beeper's volume was tuned with them. */
+#define PA_VOLTAGE  5.0f
+#define DAC_VOLTAGE 3.3f
+
+static i2s_chan_handle_t s_tx, s_rx;
+static bool s_tx_on, s_rx_on;
+static const audio_codec_data_if_t *s_data_if;
+static esp_codec_dev_handle_t s_mic, s_spk;
+
+esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out)
+{
+    ESP_RETURN_ON_FALSE(out != NULL, ESP_ERR_INVALID_ARG, TAG, "out is NULL");
+    *out = NULL;
+    i2c_master_bus_handle_t bus = NULL;
+    const esp_err_t err = i2c_master_get_bus_handle(BOARD_I2C_PORT, &bus);
+    if (err != ESP_OK || bus == NULL) {
+        ESP_LOGE(TAG, "I2C bus %d does not exist yet (%s): ui_init() creates it and must run first",
+                 (int)BOARD_I2C_PORT, esp_err_to_name(err));
+        return ESP_ERR_INVALID_STATE;
+    }
+    *out = bus;
+    return ESP_OK;
+}
+
+esp_err_t board_i2c_create(void)
+{
+    i2c_master_bus_handle_t bus = NULL;
+    if (i2c_master_get_bus_handle(BOARD_I2C_PORT, &bus) == ESP_OK && bus != NULL) {
+        return ESP_OK;
+    }
+    /* The same bus the display engine makes: internal pull-ups on, a short
+     * glitch filter, each device added at its own speed. */
+    const i2c_master_bus_config_t cfg = {
+        .i2c_port          = BOARD_I2C_PORT,
+        .sda_io_num        = BOARD_I2C_SDA,
+        .scl_io_num        = BOARD_I2C_SCL,
+        .clk_source        = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&cfg, &bus), TAG, "create I2C bus");
+    ESP_LOGW(TAG, "I2C bus %d created here: the display engine did not start", (int)BOARD_I2C_PORT);
+    return ESP_OK;
+}
+
+static void i2s_teardown(void)
+{
+    /* i2s_del_channel() refuses a channel that is still enabled. */
+    if (s_tx_on) {
+        (void)i2s_channel_disable(s_tx);
+        s_tx_on = false;
+    }
+    if (s_rx_on) {
+        (void)i2s_channel_disable(s_rx);
+        s_rx_on = false;
+    }
+    if (s_tx != NULL) {
+        (void)i2s_del_channel(s_tx);
+        s_tx = NULL;
+    }
+    if (s_rx != NULL) {
+        (void)i2s_del_channel(s_rx);
+        s_rx = NULL;
+    }
+}
+
+esp_err_t board_audio_init(void)
+{
+    if (s_data_if != NULL) {
+        return ESP_OK;
+    }
+
+    /* One controller, both directions: the ES8311 is a single I2S slave with
+     * a DAC on DOUT and an ADC on DIN, clocked by our MCLK/BCLK/WS. */
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_PORT, I2S_ROLE_MASTER);
+    /* Send zeros when the writer falls behind, so a stalled beep goes quiet
+     * instead of looping the last DMA buffer through the speaker. */
+    chan_cfg.auto_clear = true;
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx, &s_rx), TAG, "I2S%d channels",
+                        (int)I2S_PORT);
+
+    const i2s_std_config_t std_cfg = {
+        .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(BOARD_AUDIO_SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+        .gpio_cfg =
+            {
+                .mclk = I2S_MCLK,
+                .bclk = I2S_BCLK,
+                .ws   = I2S_WS,
+                .dout = I2S_DOUT,
+                .din  = I2S_DIN,
+                .invert_flags = {.mclk_inv = false, .bclk_inv = false, .ws_inv = false},
+            },
+    };
+
+    esp_err_t err = i2s_channel_init_std_mode(s_tx, &std_cfg);
+    if (err == ESP_OK) {
+        err = i2s_channel_enable(s_tx);
+        s_tx_on = err == ESP_OK;
+    }
+    if (err == ESP_OK) {
+        err = i2s_channel_init_std_mode(s_rx, &std_cfg);
+    }
+    if (err == ESP_OK) {
+        err = i2s_channel_enable(s_rx);
+        s_rx_on = err == ESP_OK;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2S%d at %d Hz: %s", (int)I2S_PORT, BOARD_AUDIO_SAMPLE_RATE,
+                 esp_err_to_name(err));
+        i2s_teardown();
+        return err;
+    }
+
+    audio_codec_i2s_cfg_t i2s_cfg = {
+        .port      = I2S_PORT,
+        .rx_handle = s_rx,
+        .tx_handle = s_tx,
+    };
+    s_data_if = audio_codec_new_i2s_data(&i2s_cfg);
+    if (s_data_if == NULL) {
+        ESP_LOGE(TAG, "codec data interface");
+        i2s_teardown();
+        return ESP_ERR_NO_MEM;
+    }
+
+    ESP_LOGI(TAG, "I2S%d up: %d Hz, 16-bit, mono, duplex", (int)I2S_PORT, BOARD_AUDIO_SAMPLE_RATE);
+    return ESP_OK;
+}
+
+/* One ES8311 codec instance with its own control port and GPIO interface, the
+ * way Waveshare's reference code builds each of the two handles: the chip is
+ * the I2S slave (master_mode false), clocked from our MCLK (use_mclk), with an
+ * analog microphone. */
+static esp_codec_dev_handle_t new_es8311(const char *what, esp_codec_dec_work_mode_t mode,
+                                         esp_codec_dev_type_t dev_type)
+{
+    if (board_audio_init() != ESP_OK) {
+        return NULL;
+    }
+    i2c_master_bus_handle_t bus;
+    if (board_i2c_bus(&bus) != ESP_OK) {
+        return NULL;
+    }
+
+    const audio_codec_gpio_if_t *gpio_if = audio_codec_new_gpio();
+    audio_codec_i2c_cfg_t i2c_cfg = {
+        .port       = BOARD_I2C_PORT,
+        .addr       = ES8311_CODEC_DEFAULT_ADDR, /* 0x30: the 8-bit form of 0x18 */
+        .bus_handle = bus,
+    };
+    const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
+
+    const audio_codec_if_t *codec_if = NULL;
+    if (gpio_if != NULL && ctrl_if != NULL) {
+        es8311_codec_cfg_t cfg = {
+            .ctrl_if     = ctrl_if,
+            .gpio_if     = gpio_if,
+            .codec_mode  = mode,
+            .pa_pin      = PA_ENABLE_GPIO,
+            .pa_reverted = false,
+            .master_mode = false,
+            .use_mclk    = true,
+            .digital_mic = false,
+            .invert_mclk = false,
+            .invert_sclk = false,
+            .hw_gain     = {.pa_voltage = PA_VOLTAGE, .codec_dac_voltage = DAC_VOLTAGE},
+        };
+        /* Talks to the chip: an I2C failure here is a missing or unpowered
+         * codec, not a configuration problem. */
+        codec_if = es8311_codec_new(&cfg);
+    }
+
+    esp_codec_dev_handle_t dev = NULL;
+    if (codec_if != NULL) {
+        esp_codec_dev_cfg_t dev_cfg = {
+            .dev_type = dev_type,
+            .codec_if = codec_if,
+            .data_if  = s_data_if,
+        };
+        dev = esp_codec_dev_new(&dev_cfg);
+    }
+
+    if (dev == NULL) {
+        ESP_LOGE(TAG, "ES8311 %s: %s", what,
+                 gpio_if == NULL || ctrl_if == NULL ? "out of memory"
+                 : codec_if == NULL                 ? "codec did not answer on I2C"
+                                                    : "codec device");
+        if (codec_if != NULL) {
+            audio_codec_delete_codec_if(codec_if);
+        }
+        if (ctrl_if != NULL) {
+            audio_codec_delete_ctrl_if(ctrl_if);
+        }
+        if (gpio_if != NULL) {
+            audio_codec_delete_gpio_if(gpio_if);
+        }
+    }
+    return dev;
+}
+
+esp_codec_dev_handle_t board_codec_microphone(void)
+{
+    if (s_mic == NULL) {
+        /* The chip in both directions, exposed as an input device. */
+        s_mic = new_es8311("microphone", ESP_CODEC_DEV_WORK_MODE_BOTH, ESP_CODEC_DEV_TYPE_IN);
+    }
+    return s_mic;
+}
+
+esp_codec_dev_handle_t board_codec_speaker(void)
+{
+    if (s_spk == NULL) {
+        /* The DAC only, but registered as an IN_OUT device, as Waveshare's
+         * reference code does; this is the configuration the board is known
+         * to work in alongside the microphone. */
+        s_spk = new_es8311("speaker", ESP_CODEC_DEV_WORK_MODE_DAC, ESP_CODEC_DEV_TYPE_IN_OUT);
+    }
+    return s_spk;
+}

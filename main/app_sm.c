@@ -1,5 +1,7 @@
 #include "app_sm.h"
 
+#include <string.h>
+
 #include "audio_capture.h"
 #include "beeper.h"
 #include "ble_kbd.h"
@@ -41,6 +43,65 @@ static bool s_has_pending;
  * quiet. NET_CHANGED subsumes SETTINGS_CHANGED: rejoining reloads everything. */
 static app_event_t s_deferred = EV_NONE;
 
+/* Where the dictation that Send and Undo would act on was typed. */
+static hid_host_t s_host = HID_HOST_NONE;
+
+/* What a refused press said was missing (ACT_HINT_NOT_READY), for as long as
+ * that line is on the screen; NULL otherwise. An error reports something that
+ * happened, and stays until the next recording. This line names a condition,
+ * so it goes when the condition does: left up, the screen reads "Ready" over
+ * "No computer connected". */
+static const char *s_hint;
+
+/* Every error line this task shows, and every clearing of it, goes through
+ * these two, so that s_hint never outlives its own line. */
+static void show_error(const char *text)
+{
+    s_hint = NULL;
+    ui_set_error(text);
+}
+
+static void clear_msg(void)
+{
+    s_hint = NULL;
+    ui_clear_msg();
+}
+
+/* What a press would be refused for right now, or NULL when nothing is
+ * missing. */
+static const char *not_ready_reason(void)
+{
+    return !s_usb                                      ? "No computer connected"
+         : !s_wifi_up                                  ? "Wi-Fi not connected"
+         : config_stt_uses_tls(&s_cfg) && !s_time_ok   ? "Clock not synced"
+                                                       : NULL;
+}
+
+/* Bluetooth is switched on and a computer is paired: typing has somewhere to
+ * go as soon as that computer is in range. */
+static bool bluetooth_has_a_computer(void)
+{
+#if CONFIG_TAPTALK_ENABLE_BLE
+    return ble_kbd_enabled() && ble_kbd_bonded();
+#else
+    return false;
+#endif
+}
+
+/* What a stored setting changes outside s_cfg itself. */
+static void apply_config(void)
+{
+    hid_kbd_set_layout(config_kbd_layout(&s_cfg));
+    orient_set_mode(s_cfg.orientation);
+}
+
+/* Which of two parked events wins: entering setup (an erase) over a rejoin
+ * over a plain reload, each of which does everything the next one does. */
+static int deferred_rank(app_event_t ev)
+{
+    return ev == EV_ENTER_SETUP ? 3 : ev == EV_NET_CHANGED ? 2 : ev == EV_SETTINGS_CHANGED ? 1 : 0;
+}
+
 app_state_t app_sm_state(void) { return s_state; }
 bool app_sm_has_pending(void) { return s_has_pending; }
 
@@ -49,9 +110,9 @@ void app_sm_post(app_event_t event)
     if (s_queue == NULL) {
         return;
     }
-    /* Never block: the caller may be the LVGL render task, a Wi-Fi event
-     * handler, or an HTTP worker, none of which may stall. A dropped event is
-     * recoverable; a stalled render task is not. */
+    /* Never block: the caller may be the UI task, a Wi-Fi event handler, or
+     * an HTTP worker, none of which may stall. A dropped event is
+     * recoverable; a stalled UI task is not. */
     if (xQueueSend(s_queue, &event, 0) != pdTRUE) {
         ESP_LOGW(TAG, "event queue full, dropped event %d", (int)event);
     }
@@ -98,11 +159,15 @@ static void run_actions(uint32_t actions)
             }
             app_sm_post(EV_PMIC_OK);
         } else {
-            ui_set_error("PMIC not found");
+            show_error("PMIC not found");
             app_sm_post(EV_PMIC_FAIL);
         }
     }
     if (actions & ACT_PROV_START) {
+        /* Setup is also where an erase from the settings page lands: read
+         * what is stored now, so that an erased device does not offer a way
+         * Back to a network it no longer knows. */
+        (void)config_load(&s_cfg);
         prov_info_t info;
         if (provisioning_start(&info) == ESP_OK) {
             /* Paint the setup screen BEFORE the network scan, so entering setup
@@ -112,7 +177,7 @@ static void run_actions(uint32_t actions)
             ui_show_setup(&info, config_is_provisioned(&s_cfg));
             provisioning_scan();
         } else {
-            ui_set_error("Setup AP failed");
+            show_error("Setup AP failed");
         }
     }
     if (actions & ACT_PROV_STOP) {
@@ -125,14 +190,14 @@ static void run_actions(uint32_t actions)
         vTaskDelay(pdMS_TO_TICKS(400));
         provisioning_stop();
         (void)config_load(&s_cfg);
+        apply_config(); /* the setup page sets the layout and the orientation too */
     }
     if (actions & ACT_CONFIG_RELOAD) {
         /* Saved from the LAN settings page. Everything that reads s_cfg reads it
          * fresh per use (the STT request, the Send chord, the TLS guard), and the
          * typing task is idle -- the state machine only gets here when quiet. */
         (void)config_load(&s_cfg);
-        hid_kbd_set_layout(config_kbd_layout(&s_cfg));
-        orient_set_mode(s_cfg.orientation);
+        apply_config();
         ESP_LOGI(TAG, "settings reloaded");
     }
     if (actions & ACT_WIFI_RESTART) {
@@ -155,7 +220,7 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_REC_START) {
         /* A new recording clears whatever went wrong last time. */
-        ui_clear_msg();
+        clear_msg();
         audio_record_begin();
     }
     if (actions & ACT_REC_STOP) {
@@ -166,7 +231,7 @@ static void run_actions(uint32_t actions)
         const uint8_t *wav = audio_clip_wav(&total);
         ui_set_status("Transcribing...");
         if (stt_start(&s_cfg, wav, total) != ESP_OK) {
-            ui_set_error(stt_error());
+            show_error(stt_error());
             app_sm_post(EV_STT_FAIL);
         }
     }
@@ -198,24 +263,33 @@ static void run_actions(uint32_t actions)
         /* Before ACT_CLIP_DISCARD below wipes the reason. This is what turns
          * "button goes red, then nothing" into an explanation. */
         beeper_play(BEEP_ERROR);
-        ui_set_error(audio_clip_reject_reason());
+        show_error(audio_clip_reject_reason());
     }
     if (actions & ACT_CLIP_DISCARD) {
         audio_clip_discard();
     }
     if (actions & ACT_HINT_NOT_READY) {
         beeper_play(BEEP_ERROR);
-        ui_set_error(!s_usb                      ? "No computer connected"
-                   : !s_wifi_up                  ? "Wi-Fi not connected"
-                   : config_stt_uses_tls(&s_cfg) && !s_time_ok ? "Clock not synced"
-                                                               : "Not ready");
+        const char *why = not_ready_reason();
+        show_error(why != NULL ? why : "Not ready");
+        s_hint = why; /* sm_task takes the line down when this stops being true */
+        /* No computer to type into, and Bluetooth has none to offer either:
+         * it is switched off, or nothing is paired (a new device, or one whose
+         * computer was forgotten). The line above says what is wrong; the
+         * Bluetooth screen is where it is put right, so open it. With a
+         * computer paired but away there is nothing to do there, and the
+         * line is all there is to say. */
+        if (!s_usb && !bluetooth_has_a_computer()) {
+            ui_show_bluetooth();
+        }
     }
     if (actions & ACT_SHOW_ERROR) {
         beeper_play(BEEP_ERROR);
         /* Prefer the real reason over a generic one. */
-        ui_set_error(!config_is_provisioned(&s_cfg) ? "Not configured - tap Setup"
-                   : stt_error()[0] != '\0'      ? stt_error()
-                                                 : "Error - tap Setup or wait");
+        /* "Settings": Wi-Fi, with its setup hotspot, is the first thing there. */
+        show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Settings"
+                 : stt_error()[0] != '\0'      ? stt_error()
+                                               : "Error - wait, or open Settings");
     }
 }
 
@@ -239,12 +313,26 @@ static void sm_task(void *arg)
              * because tud_mounted() is configured bus-powered and never reports
              * a cable unplug on a board that keeps running on battery -- so the
              * icon would otherwise stay lit forever. Two signals, two meanings. */
+            const bool vbus = pmic_vbus_present();
+            hid_kbd_set_usb_power(vbus); /* before asking who is there: it is part of the answer */
+            ui_set_usb(vbus);
+            ui_set_ble((int)ble_kbd_status());
             const bool usb_now = hid_kbd_mounted();
             if (usb_now != s_usb) {
                 app_sm_post(usb_now ? EV_USB_MOUNT : EV_USB_UNMOUNT);
             }
-            ui_set_usb(pmic_vbus_present());
-            ui_set_ble((int)ble_kbd_status());
+            /* Send and Undo act on what was typed into one particular host. If
+             * that host has gone, or typing now goes somewhere else, they have
+             * nothing to act on: Undo would backspace over someone else's text. */
+            const hid_host_t host = hid_kbd_host();
+            if (host != s_host) {
+                s_host = host;
+                if (s_has_pending) {
+                    ESP_LOGI(TAG, "the host changed; the last dictation can no longer be sent or undone");
+                    s_has_pending = false;
+                    ui_set_pending(false);
+                }
+            }
 
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
@@ -260,9 +348,15 @@ static void sm_task(void *arg)
             error_ticks = 0;
         }
 
-        /* A LAN save never lands mid-dictation: park it until we are quiet. */
-        if ((ev == EV_SETTINGS_CHANGED || ev == EV_NET_CHANGED) && !sm_is_quiet(s_state)) {
-            if (s_deferred != EV_NET_CHANGED) {
+        /* A save or an erase from the settings page never lands mid-dictation:
+         * park it until we are quiet. (Entering setup is only parked during a
+         * dictation, where it would otherwise be ignored and an erased device
+         * would carry on with the credentials it still holds in RAM.) */
+        const bool dictating = s_state == ST_RECORDING || s_state == ST_UPLOADING ||
+                               s_state == ST_TYPING || s_state == ST_SENDING;
+        if (((ev == EV_SETTINGS_CHANGED || ev == EV_NET_CHANGED) && !sm_is_quiet(s_state)) ||
+            (ev == EV_ENTER_SETUP && dictating)) {
+            if (deferred_rank(ev) > deferred_rank(s_deferred)) {
                 s_deferred = ev;
             }
             ESP_LOGI(TAG, "holding %s until the current dictation finishes", sm_event_name(ev));
@@ -314,12 +408,23 @@ static void sm_task(void *arg)
          * clear "Typing…", and a silent clip deserves to say so rather than
          * look like nothing happened. */
         if (ev == EV_TYPE_DONE) {
-            ui_clear_msg();
+            clear_msg();
         } else if (ev == EV_STT_EMPTY) {
             ui_set_status("No speech detected");
         }
 
         run_actions(out.actions);
+
+        /* A hint is true only while the thing it names is missing. The moment
+         * that changes -- the computer or the network is back, or something
+         * else is now what is missing -- the line is out of date: take it
+         * down, and the screen's own second line says what holds now. */
+        if (s_hint != NULL) {
+            const char *why = not_ready_reason();
+            if (why == NULL || strcmp(why, s_hint) != 0) {
+                clear_msg();
+            }
+        }
 
         if (s_deferred != EV_NONE && sm_is_quiet(s_state)) {
             app_sm_post(s_deferred);
@@ -334,6 +439,6 @@ void app_sm_start(const app_config_t *cfg)
 
     s_queue = xQueueCreate(EVENT_QUEUE_DEPTH, sizeof(app_event_t));
     configASSERT(s_queue != NULL);
-    /* Core 1, alongside LVGL and audio; core 0 belongs to the radio. */
+    /* Core 1, alongside audio; core 0 belongs to the radio. */
     xTaskCreatePinnedToCore(sm_task, "app_sm", 5120, NULL, 5, NULL, 1);
 }

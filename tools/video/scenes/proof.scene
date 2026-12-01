@@ -1,0 +1,15 @@
+# The proof take: a dictation from press to "Send or undo", then a look at Settings and back. 7.4 s.
+#
+#   tools/video/capture.py tools/video/scenes/proof.scene -o OUT
+#
+# The world before frame 0 is capture.py's default (ready, Wi-Fi, Bluetooth connected, battery 82 %, …);
+# lines here without a time would change it.
+
+0      state ready
+0.4    talk 2.2                 # hold the big button 2.2 s: listening with a voice, then transcribing
+3.4    state typing
+3.9    state ready; pending on  # typed: Undo and Send light up
+4.5    tap settings             # the gear
+5.3    fling up 1400 220        # flick the list towards its end
+6.4    swipe back               # from the left edge: back to the main screen
+7.4    end

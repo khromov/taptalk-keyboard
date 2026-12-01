@@ -16,29 +16,40 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 
-# LVGL's draw buffer now lives in internal DMA memory (see app_main.c), which
-# costs 29 KB of a scarce pool. Wi-Fi and lwIP buffers pay it back: PSRAM is no
-# longer on the display's critical path, so there is nothing left for them to
-# contend with there.
+# Zero-initialised statics may live in PSRAM. That moves the .bss of lwIP and
+# the Wi-Fi libraries there by itself, and main/linker.lf sends the screens'
+# own state after them (some 20 KB of items that only the frame task reads).
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# Wi-Fi and lwIP buffers go to PSRAM when it has room. The display's DMA
+# buffers (two bands of 11.8 KB, components/halo) must be internal, and
+# internal RAM is the pool this board runs out of first.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
-# REQUIRED, not cosmetic. The BSP puts LVGL's draw buffer in PSRAM
-# (buff_spiram = true) and the SH8601 driver DMAs straight out of it. The
-# default is a 32-byte data cache line, and with Octal PSRAM the SPI master
-# then rejects the buffer: every flush fails with
-#   E lcd_panel.io.spi: panel_io_spi_tx_color(395): spi transmit (queue) color failed
-# and the panel shows a torn, half-painted frame. All three of Waveshare's
-# display examples set this; omitting it cost a bring-up cycle.
-CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
-
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Halo (the display engine, components/halo) is written against a 1 ms tick:
+# its frame pacing and DMA timeouts are a few ticks long, and at 100 Hz they
+# would round to nothing. Power management must stay off for the same reason
+# it is off in the Arduino core Halo comes from: the engine switches the CPU
+# clock itself and drives the display's SPI and DMA registers directly.
 CONFIG_FREERTOS_HZ=1000
+# Halo's `sys` command and its trace read per-task and per-core run times;
+# without these three it does not compile. It treats the counter as
+# microseconds, so the clock must be esp_timer.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
 
 # Early boot logs on USB-Serial-JTAG; once hid_kbd_start() installs TinyUSB the
 # PHY moves to the OTG controller and esp_tusb_init_console() redirects the log
 # to the composite CDC interface. The device re-enumerates at that moment.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+# The system event task runs our Wi-Fi and IP handlers. At the default 2304 it
+# was down to 468 bytes free under test: one deeper log line from overflowing.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
 
 # TinyUSB: one CDC (console) + one HID (keyboard). The task's core is set at
 # runtime (hid_kbd.c: core 0, with the radio); esp_tinyusb has no Kconfig for
@@ -53,56 +64,14 @@ CONFIG_TINYUSB_HID_COUNT=1
 # handshake failure with a misleading error.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
-# The handshake buffers are large; freeing them between requests keeps the
-# 960 KB clip and LVGL's framebuffers from fighting over heap.
+# The handshake buffers are large; freeing them between requests keeps them
+# from sitting on heap the next recording needs.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
 CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
-
-# LVGL: 16-bit colour matches the SH8601's RGB565 pipeline.
-CONFIG_LV_COLOR_DEPTH_16=y
-CONFIG_LV_FONT_MONTSERRAT_28=y
-CONFIG_LV_FONT_MONTSERRAT_36=y
-CONFIG_LV_USE_QRCODE=y
-
-# The BSP's bsp_display_start_with_config() ignores cfg->buffer_size and
-# cfg->flags entirely -- it recomputes the buffer from Kconfig and hardcodes
-# buff_dma=false. So these are the only knobs that do anything.
-#
-# The default of 100 rows is 368*100*2 = 147 KB. With buff_dma and buff_spiram
-# both false, esp_lvgl_port allocates it with MALLOC_CAP_DEFAULT, and anything
-# over SPIRAM_MALLOC_ALWAYSINTERNAL (16 KB by default) lands in PSRAM anyway.
-# QSPI DMA out of PSRAM, with the 64-byte cache line octal PSRAM requires, is
-# what painted the setup screen in white bands.
-#
-# 16 rows is 368*16*2 = 11,776 bytes, which is under ESP-IDF's DEFAULT
-# SPIRAM_MALLOC_ALWAYSINTERNAL threshold of 16384. So the buffer lands in
-# internal RAM -- DMA-capable and cache-coherent -- without touching the
-# threshold at all.
-#
-# It previously used 32 rows (23,552 B) and RAISED the threshold to 32768 to
-# force that allocation internal. That forced EVERY sub-32KB allocation
-# internal too: Wi-Fi, lwIP, TinyUSB, httpd, and the SPI driver's DMA
-# descriptors. Internal free fell from 73K to 63K with a largest block of 31K,
-# and esp_lcd_panel_draw_bitmap() started failing -- at which point
-# esp_lvgl_port never calls lv_display_flush_ready(), and the render task waits
-# forever holding the LVGL lock. The screen freezes; every other task keeps
-# running, so the log looks healthy.
-#
-# Never widen a global allocator policy to satisfy one allocation.
-CONFIG_BSP_DISPLAY_LVGL_BUF_HEIGHT=16
-
 
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
-
-
-# LVGL fails silently by default: LV_ASSERT_HANDLER is a bare `while(1);` and
-# LV_USE_LOG is off, so an out-of-memory inside the renderer hangs the task
-# without printing anything. It cost a day. Now it says "Out of memory" first.
-CONFIG_LV_USE_LOG=y
-CONFIG_LV_LOG_LEVEL_WARN=y
-CONFIG_LV_LOG_PRINTF=y
 
 # Bluetooth LE keyboard (main/ble_kbd.c). NimBLE rather than Bluedroid: it is
 # the smaller host, and internal RAM is what this board runs out of first.
@@ -121,11 +90,10 @@ CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="TapTalk Keyboard"
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 
 # Internal RAM, paid back for Bluetooth. With the controller and NimBLE in,
-# the idle internal heap fell from 69 KB to 17 KB (largest block 9 KB), and the
-# display's SPI flushes started failing ("spi transmit (queue) color failed"):
-# torn frames, and a third of the frame rate. These move code that defaults to
-# IRAM -- which on the S3 is carved out of the same internal SRAM as the heap --
-# back to flash, and TLS buffers to PSRAM:
+# the idle internal heap falls by about 50 KB, and the display's DMA bands,
+# the Wi-Fi driver and every task stack all come out of what is left. These
+# move code that defaults to IRAM -- which on the S3 is carved out of the same
+# internal SRAM as the heap -- back to flash, and TLS buffers to PSRAM:
 #  - the BLE controller's ~15 KB of IRAM code. A keyboard sends a few reports
 #    a second, so the controller's flash-cache latency is invisible.
 #  - Wi-Fi's ~18 KB of IRAM fast paths. That costs peak throughput, and the

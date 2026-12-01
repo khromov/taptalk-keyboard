@@ -8,7 +8,6 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "pmic.h"
 #include "ui.h"
 
 static const char *TAG = "button";
@@ -22,55 +21,63 @@ static const char *TAG = "button";
 #define POLL_MS          10
 #define DEBOUNCE_SAMPLES 3
 
-/* PWR goes over I2C, so it is polled less often than the GPIO. A second tap
- * within DOUBLE_TAP_MS of the first makes Undo; otherwise the first is Send,
- * which therefore lands DOUBLE_TAP_MS after the tap. */
-#define PWR_EVERY        3 /* polls of BOOT per poll of PWR: 30 ms */
-#define DOUBLE_TAP_MS    400
+/* PWR presses come from the display engine, which reads the AXP2101 every
+ * 100 ms, so asking more often than this gains nothing. */
+#define PWR_EVERY        3 /* polls of BOOT per look at PWR: 30 ms */
 
-static bool s_pwr_ok;
+/* With a dictation typed and waiting, BOOT does two things: a tap sends it,
+ * a hold dictates another phrase after it. A press is a tap if it is over
+ * within this long; held longer, the recording starts at that moment, and its
+ * tone is what tells the user to start speaking. */
+#define TAP_MS           350
 
-/* Send or Undo from PWR. Same order as the touch handlers -- note the press
- * for the screen, click, post -- except that with nothing pending the state
- * machine would ignore it in silence, which in the dark reads as a dead
- * button. So say so with the error tone instead. */
-static void pwr_action(app_event_t ev)
+/* Send and Undo have something to act on: the same test as the screen's own
+ * two buttons, so a hardware button never clicks for what the screen shows as
+ * unavailable. */
+static bool can_act(void)
 {
+    return app_sm_has_pending() && app_sm_state() == ST_IDLE_READY;
+}
+
+/* PWR undoes the dictation just typed. With nothing to undo the state machine
+ * would ignore it in silence, which without looking at the screen reads as a
+ * dead button, so say so with the error tone instead.
+ *
+ * Only a tap is ours. A press of a second or more is a long press, the start
+ * of holding PWR down to power the board off: ui_pwr_event() itself shows the
+ * countdown for that, and nothing is undone when it is let go. */
+static void pwr_poll(void)
+{
+    const uint8_t ev = ui_pwr_event();
+    if (!(ev & UI_PWR_CLICK)) {
+        return;
+    }
     ui_note_hw_button();
-    if (!app_sm_has_pending()) {
-        ESP_LOGI(TAG, "PWR %s: nothing typed to act on", ev == EV_SEND ? "Send" : "Undo");
+    if (!can_act()) {
+        ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
         return;
     }
-    ESP_LOGI(TAG, "PWR %s", ev == EV_SEND ? "Send" : "Undo");
+    ESP_LOGI(TAG, "PWR Undo");
     beeper_play(BEEP_PRESS);
-    app_sm_post(ev);
+    app_sm_post(EV_UNDO);
 }
 
-static void pwr_poll(void)
+/* Same order as the touch handlers: the tone is bound to the button, not to
+ * what the state machine makes of it, so a refused press still clicks (and
+ * then gets the error tone). */
+static void talk_start(void)
 {
-    static bool tap_pending;
-    static int64_t tap_us;
-    const int64_t now = esp_timer_get_time();
+    ESP_LOGD(TAG, "BOOT talk");
+    beeper_play(BEEP_PRESS);
+    app_sm_post(EV_BTN_PRESS);
+}
 
-    const uint8_t ev = pmic_pwrkey_poll();
-    if (ev != 0) {
-        ESP_LOGI(TAG, "PWR key events 0x%02x", ev);
-    }
-    if (ev & PMIC_PWRKEY_SHORT) {
-        if (tap_pending && now - tap_us <= DOUBLE_TAP_MS * 1000) {
-            tap_pending = false;
-            pwr_action(EV_UNDO);
-            return;
-        }
-        tap_pending = true;
-        tap_us = now;
-        return;
-    }
-    if (tap_pending && now - tap_us > DOUBLE_TAP_MS * 1000) {
-        tap_pending = false;
-        pwr_action(EV_SEND);
-    }
+static void talk_stop(void)
+{
+    ESP_LOGD(TAG, "BOOT released");
+    beeper_play(BEEP_RELEASE);
+    app_sm_post(EV_BTN_RELEASE);
 }
 
 static void button_task(void *arg)
@@ -79,12 +86,21 @@ static void button_task(void *arg)
     bool pressed = false;
     int agree = 0;
     int pwr_tick = 0;
+    bool talking = false;  /* this press is holding a recording open */
+    bool deciding = false; /* this press is a tap or a hold, not known yet */
+    int64_t down_us = 0;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
-        if (s_pwr_ok && ++pwr_tick >= PWR_EVERY) {
+        if (++pwr_tick >= PWR_EVERY) {
             pwr_tick = 0;
             pwr_poll();
+        }
+        /* Held past a tap: it is a hold, and the recording starts now. */
+        if (deciding && esp_timer_get_time() - down_us >= TAP_MS * 1000) {
+            deciding = false;
+            talking = true;
+            talk_start();
         }
         const bool level_pressed = gpio_get_level(BOOT_GPIO) == 0;
         if (level_pressed == pressed) {
@@ -97,18 +113,23 @@ static void button_task(void *arg)
         agree = 0;
         pressed = level_pressed;
 
-        /* Same order as the touch handlers: the tone is bound to the button,
-         * not to what the state machine makes of it, so a refused press still
-         * clicks (and then gets the error tone). */
         if (pressed) {
-            ESP_LOGD(TAG, "BOOT pressed");
             ui_note_hw_button();
+            if (can_act()) {
+                deciding = true;
+                down_us = esp_timer_get_time();
+            } else {
+                talking = true;
+                talk_start();
+            }
+        } else if (deciding) {
+            deciding = false;
+            ESP_LOGI(TAG, "BOOT Send");
             beeper_play(BEEP_PRESS);
-            app_sm_post(EV_BTN_PRESS);
-        } else {
-            ESP_LOGD(TAG, "BOOT released");
-            beeper_play(BEEP_RELEASE);
-            app_sm_post(EV_BTN_RELEASE);
+            app_sm_post(EV_SEND);
+        } else if (talking) {
+            talking = false;
+            talk_stop();
         }
     }
 }
@@ -124,15 +145,12 @@ esp_err_t hw_button_start(void)
     };
     ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "gpio0");
 
-    s_pwr_ok = pmic_pwrkey_init() == ESP_OK;
-    if (!s_pwr_ok) {
-        ESP_LOGW(TAG, "PWR key unavailable; Send and Undo are on-screen only");
-    }
-
-    /* Core 1 with the state machine and audio. Tiny stack: it only polls. */
+    /* Core 1 with the state machine and audio. It only polls, but a PWR tap
+     * logs and plays a tone from here, and 2560 bytes left that path about
+     * 500 to spare. */
     ESP_RETURN_ON_FALSE(
-        xTaskCreatePinnedToCore(button_task, "button", 2560, NULL, 4, NULL, 1) == pdPASS,
+        xTaskCreatePinnedToCore(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
         ESP_FAIL, TAG, "task");
-    ESP_LOGI(TAG, "BOOT is hold-to-talk; PWR taps Send, double-taps Undo");
+    ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo");
     return ESP_OK;
 }

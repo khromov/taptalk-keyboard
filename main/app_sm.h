@@ -9,8 +9,8 @@
 /* Takes a copy of cfg; the credentials are read once at boot. */
 void app_sm_start(const app_config_t *cfg);
 
-/* Safe from any task, and from LVGL callbacks. Drops the event if the queue
- * is full rather than blocking a caller that may be the LVGL render task. */
+/* Safe from any task, the screen's frame task included. Drops the event if the
+ * queue is full rather than blocking a caller that may be drawing a frame. */
 void app_sm_post(app_event_t event);
 
 /* Snapshot for the UI. Cheap; no lock needed, single writer, word-sized. */

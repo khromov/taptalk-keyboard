@@ -33,16 +33,19 @@ static uint8_t s_send_mod, s_send_key; /* the chord OP_SEND strikes */
 static int s_last_typed_units;         /* cursor advances from the last OP_TYPE, for Undo */
 
 /* Which host an operation goes to. Chosen once at the start of each operation
- * and held to the end, so a dictation never straddles two machines. USB wins
- * while a host has enumerated us there; otherwise Bluetooth. */
-typedef enum { HOST_NONE, HOST_USB, HOST_BLE } host_t;
-static host_t s_host;
-static host_t s_last_typed_host; /* where the text Undo would delete landed */
+ * (hid_kbd_host()) and held to the end, so a dictation never straddles two
+ * machines. */
+static hid_host_t s_host;
+static hid_host_t s_last_typed_host; /* where the text Undo would delete landed */
 
 #define KEY_MS CONFIG_TAPTALK_KEY_INTERVAL_MS
 /* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
  * them any faster only queues them up in the stack. */
 #define BLE_KEY_MS 12
+
+/* What decides the host: the Bluetooth switch, and power on the USB cable. */
+static volatile bool s_bluetooth = true;
+static volatile bool s_usb_power = true;
 
 /* Written once during boot, before the typing task exists; read-only after. */
 static const keymap_layout_t *s_layout = &keymap_us;
@@ -128,7 +131,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     (void)instance; (void)report_id; (void)report_type; (void)buffer; (void)bufsize;
 }
 
-static bool usb_up(void) { return tud_mounted(); }
+/* A host has enumerated us, and the cable is still in: on a board that keeps
+ * running on its battery, tud_mounted() alone stays true after an unplug. */
+static bool usb_up(void) { return tud_mounted() && s_usb_power; }
 
 /* ---------------------------------------------------------------- sending */
 
@@ -214,25 +219,34 @@ esp_err_t hid_kbd_start(void)
 /* core/typeplan.c decides which reports a character becomes, including the
  * release frame that keeps "aa" from arriving as "a". This function only puts
  * them on the wire. */
-static bool host_up(host_t h)
+static bool host_up(hid_host_t h)
 {
     switch (h) {
-    case HOST_USB: return usb_up();
-    case HOST_BLE: return ble_kbd_ready();
-    default:       return false;
+    case HID_HOST_USB: return usb_up();
+    case HID_HOST_BLE: return ble_kbd_ready();
+    default:           return false;
     }
 }
 
-static host_t pick_host(void)
+/* With Bluetooth switched on and a computer paired, typing goes over Bluetooth
+ * and nowhere else, cable or no cable: which of two attached computers is
+ * meant is not something the board can work out, and guessing from what
+ * happens to be plugged in sent dictations to the wrong one, or to none.
+ * Otherwise -- Bluetooth off, or on with nothing paired yet -- over USB. */
+hid_host_t hid_kbd_host(void)
 {
-    if (usb_up()) return HOST_USB;
-    if (ble_kbd_ready()) return HOST_BLE;
-    return HOST_NONE;
+    if (s_bluetooth && ble_kbd_bonded()) {
+        return ble_kbd_ready() ? HID_HOST_BLE : HID_HOST_NONE;
+    }
+    return usb_up() ? HID_HOST_USB : HID_HOST_NONE;
 }
 
-static const char *host_name(host_t h)
+void hid_kbd_set_bluetooth(bool on) { s_bluetooth = on; }
+void hid_kbd_set_usb_power(bool present) { s_usb_power = present; }
+
+static const char *host_name(hid_host_t h)
 {
-    return h == HOST_USB ? "USB" : h == HOST_BLE ? "Bluetooth" : "no host";
+    return h == HID_HOST_USB ? "USB" : h == HID_HOST_BLE ? "Bluetooth" : "no host";
 }
 
 /* One keyboard report to the operation's host, then the inter-key gap. A BLE
@@ -242,9 +256,9 @@ static bool send_frame(const hid_step_t *f)
     bool ok;
     int gap_ms = KEY_MS;
     switch (s_host) {
-    case HOST_USB: ok = usb_send(f->mod, f->key); break;
-    case HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
-    default:       ok = false; break;
+    case HID_HOST_USB: ok = usb_send(f->mod, f->key); break;
+    case HID_HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
+    default:           ok = false; break;
     }
     if (ok) {
         vTaskDelay(pdMS_TO_TICKS(gap_ms));
@@ -366,9 +380,9 @@ static void type_task(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         s_abort = false;
-        s_host  = pick_host();
+        s_host  = hid_kbd_host();
 
-        if (s_host == HOST_NONE) {
+        if (s_host == HID_HOST_NONE) {
 #if !CONFIG_TAPTALK_ENABLE_HID
             /* Bring-up build with nobody paired: say what would have happened. */
             if (s_op == OP_TYPE) {
@@ -405,7 +419,7 @@ static void type_task(void *arg)
 bool hid_kbd_mounted(void)
 {
 #if CONFIG_TAPTALK_ENABLE_HID
-    return usb_up() || ble_kbd_ready();
+    return hid_kbd_host() != HID_HOST_NONE;
 #else
     return true; /* bring-up: record anyway; type_task logs what it would type */
 #endif

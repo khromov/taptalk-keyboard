@@ -1,6 +1,6 @@
 #include "pmic.h"
 
-#include "bsp/esp-bsp.h"
+#include "board.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -17,6 +17,15 @@ static const char *TAG = "pmic";
 #define REG_CHIP_ID   0x03
 #define REG_PWRON_STS 0x20
 #define REG_PWROFF_STS 0x21
+#define REG_PWROFF_EN 0x22 /* bit1: holding PWR for OFFLEVEL powers the board off */
+/* How long the PWR key takes to do things. Bits 5:4 IRQLEVEL, when a press
+ * turns from short into long: 1, 1.5, 2 or 2.5 s. Bits 3:2 OFFLEVEL, how long
+ * it is held to power the board off: 4, 6, 8 or 10 s. Bits 1:0 ONLEVEL, how
+ * long it is pressed to power on: 0.128, 0.512, 1 or 2 s. */
+#define REG_PWRKEY_TIMES 0x27
+#define PWRKEY_IRQLEVEL_SHIFT 4
+#define PWRKEY_OFFLEVEL_SHIFT 2
+#define PWRKEY_LEVEL_MASK 0x03
 #define REG_DCDC_ONOFF 0x80 /* DO NOT WRITE: bit0 is DCDC1 = the 3.3 V rail
                              * powering the ESP32-S3 itself. Clearing it kills
                              * the board mid-instruction. Read only. */
@@ -27,17 +36,6 @@ static const char *TAG = "pmic";
 #define REG_ALDO3_VOL 0x94
 #define REG_ALDO4_VOL 0x95
 #define REG_BAT_PCT   0xA4
-/* The PWR key. 0x22 and 0x27 decide what holding it does (power off or
- * restart, and after how long); this file only ever READS them, for the log.
- * 0x41 enables, and 0x49 latches, the key's interrupt flags: bit 0 released,
- * bit 1 pressed, bit 2 long press, bit 3 short press. 0x49 is
- * write-1-to-clear, and its upper four bits (battery and VBUS events) are
- * always written as 0, which leaves them alone. */
-#define REG_PWROFF_EN     0x22
-#define REG_PWRKEY_LEVELS 0x27
-#define REG_INTEN2        0x41
-#define REG_INTSTS2       0x49
-#define PWRKEY_FLAGS      0x0F
 
 #define CHIP_ID_A 0x4A /* what XPowersLib requires */
 #define CHIP_ID_B 0x47 /* reported by some dies */
@@ -52,11 +50,14 @@ static uint16_t aldo_code_to_mv(uint8_t code) { return (uint16_t)(500u + (code &
 
 static i2c_master_dev_handle_t s_dev;
 
-/* Called twice on purpose: once from app_main() before the display comes up,
- * so the rails and the I2C bus have settled, and once as the state machine's
- * first action so the UI can report the result. */
+/* Called twice on purpose: once from app_main() straight after ui_init(),
+ * before the codec is opened, and once as the state machine's first action so
+ * the UI can report the result. */
 static bool s_done;
 static pmic_status_t s_status;
+
+/* The PWR key's times as the chip has them (pmic_pwr_times()). */
+static uint16_t s_pwr_long_ms = PMIC_PWR_LONG_MS, s_pwr_off_ms = PMIC_PWR_OFF_MS;
 
 static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 {
@@ -67,11 +68,19 @@ static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 
 bool pmic_vbus_present(void)
 {
-    uint8_t v;
-    if (s_dev == NULL || reg_read(REG_STATUS1, &v) != ESP_OK) {
+    /* A read that fails (the bus is shared with the touch chip, the codec and
+     * the accelerometer) says nothing about the cable: try once more, and then
+     * keep the last answer. Typing over USB stops when this turns false. */
+    static bool last;
+    if (s_dev == NULL) {
         return false;
     }
-    return (v & STATUS1_VBUS_GOOD) != 0;
+    uint8_t v;
+    if (reg_read(REG_STATUS1, &v) != ESP_OK && reg_read(REG_STATUS1, &v) != ESP_OK) {
+        return last;
+    }
+    last = (v & STATUS1_VBUS_GOOD) != 0;
+    return last;
 }
 
 static esp_err_t reg_write(uint8_t reg, uint8_t val)
@@ -93,40 +102,10 @@ static esp_err_t reg_update(uint8_t reg, uint8_t clear_mask, uint8_t set_mask)
     return reg_write(reg, nv);
 }
 
-esp_err_t pmic_pwrkey_init(void)
-{
-    if (s_dev == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    uint8_t off_en = 0, levels = 0, en2 = 0, sts2 = 0;
-    (void)reg_read(REG_PWROFF_EN, &off_en);
-    (void)reg_read(REG_PWRKEY_LEVELS, &levels);
-    (void)reg_read(REG_INTEN2, &en2);
-    (void)reg_read(REG_INTSTS2, &sts2);
-    ESP_LOGI(TAG, "PWR key: 0x22=0x%02X 0x27=0x%02X 0x41=0x%02X 0x49=0x%02X", off_en, levels, en2,
-             sts2);
-
-    /* Drop key events from before boot, then latch short presses. */
-    ESP_RETURN_ON_ERROR(reg_write(REG_INTSTS2, PWRKEY_FLAGS), TAG, "clear key flags");
-    return reg_update(REG_INTEN2, 0x00, PMIC_PWRKEY_SHORT);
-}
-
-uint8_t pmic_pwrkey_poll(void)
-{
-    uint8_t sts = 0;
-    if (s_dev == NULL || reg_read(REG_INTSTS2, &sts) != ESP_OK) {
-        return 0;
-    }
-    sts &= PWRKEY_FLAGS;
-    if (sts != 0) {
-        (void)reg_write(REG_INTSTS2, sts);
-    }
-    return sts;
-}
-
 static void dump_rails(const char *when)
 {
     static const uint8_t regs[] = {REG_STATUS1,   REG_STATUS2,    REG_PWRON_STS, REG_PWROFF_STS,
+                                   REG_PWROFF_EN, REG_PWRKEY_TIMES,
                                    REG_DCDC_ONOFF, REG_DCDC1_VOL, REG_LDO_ONOFF0, REG_ALDO1_VOL,
                                    REG_ALDO2_VOL,  REG_ALDO3_VOL, REG_ALDO4_VOL,  REG_BAT_PCT};
     ESP_LOGI(TAG, "--- AXP2101 registers (%s) ---", when);
@@ -145,6 +124,34 @@ static void dump_rails(const char *when)
     }
 }
 
+void pmic_log_registers(const char *when)
+{
+    if (s_dev != NULL) {
+        dump_rails(when);
+    }
+}
+
+void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms)
+{
+    *long_ms = s_pwr_long_ms;
+    *off_ms  = s_pwr_off_ms;
+}
+
+/* IRQLEVEL: 1 s and three steps of 0.5 s. OFFLEVEL: 4 s and three of 2 s. */
+static void pwr_times_read(void)
+{
+    uint8_t v;
+    if (reg_read(REG_PWRKEY_TIMES, &v) != ESP_OK) {
+        ESP_LOGW(TAG, "PWR key times did not read; taking them as %u and %u ms", s_pwr_long_ms,
+                 s_pwr_off_ms);
+        return;
+    }
+    s_pwr_long_ms = (uint16_t)(1000u + 500u * ((v >> PWRKEY_IRQLEVEL_SHIFT) & PWRKEY_LEVEL_MASK));
+    s_pwr_off_ms  = (uint16_t)(4000u + 2000u * ((v >> PWRKEY_OFFLEVEL_SHIFT) & PWRKEY_LEVEL_MASK));
+    ESP_LOGI(TAG, "PWR key: a long press after %u ms, power off after %u ms (0x27 = 0x%02X)",
+             s_pwr_long_ms, s_pwr_off_ms, v);
+}
+
 esp_err_t pmic_init(pmic_status_t *out)
 {
     if (s_done) {
@@ -157,15 +164,18 @@ esp_err_t pmic_init(pmic_status_t *out)
         *out = (pmic_status_t){0};
     }
 
-    ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "bsp_i2c_init");
-
-    const i2c_device_config_t dev_cfg = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = AXP2101_ADDR,
-        .scl_speed_hz    = 100000,
-    };
-    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bsp_i2c_get_handle(), &dev_cfg, &s_dev), TAG,
-                        "add axp2101");
+    /* Halo has a handle on this chip too, for the PWR key and the battery.
+     * The i2c_master driver serialises the two, transaction by transaction. */
+    if (s_dev == NULL) {
+        i2c_master_bus_handle_t bus;
+        ESP_RETURN_ON_ERROR(board_i2c_bus(&bus), TAG, "no I2C bus");
+        const i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address  = AXP2101_ADDR,
+            .scl_speed_hz    = 100000,
+        };
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev_cfg, &s_dev), TAG, "add axp2101");
+    }
 
     uint8_t id = 0;
     if (reg_read(REG_CHIP_ID, &id) != ESP_OK) {
@@ -182,11 +192,34 @@ esp_err_t pmic_init(pmic_status_t *out)
 
     dump_rails("before");
 
-    /* The only two writes we make. ALDO1 = 3.3 V, then enable it.
-     * Voltage first, so the rail never comes up at the wrong level. */
+    /* Two of the three writes we make. ALDO1 = 3.3 V, then enable it. Voltage
+     * first, so the rail never comes up at the wrong level. Halo has just
+     * switched ALDO1 off (see pmic.h), so "before" shows it off and the enable
+     * is a real write on every boot, not a formality. */
     const uint8_t code = aldo_mv_to_code(3300); /* == 0x1C */
     ESP_RETURN_ON_ERROR(reg_update(REG_ALDO1_VOL, ALDO_VOL_MASK, code), TAG, "set ALDO1 voltage");
     ESP_RETURN_ON_ERROR(reg_update(REG_LDO_ONOFF0, 0x00, ALDO1_EN_BIT), TAG, "enable ALDO1");
+
+    /* The third and last write: how long the PWR key takes. Holding it powers
+     * the board off, in the chip itself: after 4 s now, not the chip's own 6.
+     * And a press stops being a tap (Undo) after 1 s instead of 1.5, which is
+     * when the screen starts its countdown to that power-off (ui_off.h): three
+     * of the four seconds are then visibly a hold, with a way out. ONLEVEL,
+     * the press that powers the board on, stays as it is. Only these four bits
+     * change. If the write fails the chip keeps its times, and the read-back
+     * below is what the screen goes by. */
+    _Static_assert(PMIC_PWR_LONG_MS >= 1000 && PMIC_PWR_LONG_MS <= 2500 && PMIC_PWR_LONG_MS % 500 == 0,
+                   "IRQLEVEL is 1 to 2.5 s in steps of 0.5");
+    _Static_assert(PMIC_PWR_OFF_MS >= 4000 && PMIC_PWR_OFF_MS <= 10000 && PMIC_PWR_OFF_MS % 2000 == 0,
+                   "OFFLEVEL is 4 to 10 s in steps of 2");
+    const uint8_t levels = (uint8_t)((((PMIC_PWR_LONG_MS - 1000) / 500) << PWRKEY_IRQLEVEL_SHIFT) |
+                                     (((PMIC_PWR_OFF_MS - 4000) / 2000) << PWRKEY_OFFLEVEL_SHIFT));
+    if (reg_update(REG_PWRKEY_TIMES,
+                   (PWRKEY_LEVEL_MASK << PWRKEY_IRQLEVEL_SHIFT) | (PWRKEY_LEVEL_MASK << PWRKEY_OFFLEVEL_SHIFT),
+                   levels) != ESP_OK) {
+        ESP_LOGW(TAG, "PWR key times not set; the chip keeps its own");
+    }
+    pwr_times_read();
 
     dump_rails("after");
 

@@ -1,22 +1,34 @@
 /* Bluetooth LE keyboard (HID over GATT), on NimBLE.
  *
- * The second way to reach a host, after USB: hid_kbd.c types over USB while a
- * host has enumerated us there, and over Bluetooth otherwise. Same report
- * format as USB (report ID 1, 8-byte boot keyboard report), so typeplan's
- * frames go out unchanged.
+ * The other way to reach a host, beside USB; hid_kbd.c decides which one a
+ * dictation goes to (hid_kbd_host()). Same report format as USB (report ID 1,
+ * 8-byte boot keyboard report), so typeplan's frames go out unchanged.
+ *
+ * It can be switched off (ble_kbd_set_enabled): the board then neither
+ * advertises nor keeps a connection. Switched off at power-on, the Bluetooth
+ * stack is not started at all, which leaves its ~35 KB of internal RAM free.
  *
  * Pairing is gated. A NEW host can pair only while the pairing window is open:
- * whenever nothing is paired yet, and for BLE_PAIR_WINDOW_S after power-on.
- * Outside it the board is not discoverable, and a host that tries anyway is
- * dropped. A host that is already paired can always reconnect. Without the gate
- * anyone nearby could pair while your computer is away and receive the next
- * dictation. */
+ * whenever nothing is paired yet, for BLE_PAIR_WINDOW_S after power-on, and for
+ * BLE_PAIR_WINDOW_S after ble_kbd_open_pairing(). Outside it the board is not
+ * discoverable, and a host that tries anyway is dropped. A host that is already
+ * paired can always reconnect. Without the gate anyone nearby could pair while
+ * your computer is away and receive the next dictation.
+ *
+ * There is one connection slot: while a host is connected the board does not
+ * advertise at all, so a second host can pair only once the first lets go.
+ *
+ * Every function here is safe from any task. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define BLE_PAIR_WINDOW_S 180
 
@@ -30,15 +42,37 @@ typedef enum {
  * advertising. Call after nvs_flash_init(): bonds live in NVS. */
 esp_err_t ble_kbd_start(void);
 
+/* Switches the Bluetooth keyboard on or off. On: starts the stack if it is
+ * not running yet (ble_kbd_start), then advertises to the paired host, and to
+ * new ones while the pairing window is open. Off: drops the connection and
+ * goes silent; pairings are kept. Safe from any task. */
+void ble_kbd_set_enabled(bool on);
+bool ble_kbd_enabled(void);
+
 /* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);
 
 ble_kbd_status_t ble_kbd_status(void);
 
+/* At least one host is paired (a bond is stored). */
+bool ble_kbd_bonded(void);
+
 /* Sends one 8-byte keyboard report. Blocks briefly while the stack's buffers
  * drain; returns false if the host went away or the stack stayed full. Call
- * from one task only (hid_kbd.c's typing task). */
+ * from one task only (hid_kbd.c's typing task) -- the one exception to "any
+ * task" above. */
 bool ble_kbd_send_report(uint8_t mod, uint8_t key);
 
-/* Deletes every bond, drops any connection, and reopens pairing. */
+/* Opens the pairing window for BLE_PAIR_WINDOW_S from now, even with hosts
+ * already paired, and advertises as discoverable straight away -- or, if a host
+ * is connected, as soon as it disconnects, if the window is still open then.
+ * Calling it again restarts the window. */
+void ble_kbd_open_pairing(void);
+
+/* Deletes every bond, drops any connection, and reopens pairing (open until a
+ * host pairs, since none is paired). Returns once the bonds are gone. */
 void ble_kbd_forget_all(void);
+
+#ifdef __cplusplus
+}
+#endif
