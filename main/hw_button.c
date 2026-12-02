@@ -16,14 +16,17 @@ static const char *TAG = "button";
 #define BOOT_GPIO GPIO_NUM_0
 
 /* Polled rather than interrupt-driven: a contact that bounces needs a debounce
- * timer either way, and 10 ms of latency on a hold-to-talk button is nothing.
- * A level must hold for DEBOUNCE_SAMPLES polls before it counts. */
-#define POLL_MS          10
-#define DEBOUNCE_SAMPLES 3
+ * timer either way. A new level must hold for a few polls in a row before it
+ * counts. Few for a press, whose tone the user is waiting for (5-10 ms after
+ * the contact closes); more for a release, where a contact that bounces open
+ * for a moment must not end the dictation. */
+#define POLL_MS         5
+#define PRESS_SAMPLES   2
+#define RELEASE_SAMPLES 4
 
 /* PWR presses come from the display engine, which reads the AXP2101 every
  * 100 ms, so asking more often than this gains nothing. */
-#define PWR_EVERY        3 /* polls of BOOT per look at PWR: 30 ms */
+#define PWR_EVERY        6 /* polls of BOOT per look at PWR: 30 ms */
 
 /* With a dictation typed and waiting, BOOT does two things: a tap sends it,
  * a hold dictates another phrase after it. A press is a tap if it is over
@@ -109,7 +112,7 @@ static void button_task(void *arg)
             agree = 0;
             continue;
         }
-        if (++agree < DEBOUNCE_SAMPLES) {
+        if (++agree < (level_pressed ? PRESS_SAMPLES : RELEASE_SAMPLES)) {
             continue;
         }
         agree = 0;
