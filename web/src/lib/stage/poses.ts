@@ -20,6 +20,8 @@ export interface Extras {
 	boot: number;
 	cable: number;
 	rings: number;
+	/** The computer (laptop.ts) that the Bluetooth chapter links to. */
+	laptop: number;
 }
 
 export type StageState = Pose & Extras;
@@ -37,8 +39,9 @@ export const POSES: Record<string, Pose> = {
 	undo: { rx: 3, ry: -17, rz: 5, x: 0, y: 0, s: 1.05 },
 	// The right edge towards the viewer so the port reads, room on the right for the cable.
 	usb: { rx: 8, ry: -63, rz: 0, x: -5, y: 2, s: 1.02 },
-	// Face on and smaller, with room for the rings.
-	pair: { rx: 0, ry: 0, rz: 0, x: 0, y: 0, s: 0.9 }
+	// Smaller and turned a little towards the laptop behind it on the right; the stage moves it aside for the laptop
+	// and shrinks the two to fit by the room the layout leaves (pair.ts).
+	pair: { rx: 2, ry: 10, rz: 0, x: 0, y: 0, s: 0.8 }
 };
 
 const FALLBACK: Pose = POSES.hello;
@@ -48,11 +51,24 @@ export const CHAPTER_STATES: StageState[] = CHAPTERS.map((c) => ({
 	...(POSES[c.id] ?? FALLBACK),
 	boot: c.bootKey ? 1 : 0,
 	cable: c.cable ? 1 : 0,
-	rings: c.rings ? 1 : 0
+	rings: c.rings ? 1 : 0,
+	// Bluetooth is the chapter about the link, so it shows what the device links to.
+	laptop: c.rings ? 1 : 0
 }));
 
 // Indexed loops over this, not for..of: these run every frame and must not allocate iterators.
-const KEYS = ['rx', 'ry', 'rz', 'x', 'y', 's', 'boot', 'cable', 'rings'] as const satisfies readonly (keyof StageState)[];
+const KEYS = [
+	'rx',
+	'ry',
+	'rz',
+	'x',
+	'y',
+	's',
+	'boot',
+	'cable',
+	'rings',
+	'laptop'
+] as const satisfies readonly (keyof StageState)[];
 
 /** A fresh state, for callers to keep and write into. */
 export function stageState(from: StageState = CHAPTER_STATES[0]): StageState {

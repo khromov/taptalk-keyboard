@@ -23,6 +23,12 @@
 	/* Layout */
 	--gutter: clamp(20px, 5vw, 72px);
 	--maxw: 1280px;
+	/* The story's box: on wider screens the text column and the device stay this close together, centred.
+	   Must equal STORY_MAX in #lib/layout.ts, which the 3D stage frames by. */
+	--story-max: 1560px;
+	/* The sections under the story (install, callouts, footer): the story box less its gutters, so the header, the
+	   chapter text and the sections share one left and right edge at every width */
+	--section-max: calc(var(--story-max) - 2 * 72px);
 	--radius: 12px;
 	--header-h: 64px;
 	--hairline: 1px solid var(--rule);

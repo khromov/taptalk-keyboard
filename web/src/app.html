@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-type="grotesk">
+<html lang="en">
 	<!--
 		The device's screens on this page are the VocaKey firmware's own, recorded frame by frame. Their icons are from
 		Font Awesome Free 6 by @fontawesome, https://fontawesome.com, licence https://fontawesome.com/license/free
@@ -11,15 +11,6 @@
 		<meta name="color-scheme" content="light only" />
 		<meta name="theme-color" content="#f3f3ef" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
-		<script>
-			// The type theme (typography.css), applied before first paint so the page never flashes another face.
-			// Only from ?type= (TypeSwitcher keeps it up to date), never remembered: the plain URL always shows what
-			// visitors see.
-			try {
-				var t = new URLSearchParams(location.search).get('type');
-				if (/^(grotesk|wide|condensed|serif)$/.test(t || '')) document.documentElement.dataset.type = t;
-			} catch (e) {}
-		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

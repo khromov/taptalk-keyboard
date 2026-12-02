@@ -2,16 +2,17 @@
 	The page: a scroll story over a sticky 3D stage, then the install steps.
 
 	Layout contract with the stage (DeviceStage): the stage is a sticky, full-viewport box whose canvas covers it, and
-	the chapter text scrolls over it. Landscape (at least 900px wide and 1.1:1): text in a left column, from the gutter
-	to 46% of the width; the device is centred at 68% across. Otherwise: the device is in the upper part of the viewport
-	and the text sits in the bottom 44%.
+	the chapter text scrolls over it. Landscape (at least 900px wide and 1.1:1) lays out in the story's box, centred and
+	at most --story-max wide (#lib/layout.ts): text in a left column, from the gutter to 46% of the box; the device is
+	centred at 68% across the box. Otherwise: the device is in the upper part of the viewport and the text sits in the
+	bottom 44%.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { CHAPTERS } from '#lib/story.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { createScreenPlayer } from '#lib/screen/player.ts';
-	import { trackChapter, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
+	import { trackChapter, snapToSteps, smoothstep, type ChapterTracker } from '#lib/scroll.ts';
 	import DeviceStage from '#lib/components/DeviceStage.svelte';
 	import ComputerCard from '#lib/components/ComputerCard.svelte';
 	import Headline from '#lib/components/Headline.svelte';
@@ -19,7 +20,7 @@
 	import Callouts from '#lib/components/Callouts.svelte';
 	import SiteHeader from '#lib/components/SiteHeader.svelte';
 	import SiteFooter from '#lib/components/SiteFooter.svelte';
-	import TypeSwitcher from '#lib/components/TypeSwitcher.svelte';
+	import PriceBadge, { ON_DEVICE } from '#lib/components/PriceBadge.svelte';
 
 	const TOTAL = String(CHAPTERS.length).padStart(2, '0');
 
@@ -30,6 +31,8 @@
 	let live = $state(false);
 	let reducedMotion = $state(false);
 	let headerSolid = $state(false);
+	/** The device has come to rest after its intro spin: the price sticker can land on it. */
+	let settled = $state(false);
 	let story: HTMLElement;
 
 	let tracker: ChapterTracker | undefined;
@@ -44,6 +47,7 @@
 		motion.addEventListener('change', onMotion);
 		tracker = trackChapter(story);
 		const stop = tracker.subscribe((c) => (chapter = c));
+		const unsnap = snapToSteps(tracker, { reducedMotion: () => reducedMotion });
 		// The story reads fine without the device, so a player that cannot start costs only the stage
 		let screen: ScreenPlayer | undefined;
 		try {
@@ -67,6 +71,7 @@
 		return () => {
 			motion.removeEventListener('change', onMotion);
 			stop();
+			unsnap();
 			tracker?.destroy();
 			removeEventListener('scroll', onScroll);
 			cancelAnimationFrame(frame);
@@ -78,6 +83,7 @@
 	 * A step's text is held in place (sticky) while its chapter is within a quarter of the scroll position, and fades
 	 * over the next stretch, so neighbouring steps never show together. It also slides a little: up from below as it
 	 * arrives, on up as it leaves. Faded text stays in the accessibility tree (opacity only): it carries the story.
+	 * The fade starts 0.14 from the step, which is as far from one as snapToSteps lets the scroll rest (its tolerance).
 	 */
 	function copyStyle(i: number, c: number) {
 		const d = c - i;
@@ -85,6 +91,13 @@
 		const slide = reducedMotion ? 0 : -Math.max(-0.5, Math.min(0.5, d)) * 64;
 		return { opacity, slide };
 	}
+
+	/** The price sticker is part of the first screen only: it is gone by half way to the second step. */
+	function priceStyle(c: number) {
+		const t = smoothstep(0.04, 0.45, c);
+		return { opacity: 1 - t, lift: reducedMotion ? 0 : -t * 24 };
+	}
+	const price = $derived(live ? priceStyle(chapter) : undefined);
 </script>
 
 <SiteHeader solid={headerSolid} />
@@ -93,7 +106,7 @@
 	<section class="story" bind:this={story} aria-label="What it does">
 		<div class="stage" aria-hidden="true">
 			{#if player}
-				<DeviceStage {player} {getChapter} {reducedMotion} />
+				<DeviceStage {player} {getChapter} {reducedMotion} onsettled={() => (settled = true)} />
 				<ComputerCard {player} {getChapter} {reducedMotion} />
 			{/if}
 		</div>
@@ -117,6 +130,22 @@
 							<p class="lede">{ch.body}</p>
 						</div>
 					</div>
+					{#if i === 0 && player}
+						<!-- After the hero's text, so a screen reader hears the price after the headline. Only with the
+						     device, since it is stuck on the device. It lands once the stage's intro spin (2.4 s, all but
+						     still by 2, timed on the same frames) has settled, so never on a turning device. -->
+						<div
+							class="price"
+							style:opacity={price?.opacity}
+							style:visibility={price?.opacity === 0 ? 'hidden' : null}
+							style:--lift={price ? `${price.lift}px` : null}
+							style:--on-x={ON_DEVICE.x}
+							style:--on-y={ON_DEVICE.y}
+							style:--on-size={ON_DEVICE.size}
+						>
+							<span class="corner"><PriceBadge show={settled} /></span>
+						</div>
+					{/if}
 				</article>
 			{/each}
 		</div>
@@ -127,7 +156,6 @@
 </main>
 
 <SiteFooter />
-<TypeSwitcher />
 
 <style>
 	/*
@@ -217,17 +245,69 @@
 		text-wrap: pretty;
 	}
 
-	/* Landscape (the shared layout rule): a left column, vertically centred; the device is on the right */
+	/*
+	 * The price sticker, stuck on the device's top right corner like a sticker on a product shot: over the corner of
+	 * the case, never its screen. PriceBadge's ON_DEVICE (--on-x, --on-y, --on-size) gives its place and size in units
+	 * of the device's height on screen, from the device's centre; --device-x, --device-y and --device here repeat the
+	 * shared layout rule (stage/framing.ts) that puts the device there.
+	 *
+	 * In flow at the top of the first step but sticky at the top of the viewport, where the stage is, so it stays on
+	 * the device while it fades instead of scrolling away. Zero height: it takes no room from the step. Its width is the
+	 * stage's (100cqw: the viewport's less any scrollbar), which the device is framed by.
+	 */
+	.price {
+		position: sticky;
+		top: 0;
+		height: 0;
+		container-type: inline-size;
+		transform: translateY(var(--lift, 0px));
+		/* Portrait: across the middle, 34% of the way down, 38% of the height tall but no wider than 58% of the width
+		   (the case is 37.6 x 45.2 mm) */
+		--device: min(38svh, 58cqw * 45.2 / 37.6);
+		--device-x: 50cqw;
+		--device-y: 34svh;
+	}
+	.corner {
+		position: absolute;
+		left: calc(var(--device-x) + var(--on-x) * var(--device));
+		/* Never under the header, should a short window bring the device up to it */
+		top: max(
+			calc(var(--device-y) + var(--on-y) * var(--device)),
+			calc(var(--header-h) + var(--on-size) * var(--device) / 2 + 8px)
+		);
+		translate: -50% -50%;
+		display: flex;
+		--badge-size: calc(var(--on-size) * var(--device));
+	}
+
+	/* Landscape (the shared layout rule): a left column in the story's box, vertically centred; the device is on the
+	   right. The box is centred and at most --story-max wide, so on a very wide screen the text stays near the device. */
 	@media (min-width: 900px) and (min-aspect-ratio: 11/10) {
 		.story {
 			--copy-top: 14svh;
 			--copy-h: 72svh;
 		}
+		.rail {
+			max-width: var(--story-max);
+			margin-inline: auto;
+		}
+		/* To 46% of the box, but never into the device. The device is 58% of the height tall, so its left edge is at
+		   68% of the box less about 24% of the height (27% for its closest pose, at 1.08 times). On a screen whose box
+		   is near square (2560 x 1440: the box is 1560 wide) that reaches into the 46%, and the headline, which grows
+		   with the column, would touch the device. */
 		.copy {
-			width: calc(46vw - var(--gutter));
+			width: min(calc(46% - var(--gutter)), calc(68% - 27svh - 32px - var(--gutter)));
 			margin-left: var(--gutter);
 			padding: 0;
 			justify-content: center;
+		}
+		/* The device is in the story's box (at most --story-max wide, centred), 68% across it and half-way down, 58% of
+		   the height tall but no wider than half the box */
+		.price {
+			--box: min(100cqw, var(--story-max));
+			--device: min(58svh, 0.5 * var(--box) * 45.2 / 37.6);
+			--device-x: calc(50cqw - var(--box) / 2 + 0.68 * var(--box));
+			--device-y: 50svh;
 		}
 		.copy :global(.headline) {
 			font-size: min(calc(var(--display-scale) * 24cqi), calc(min(var(--display-scale), 1.1) * 16svh));
@@ -257,6 +337,14 @@
 	@keyframes appear {
 		from {
 			opacity: 0;
+		}
+	}
+
+	/* A landscape phone (portrait layout, little height): the header would push the sticker down the side of the case,
+	   off the corner. The price is in the install steps, so here it simply stays off. */
+	@media (max-height: 480px) and (max-aspect-ratio: 11/10), (max-height: 480px) and (max-width: 899px) {
+		.price {
+			display: none;
 		}
 	}
 

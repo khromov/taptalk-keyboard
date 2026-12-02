@@ -24,6 +24,9 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Builder, arc, roundedRect, roundedRectPlane, tube, type ProfilePoint } from './geometry.ts';
 
+/** The device's own emerald (main/ui/ui.cpp, --device-mint). */
+const MINT = 0x3ddc97;
+
 /** The case, from Waveshare's drawing. */
 export const CASE = { w: 37.6, h: 45.2, d: 15, r: 8.5 } as const;
 /** The display's active area (368 × 448 px), centred on the face. */
@@ -67,8 +70,12 @@ export interface Device {
 	port: Object3D;
 	/** The meshes that cast the contact shadow. */
 	casters: Mesh[];
+	/** On the BOOT key's face, its +z pointing out of the wall: the halo (halo.ts) hangs here. */
+	bootAnchor: Object3D;
 	/** 0 = BOOT at rest, 1 = pressed in. */
 	setBoot(press: number): void;
+	/** 0..1: BOOT and the gap round it light up in the device's emerald (the talk chapter's cue). */
+	setBootGlow(glow: number): void;
 	/**
 	 * The streak in the glass: `at` slides it diagonally across (0 = top-left corner, 1 = bottom-right), `strength` is
 	 * its brightness (linear; a few hundredths is plenty).
@@ -139,6 +146,14 @@ export function buildDevice(screenTexture: Texture, environment: Texture): Devic
 			);
 	};
 	const hole = new MeshStandardMaterial({ color: 0x050506, roughness: 0.9 });
+	// BOOT's own key and slot, so they can glow without lighting PWR: the key in the emerald, the gap round it a little
+	// brighter, as if lit from inside.
+	const bootKey = buttonPlastic.clone();
+	bootKey.emissive.set(MINT);
+	bootKey.emissiveIntensity = 0;
+	const bootSlot = hole.clone();
+	bootSlot.emissive.set(MINT);
+	bootSlot.emissiveIntensity = 0;
 	const screwMetal = new MeshStandardMaterial({ color: 0x2c2c30, roughness: 0.35, metalness: 0.9 });
 
 	// ---- Case: the outline swept along its side profile, the well under the glass, and the back.
@@ -206,9 +221,12 @@ export function buildDevice(screenTexture: Texture, environment: Texture): Devic
 	const keyGeo = new RoundedBoxGeometry(2, 4, 2.5, 4, 0.6);
 	const slotGeo = roundedRectPlane(2.9, 4.7, 0.9, 6);
 	const keys: Mesh[] = [];
-	for (const y of [BOOT_Y, PWR_Y]) {
-		onRightWall(new Mesh(slotGeo, hole), y, 0.02);
-		const key = new Mesh(keyGeo, buttonPlastic);
+	for (const [y, keyMat, slotMat] of [
+		[BOOT_Y, bootKey, bootSlot],
+		[PWR_Y, buttonPlastic, hole]
+	] as const) {
+		onRightWall(new Mesh(slotGeo, slotMat), y, 0.02);
+		const key = new Mesh(keyGeo, keyMat);
 		key.position.set(CASE.w / 2 + BUTTON_PROUD - 1, y, EDGE_Z);
 		root.add(key);
 		casters.push(key);
@@ -216,6 +234,8 @@ export function buildDevice(screenTexture: Texture, environment: Texture): Devic
 	}
 	const boot = keys[0];
 	const bootRest = boot.position.x;
+	const bootAnchor = onRightWall(new Object3D(), BOOT_Y, BUTTON_PROUD);
+	bootAnchor.name = 'boot-anchor';
 
 	// ---- Left edge, from the drawing's side view (mm down from the top, z from the centre of the thickness): the
 	// speaker hole, a vent slot, the microSD slot, and the microphone's pinhole. Dark shapes on the wall; the speaker
@@ -334,8 +354,13 @@ export function buildDevice(screenTexture: Texture, environment: Texture): Devic
 		screen,
 		port: portMouth,
 		casters,
+		bootAnchor,
 		setBoot(press: number) {
 			boot.position.x = bootRest - BUTTON_TRAVEL * press;
+		},
+		setBootGlow(glow: number) {
+			bootKey.emissiveIntensity = 1.1 * glow;
+			bootSlot.emissiveIntensity = 0.75 * glow;
 		},
 		setStreak(at: number, strength: number) {
 			streak.value.set(at, strength);

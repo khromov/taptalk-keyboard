@@ -1,5 +1,5 @@
 <script lang="ts">
-	const REPO = 'https://github.com/khromov/vocakey';
+	import { REPO } from '#lib/site.ts';
 	const LINKS = [
 		{ label: 'GitHub', href: REPO },
 		{ label: 'Hardware', href: `${REPO}/blob/main/docs/hardware.md` },
@@ -29,7 +29,8 @@
 		position: relative;
 		z-index: 1;
 		background: var(--paper);
-		padding: 0 var(--gutter) max(32px, env(safe-area-inset-bottom));
+		/* The same centred column as the sections above it, at most --section-max wide */
+		padding: 0 max(var(--gutter), calc((100% - var(--section-max)) / 2)) max(32px, env(safe-area-inset-bottom));
 	}
 	.wrap {
 		padding-top: 28px;
@@ -72,6 +73,16 @@
 		}
 		ul {
 			justify-content: center;
+		}
+	}
+	/* With room for equal side columns (the credit needs ~310px), the links sit at the column's true centre rather
+	   than pushed left by the credit being wider than the wordmark */
+	@media (min-width: 1200px) {
+		.wrap {
+			grid-template-columns: 1fr auto 1fr;
+		}
+		.credit {
+			justify-self: end;
 		}
 	}
 </style>

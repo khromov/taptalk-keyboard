@@ -14,8 +14,10 @@
 		/** The scroll position as a chapter number (story.ts), read every frame. */
 		getChapter: () => number;
 		reducedMotion: boolean;
+		/** Once the device has come to rest after its intro (at once for the flat fallback, which has none). */
+		onsettled?: () => void;
 	}
-	let { player, getChapter, reducedMotion }: Props = $props();
+	let { player, getChapter, reducedMotion, onsettled }: Props = $props();
 
 	let host: HTMLDivElement;
 	let screenSlot: HTMLDivElement | undefined = $state();
@@ -26,7 +28,7 @@
 		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
 		// onMount, the error would replace the whole page with SvelteKit's error page.
 		try {
-			stage = createStage(host, { player, getChapter, reducedMotion });
+			stage = createStage(host, { player, getChapter, reducedMotion, onSettled: () => onsettled?.() });
 		} catch (err) {
 			console.error('The 3D stage did not start', err);
 			stage = null;
@@ -34,6 +36,7 @@
 		if (stage) return () => stage?.destroy();
 
 		fallback = true;
+		onsettled?.();
 		let stop: (() => void) | undefined;
 		let gone = false;
 		tick().then(() => {
@@ -81,7 +84,8 @@
 
 	/*
 	 * The fallback, framed by the same rule as the 3D device (stage/framing.ts): portrait, centred at 34 % of the height
-	 * and 38 % of it tall, no wider than 58 % of the width; landscape, at 68 % / 50 % and 58 % of the height tall.
+	 * and 38 % of it tall, no wider than 58 % of the width; landscape, in the story's centred box (at most --story-max
+	 * wide), at 68 % across it and half-way down, 58 % of the height tall and no wider than half the box.
 	 * 37.6 × 45.2 mm case, a 28.70 × 34.94 mm display centred in it.
 	 */
 	.flat-device {
@@ -99,9 +103,10 @@
 	}
 	@container (min-width: 900px) and (min-aspect-ratio: 11 / 10) {
 		.flat-device {
-			left: 68%;
+			--box: min(100cqw, var(--story-max, 1560px));
+			left: calc((100cqw - var(--box)) / 2 + 0.68 * var(--box));
 			top: 50%;
-			height: 58cqh;
+			height: min(58cqh, 0.5 * var(--box) * 45.2 / 37.6);
 		}
 	}
 	.flat-glass {

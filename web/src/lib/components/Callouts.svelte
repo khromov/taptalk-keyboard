@@ -1,7 +1,13 @@
 <!--
-	After the install steps: what else is good about it. First, large, the 60 fps screen: the real firmware recorded
-	frame by frame (tools/video/scenes/site-smooth.scene, rendered to static/media/smooth.mp4) playing in a flat drawing
-	of the device. Then three short points.
+	After the install steps: what else is good about it, in this order: noise reduction (coming soon); the 60 fps screen,
+	large, the real firmware recorded frame by frame (tools/video/scenes/site-smooth.scene, rendered to
+	static/media/smooth.mp4) playing in a flat drawing of the device; the speech services it works with; the grip; more
+	devices (coming soon); the sponsor ask; and two short points.
+
+	Each callout after the first brings its own space above it and its ink rule, so moving one cannot lose a gap. The
+	first (noise reduction) has none: the install section's bottom padding is its space.
+
+	Like the install steps and the footer, it sits in a centred column at most --section-max wide.
 
 	The video loads only when it comes into view, plays while it is in view, and can be paused (it loops for longer than
 	five seconds). With reduced motion asked for, it waits for a press of Play.
@@ -9,15 +15,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { asset } from '$app/paths';
+	import { REPO } from '#lib/site.ts';
+	import SpeechServices from '#lib/components/SpeechServices.svelte';
+	import Accessorize from '#lib/components/Accessorize.svelte';
+	import NoiseCallout from '#lib/components/NoiseCallout.svelte';
+	import MoreDevices from '#lib/components/MoreDevices.svelte';
+	import SponsorCallout from '#lib/components/SponsorCallout.svelte';
 
-	const POINTS = [
-		{
-			title: 'Your speech service',
-			body: 'OpenAI by default, or any compatible service, including one on your own network.'
-		},
-		{ title: 'Your keyboard layout', body: 'Fourteen layouts, so accents and symbols come out right.' },
-		{ title: 'Open source', body: 'All of it is on GitHub. Change what you like.' }
-	];
 
 	let video: HTMLVideoElement;
 	let playing = $state(false);
@@ -61,16 +65,23 @@
 
 <svelte:head>
 	<!-- Without scripts the browser gives the video its own controls, and this toggle would do nothing -->
-	<noscript><style>.callouts .device .toggle { display: none; }</style></noscript>
+	<noscript><style>
+	/* A link to any callout (#noise, #speech, #accessorize, #devices, #sponsor) lands below the fixed header */
+	.callouts > :global(section) {
+		scroll-margin-top: var(--header-h);
+	}
+.callouts .device .toggle { display: none; }</style></noscript>
 </svelte:head>
 
 <section id="more" class="callouts" aria-labelledby="callouts-title">
 	<h2 id="callouts-title" class="visually-hidden">More to like</h2>
 
+	<NoiseCallout />
+
 	<div class="smooth">
 		<div class="words">
 			<p class="figure display" aria-hidden="true">60<span class="unit mono">fps</span></p>
-			<h3 class="display">Butter smooth.</h3>
+			<h3 class="display">Butter smooth UI.</h3>
 			<p class="body">
 				Every screen runs at 60 frames a second, so lists glide under your thumb the way they do on a phone.
 			</p>
@@ -115,13 +126,21 @@
 		</figure>
 	</div>
 
+	<SpeechServices />
+	<Accessorize />
+	<MoreDevices />
+	<SponsorCallout />
+
 	<ul class="points">
-		{#each POINTS as point (point.title)}
-			<li>
-				<h3 class="display">{point.title}</h3>
-				<p>{point.body}</p>
-			</li>
-		{/each}
+		<li>
+			<h3 class="display">Your keyboard layout</h3>
+			<!-- keymap_layouts[] in components/core/keymap.c -->
+			<p>Fourteen layouts, so accents and symbols come out right.</p>
+		</li>
+		<li>
+			<h3 class="display">Open source</h3>
+			<p>All of it is <a href={REPO}>on GitHub</a>. Change what you like.</p>
+		</li>
 	</ul>
 </section>
 
@@ -132,7 +151,8 @@
 		/* A link to #more lands below the fixed header */
 		scroll-margin-top: var(--header-h);
 		background: var(--paper);
-		padding: 0 var(--gutter) clamp(72px, 12vh, 140px);
+		/* Content at most --section-max wide, centred; never closer to the edges than the gutter */
+		padding: 0 max(var(--gutter), calc((100% - var(--section-max)) / 2)) clamp(72px, 12vh, 140px);
 	}
 
 	/* The featured callout: words and the device, side by side on wide screens */
@@ -141,6 +161,7 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: clamp(36px, 6vh, 56px);
 		align-items: center;
+		margin-top: clamp(96px, 15vh, 168px);
 		padding-top: clamp(28px, 5vh, 48px);
 		border-top: 1px solid var(--ink);
 	}
@@ -266,12 +287,12 @@
 		border-color: var(--ink-3);
 	}
 
-	/* The three short points */
+	/* The short points */
 	.points {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 28px;
-		margin-top: clamp(72px, 12vh, 128px);
+		margin-top: clamp(96px, 15vh, 168px);
 	}
 	.points li {
 		padding-top: 16px;
@@ -288,6 +309,13 @@
 		max-width: 24rem;
 		text-wrap: pretty;
 	}
+	.points a {
+		color: var(--ink);
+		font-weight: 550;
+	}
+	.points a:hover {
+		text-decoration-thickness: 2px;
+	}
 
 	@media (min-width: 760px) {
 		.smooth {
@@ -297,9 +325,10 @@
 		.case {
 			width: clamp(240px, 24vw, 320px);
 		}
+		/* Two points on the same 7:5 split as the callouts above, so their left edges line up down the page */
 		.points {
-			grid-template-columns: repeat(3, minmax(0, 1fr));
-			gap: 32px;
+			grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+			gap: 48px;
 		}
 	}
 </style>

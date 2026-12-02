@@ -242,11 +242,12 @@
 		}
 	}
 
-	/* Landscape (the shared layout rule): centred under the device, which sits at 68% across, near the bottom */
+	/* Landscape (the shared layout rule): centred under the device, which sits at 68% across the story's box (centred,
+	   at most --story-max wide; #lib/layout.ts), near the bottom. 50% + (68% - 50%) of the box's width. */
 	@media (min-width: 900px) and (min-aspect-ratio: 11/10) {
 		.card {
 			display: flex;
-			left: 68%;
+			left: calc(50% + 0.18 * min(100%, var(--story-max)));
 			bottom: max(16px, 3.5svh);
 			width: min(420px, 32vw);
 			font-size: 0.9375rem;

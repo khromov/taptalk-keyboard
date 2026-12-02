@@ -30,10 +30,11 @@
 				<span class="num display" aria-hidden="true">01</span>
 				<div class="content">
 					<h3 class="display">Get the board</h3>
+					<!-- Waveshare lists it at $27.99 to $29.99 -->
 					<p>
 						VocaKey runs on Waveshare’s
 						<a href="https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm">ESP32-S3-Touch-AMOLED-1.8</a>, the V2
-						board.
+						board. It’s about <span class="price">$30</span>.
 					</p>
 				</div>
 			</li>
@@ -103,7 +104,10 @@
 		position: relative;
 		z-index: 1;
 		background: var(--paper);
-		padding: clamp(96px, 16vh, 180px) var(--gutter) clamp(72px, 12vh, 140px);
+		/* Content at most --section-max wide, centred (like the callouts and the footer); never closer to the edges
+		   than the gutter */
+		padding: clamp(96px, 16vh, 180px) max(var(--gutter), calc((100% - var(--section-max)) / 2))
+			clamp(72px, 12vh, 140px);
 	}
 
 	.kicker {
@@ -156,6 +160,11 @@
 	}
 	.content a:hover {
 		text-decoration-thickness: 2px;
+	}
+	.price {
+		color: var(--ink);
+		font-weight: 550;
+		white-space: nowrap;
 	}
 	/* The board's name moves to a line of its own rather than break at a hyphen; below 360px it does not fit one */
 	@media (min-width: 360px) {

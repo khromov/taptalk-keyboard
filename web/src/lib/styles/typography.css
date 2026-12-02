@@ -1,55 +1,13 @@
 /*
- * Type themes for the display face, chosen by data-type on <html> (set before first paint by app.html, switched by
- * TypeSwitcher). Everything set in the display face reads these variables, so a theme is only this block.
+ * The display face: Instrument Serif. Everything set in it reads these variables, so changing the face is only this
+ * block.
  *
- * --display-scale evens out the faces' widths: at the same nominal size an extended uppercase face runs far wider than
- * a condensed one, so each theme multiplies the size until its longest headline line fills the same column (measured
- * on the chapter headlines). --display-scale-small does the same, more gently, for short display text (the wordmark,
- * titles, numerals), which would otherwise shrink out of proportion in the wide face.
- * --display-accent is the style of the second line of a two-line headline (only the serif uses it, for an italic).
+ * --display-scale sizes the face against the column: a serif this narrow at a given nominal size leaves the column
+ * short, so headline sizes are multiplied by it until the longest chapter line fills the column.
+ * --display-scale-small does the same, more gently, for short display text (the wordmark, titles, numerals).
+ * --display-accent is the style of the second line of a two-line headline: the italic.
  */
-:root,
-:root[data-type='grotesk'] {
-	--display-family: 'Inter Tight Variable', 'Inter Variable', system-ui, sans-serif;
-	--display-weight: 800;
-	--display-stretch: 100%;
-	--display-tracking: -0.045em;
-	--display-case: none;
-	--display-leading: 0.88;
-	--display-scale: 1;
-	--display-scale-small: 1;
-	--display-accent: normal;
-	/* Smaller display text (titles, numerals) needs less negative tracking to stay readable */
-	--display-tracking-small: -0.03em;
-}
-
-:root[data-type='wide'] {
-	--display-family: 'Archivo Variable', system-ui, sans-serif;
-	--display-weight: 800;
-	--display-stretch: 125%;
-	--display-tracking: -0.02em;
-	--display-case: uppercase;
-	--display-leading: 0.9;
-	--display-scale: 0.566;
-	--display-scale-small: 0.74;
-	--display-accent: normal;
-	--display-tracking-small: -0.005em;
-}
-
-:root[data-type='condensed'] {
-	--display-family: 'Anton', 'Impact', 'Arial Narrow', sans-serif;
-	--display-weight: 400;
-	--display-stretch: 100%;
-	--display-tracking: -0.005em;
-	--display-case: uppercase;
-	--display-leading: 0.92;
-	--display-scale: 1.033;
-	--display-scale-small: 1.12;
-	--display-accent: normal;
-	--display-tracking-small: 0.005em;
-}
-
-:root[data-type='serif'] {
+:root {
 	--display-family: 'Instrument Serif', 'Times New Roman', serif;
 	--display-weight: 400;
 	--display-stretch: 100%;
@@ -59,6 +17,7 @@
 	--display-scale: 1.304;
 	--display-scale-small: 1.24;
 	--display-accent: italic;
+	/* Smaller display text (titles, numerals) needs less negative tracking to stay readable */
 	--display-tracking-small: -0.01em;
 }
 
