@@ -26,9 +26,10 @@
 	let inView = false;
 
 	function play() {
-		video.play().catch(() => {
-			// Autoplay refused (iOS Low Power Mode, for one): the poster stays, and Play is there to press
-			held = true;
+		video.play().catch((err) => {
+			// Autoplay refused (iOS Low Power Mode, for one): the poster stays, and Play is there to press. An AbortError
+			// is only the observer pausing it before it started (scrolled past while loading): the next visit plays it.
+			if (err?.name === 'NotAllowedError') held = true;
 		});
 	}
 
@@ -45,8 +46,9 @@
 	onMount(() => {
 		held = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		const io = new IntersectionObserver(
-			([entry]) => {
-				inView = entry.isIntersecting;
+			(entries) => {
+				// A quick change (the jump to a #more link, a flick) can come as two entries at once: the last is now
+				inView = entries[entries.length - 1].isIntersecting;
 				if (inView && !held) play();
 				else if (!inView && !video.paused) video.pause();
 			},
@@ -56,6 +58,11 @@
 		return () => io.disconnect();
 	});
 </script>
+
+<svelte:head>
+	<!-- Without scripts the browser gives the video its own controls, and this toggle would do nothing -->
+	<noscript><style>.callouts .device .toggle { display: none; }</style></noscript>
+</svelte:head>
 
 <section id="more" class="callouts" aria-labelledby="callouts-title">
 	<h2 id="callouts-title" class="visually-hidden">More to like</h2>
@@ -122,6 +129,8 @@
 	.callouts {
 		position: relative;
 		z-index: 1;
+		/* A link to #more lands below the fixed header */
+		scroll-margin-top: var(--header-h);
 		background: var(--paper);
 		padding: 0 var(--gutter) clamp(72px, 12vh, 140px);
 	}

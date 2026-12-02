@@ -31,7 +31,7 @@ python3 tools/preview_portal.py             # settings page from a mock device: 
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/static/firmware/
 
-cd web && npm ci                            # once, and after package-lock.json changes (Node 22+)
+cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
 cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
 cd web && npm run check                     # svelte-check; CI runs it
 cd web && npm run build                     # -> web/build/ (CI sets BASE_PATH=/vocakey for Pages)
@@ -159,7 +159,7 @@ committed.
   `tools/video/README.md`, under "Safety first".
 - Keep network details (SSID, IP, PIN) out of screenshots and the repo. Demo mode's made-up data exists for that.
 - The shipping (HID) build accepts no console input and cannot be reset into the bootloader from the host. To flash
-  it, the person holds BOOT, taps PWR, then releases BOOT; ask them. A running bring-up build flashes without
-  buttons.
+  it, the person switches it off (holds PWR until the screen goes dark; a tap would be Undo), then holds BOOT, taps PWR
+  and releases BOOT; ask them. A running bring-up build flashes without buttons.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).

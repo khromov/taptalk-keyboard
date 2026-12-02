@@ -16,7 +16,7 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
 	},
 	"engines": {
-		"node": ">=22"
+		"node": "^22.17 || >=24"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "4.0.1",

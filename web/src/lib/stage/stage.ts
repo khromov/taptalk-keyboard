@@ -49,20 +49,16 @@ const FLOOR_Y = -(CASE.h / 2 + 6);
 /** The intro: a spin into the hero pose, then the screen wakes up. Seconds. */
 const INTRO = 2.4;
 const POWER_ON_AT = 1.55;
-/** Pose damping, per second: scroll-scrubbed, and the short ease used with reduced motion. */
+/** Pose damping while the scroll scrubs it, per second. (Reduced motion cuts from pose to pose instead.) */
 const FOLLOW = 5.5;
-const FOLLOW_REDUCED = 7;
 
 /** Where the cable waits, mm out of the port: hovering before the plug goes in, and far out of frame. */
 const CABLE_HOVER = 16;
 const CABLE_AWAY = 280;
-/** BOOT goes down this long into the talk scene (dictation.scene: the press at 0.6 s). */
-const TALK_PRESS_AT = 0.55;
+/** BOOT goes down this long before the talk scene's press mark, so the key leads what the screen does. */
+const TALK_PRESS_LEAD = 0.05;
 
 export function createStage(host: HTMLElement, opts: StageOptions): StageHandle | null {
-	const { player, getChapter } = opts;
-	let reduced = opts.reducedMotion;
-
 	// Ask for the context ourselves: without WebGL 2 this returns null quietly (three.js would log errors), and the
 	// component falls back to the flat device.
 	const canvas = document.createElement('canvas');
@@ -80,8 +76,31 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 	} catch {
 		context = null;
 	}
-	if (!context) return null;
-	const renderer = new WebGLRenderer({ canvas, context, ...attributes });
+	if (!context || context.isContextLost()) return null;
+	// three.js can still throw while it sets up: a context lost on the way, a driver it cannot read (a null shader
+	// precision format). Give the context back and rethrow; the component then shows the flat device.
+	let renderer: WebGLRenderer | undefined;
+	try {
+		renderer = new WebGLRenderer({ canvas, context, ...attributes });
+		return startStage(host, canvas, renderer, opts);
+	} catch (err) {
+		renderer?.dispose();
+		context.getExtension('WEBGL_lose_context')?.loseContext();
+		canvas.remove();
+		throw err;
+	}
+}
+
+/** Everything after the renderer. Its own function so createStage can undo a start that fails part way. */
+function startStage(
+	host: HTMLElement,
+	canvas: HTMLCanvasElement,
+	renderer: WebGLRenderer,
+	opts: StageOptions
+): StageHandle {
+	const { player, getChapter } = opts;
+	let reduced = opts.reducedMotion;
+
 	canvas.setAttribute('aria-hidden', 'true');
 	canvas.className = 'stage-canvas';
 	renderer.setClearColor(0x000000, 0);
@@ -92,7 +111,7 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 
 	// ---- Scene
 	const scene = new Scene();
-	const envMap = studioEnvironment(renderer);
+	let envMap = studioEnvironment(renderer);
 	scene.environment = envMap;
 
 	const key = new DirectionalLight(0xffffff, 0.8);
@@ -155,6 +174,8 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 	let pageVisible = !document.hidden;
 	let shown = false;
 	let destroyed = false;
+	/** The devicePixelRatio the canvas was last sized for. */
+	let ratio = 0;
 
 	player.ready.then(
 		() => (ready = true),
@@ -166,7 +187,8 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 		const width = Math.max(1, host.clientWidth);
 		const height = Math.max(1, host.clientHeight);
 		const coarse = matchMedia('(pointer: coarse)').matches || width < 700;
-		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.75 : 2));
+		ratio = window.devicePixelRatio || 1;
+		renderer.setPixelRatio(Math.min(ratio, coarse ? 1.75 : 2));
 		renderer.setSize(width, height, false);
 
 		const f = framing(width, height);
@@ -182,10 +204,22 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 		// Shift the image, not the camera, so the device is seen straight on wherever it sits in the frame.
 		camera.setViewOffset(width, height, width * (0.5 - f.cx), height * (0.5 - f.cy), width, height);
 		camera.updateProjectionMatrix();
+		// setSize cleared the canvas, and the observer runs after this frame's render and before paint: draw again now,
+		// or the cleared canvas is what gets shown (a blank frame per resize, a flicker while a window is dragged).
+		if (shown) render();
 	};
 	resize();
 	const ro = new ResizeObserver(resize);
 	ro.observe(host);
+
+	// ---- A lost context, restored: three.js rebuilds its own state (its listener was added first, so it has by now),
+	// but the reflections are a render target baked once, which it never uploads again. Bake them again.
+	const onRestored = (): void => {
+		envMap = studioEnvironment(renderer);
+		scene.environment = envMap;
+		device.setEnvironment(envMap);
+	};
+	canvas.addEventListener('webglcontextrestored', onRestored);
 
 	// ---- Pointer parallax, fine pointers only
 	const fine = matchMedia('(pointer: fine)');
@@ -197,10 +231,14 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 	window.addEventListener('pointermove', onPointer, { passive: true });
 
 	// ---- Run only when it can be seen
-	const io = new IntersectionObserver((entries) => {
-		inView = entries[entries.length - 1].isIntersecting;
-		schedule();
-	});
+	// -1px: an edge that only touches the viewport (the story's bottom at y=0 after a jump to #install) is not seen
+	const io = new IntersectionObserver(
+		(entries) => {
+			inView = entries[entries.length - 1].isIntersecting;
+			schedule();
+		},
+		{ rootMargin: '-1px 0px' }
+	);
 	io.observe(host);
 	const onVisibility = (): void => {
 		pageVisible = !document.hidden;
@@ -225,6 +263,8 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 		// Clamped, so a stall (or a resumed tab) does not jump the animation.
 		const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);
 		last = now;
+		// A window moved to a display with another pixel ratio keeps its CSS size, so the observer never hears of it.
+		if ((window.devicePixelRatio || 1) !== ratio) resize();
 		step(dt);
 		render();
 	}
@@ -234,10 +274,13 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 		let chapter = getChapter();
 		if (!Number.isFinite(chapter)) chapter = 0;
 
-		// The pose: scrubbed by the scroll, or (reduced motion) the nearest chapter's, reached with a short ease.
-		if (reduced) chapterStage(Math.round(chapter), target);
-		else sampleStage(chapter, target);
-		dampStage(cur, target, reduced ? FOLLOW_REDUCED : FOLLOW, dt);
+		// The pose: scrubbed by the scroll, or (reduced motion) the nearest chapter's, cut to at the chapter boundary
+		// (where neither chapter's text shows) without turning on the way. The cable and the rings cut with it.
+		if (reduced) chapterStage(Math.round(chapter), cur);
+		else {
+			sampleStage(chapter, target);
+			dampStage(cur, target, FOLLOW, dt);
+		}
 
 		let rx = cur.rx;
 		let ry = cur.ry;
@@ -284,8 +327,9 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 		// The streak in the glass slides with the turn and tilt, and fades as the device faces the viewer.
 		device.setStreak(0.35 + (ry + 27) / 70 - (rx - 10) / 90, 0.012 + 0.04 * Math.min(1, Math.abs(ry) / 40));
 
-		// BOOT: pressed while the talk scene is listening (it presses at 0.6 s), released when it moves on.
-		const listening = player.scene === 'talk' && (reduced || player.time >= TALK_PRESS_AT);
+		// BOOT: pressed while the talk scene is listening (from just before its press mark), released when it moves on.
+		const pressAt = (player.marks.talk?.press ?? 0.4) - TALK_PRESS_LEAD;
+		const listening = player.scene === 'talk' && (reduced || player.time >= pressAt);
 		press = damp(press, listening ? cur.boot : 0, 28, dt);
 		device.setBoot(press);
 
@@ -329,6 +373,7 @@ export function createStage(host: HTMLElement, opts: StageOptions): StageHandle 
 			io.disconnect();
 			window.removeEventListener('pointermove', onPointer);
 			document.removeEventListener('visibilitychange', onVisibility);
+			canvas.removeEventListener('webglcontextrestored', onRestored);
 			const materials = new Set<Material>();
 			const textures = new Set<Texture>([screenTexture, envMap]);
 			scene.traverse((o) => {

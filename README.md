@@ -292,8 +292,9 @@ tools/flash.sh
 > [!NOTE]
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
 > once the firmware runs, it owns the USB port as a keyboard, so nothing can
-> reset it into the bootloader on its own. To flash: **hold BOOT, tap PWR,
-> release BOOT.**
+> reset it into the bootloader on its own: while it runs, BOOT and PWR are its
+> Talk, Send and Undo buttons. To flash: switch it off (hold PWR until the
+> screen goes dark), then **hold BOOT, tap PWR, release BOOT.**
 
 ### Bring-up build
 
@@ -348,7 +349,7 @@ it.
 
 The website and its browser installer are a SvelteKit app in `web/`. CI builds
 it and publishes it to GitHub Pages with the firmware image beside it. Needs
-Node 22 or later.
+Node 22.17 or later, or Node 24+.
 
 ```sh
 cd web && npm ci && npm run dev
@@ -440,6 +441,6 @@ web/               the website and browser installer (SvelteKit), published to
 
 Original source is [CC0](LICENSE) — public domain. Binaries built from this repo
 statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
-the SIL Open Font License and icons under CC BY 4.0. The website bundles three.js
-(MIT), ESP Web Tools (Apache-2.0) and fonts under the SIL Open Font License. See
-[NOTICE](NOTICE).
+the SIL Open Font License and icons under CC BY 4.0. The website bundles Svelte,
+SvelteKit and three.js (MIT), ESP Web Tools (Apache-2.0) and fonts under the SIL
+Open Font License. See [NOTICE](NOTICE).

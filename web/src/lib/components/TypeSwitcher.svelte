@@ -1,12 +1,12 @@
 <!--
 	Compares the four type themes (typography.css). Shown in development, or when the URL asks for it with ?type= or
 	?compare; visitors otherwise never see it. app.html applies the theme before first paint; this keeps the choice in
-	localStorage ("vocakey.type") and in the URL (?type=), so a link shows the same face.
+	the URL (?type=) only, so a link shows the same face and the plain URL always shows the default one, as visitors
+	see it.
 -->
 <script lang="ts" module>
 	export const TYPES = ['grotesk', 'wide', 'condensed', 'serif'] as const;
 	export type TypeTheme = (typeof TYPES)[number];
-	const KEY = 'vocakey.type';
 </script>
 
 <script lang="ts">
@@ -29,11 +29,6 @@
 	function choose(theme: TypeTheme) {
 		current = theme;
 		document.documentElement.dataset.type = theme;
-		try {
-			localStorage.setItem(KEY, theme);
-		} catch {
-			// Storage can be blocked; the URL still carries the choice
-		}
 		const url = new URL(location.href);
 		url.searchParams.set('type', theme);
 		history.replaceState(history.state, '', url);

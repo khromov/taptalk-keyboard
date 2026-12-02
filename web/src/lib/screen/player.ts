@@ -4,6 +4,11 @@
 // Each scene's frames are painted, patch by patch, onto a 368 × 448 panel canvas, which is drawn at 2× onto the
 // output canvas with a cross-fade, the touch indicator and the power-on ramp on top. update() draws only when one of
 // those changed, so a scene at rest costs nothing and the stage uploads its texture only when it must.
+//
+// Files load as they are needed: boot's frames and every scene's still (a few kB each) first; once the screen is on,
+// the scene of the chapter the scroll is at and of the one after it, and the rest while the browser is idle. A scene
+// whose frames are late or failed (they are asked for again, less and less often) shows its still meanwhile, so the
+// screen, and what reads it (the cable, the BOOT key, the computer card), always follow the chapter.
 import { CHAPTERS, type ScreenScene } from '#lib/story.ts';
 import { atlasUrl, loadManifest, stillUrl, type Manifest, type SceneData, type Tap } from './frames.ts';
 import type { ScreenPlayer, ScreenPlayerOptions } from './types.ts';
@@ -27,8 +32,15 @@ const TOUCH_IN_S = 0.07;
 const TOUCH_OUT_S = 0.23;
 /** The longest step one update takes, so a tab that stalled resumes where it was instead of jumping ahead. */
 const MAX_DT = 0.1;
+/** A scene whose frames have not come this long after the scroll reached it shows its still until they do. */
+const STILL_AFTER_S = 0.4;
+/** A scene whose files failed is asked for again after this long, doubling with each failure up to RETRY_MAX_S. */
+const RETRY_S = 2;
+const RETRY_MAX_S = 30;
+/** Without requestIdleCallback (Safari), the pause before each scene the idle loader fetches. */
+const IDLE_FALLBACK_MS = 1000;
 
-/** Scenes in the order the story reaches them, which is the order they load in. */
+/** Scenes in the order the story reaches them, which is the order the idle loader fetches them in. */
 const ORDER: ScreenScene[] = [...new Set(CHAPTERS.map((c) => c.screen))];
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -48,9 +60,10 @@ function touchAt(tap: Tap, time: number): { a: number; r: number; moving: boolea
 	return { a: TOUCH_ALPHA * (1 - smooth(k)), r: TOUCH_R * (1 + 0.22 * smooth(k)), moving: true };
 }
 
-function sceneAt(chapter: number): ScreenScene {
+/** The index of the chapter nearest a scroll position. */
+function chapterAt(chapter: number): number {
 	const i = Number.isFinite(chapter) ? Math.round(chapter) : 0;
-	return CHAPTERS[Math.max(0, Math.min(CHAPTERS.length - 1, i))].screen;
+	return Math.max(0, Math.min(CHAPTERS.length - 1, i));
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -62,12 +75,20 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 	return [c, g];
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-	const img = new Image();
-	img.decoding = 'async';
-	img.src = src;
-	// decode() so that the first drawImage from it does not stall a frame decoding it
-	return img.decode().then(() => img);
+/**
+ * Fetched and decoded off the main thread. A bitmap, not an <img>: Chromium's canvas decodes an image again on its
+ * first drawImage even after decode(), which stalls the frame a scene starts on.
+ */
+async function loadImage(src: string): Promise<ImageBitmap> {
+	const res = await fetch(src);
+	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	return createImageBitmap(await res.blob());
+}
+
+/** Runs fn when the browser has nothing else to do (or, without requestIdleCallback, after a pause). */
+function whenIdle(fn: () => void): void {
+	if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => fn());
+	else setTimeout(fn, IDLE_FALLBACK_MS);
 }
 
 export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
@@ -85,17 +106,24 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 
 	let manifest: Manifest | null = null;
 	let marks: ScreenPlayer['marks'] = {};
-	/** Decoded atlases (or, with reduced motion, stills), by atlas index or scene. */
-	const atlases: (HTMLImageElement | undefined)[] = [];
-	const stills = new Map<ScreenScene, HTMLImageElement>();
+	/** Decoded atlases, by index, and each scene's still (its resting picture). */
+	const atlases: (ImageBitmap | undefined)[] = [];
+	const stills = new Map<ScreenScene, ImageBitmap>();
 	const loads = new Map<string, Promise<void>>();
+	/** Scenes asked for, until they can play or (after a failure) their pause has passed; and that pause, s. */
 	const asked = new Set<ScreenScene>();
+	const retryIn = new Map<ScreenScene, number>();
 
 	let disposed = false;
 	let on = false;
+	/** The scene the scroll is at, and for how long (s); null until the screen is on. */
+	let wanted: ScreenScene | null = null;
+	let wantedFor = 0;
 	/** The scene on screen, and its data once one has started. */
 	let scene: ScreenScene = ORDER[0];
 	let data: SceneData | null = null;
+	/** The scene on screen is its still, standing in until its frames have loaded. */
+	let standIn = false;
 	let time = 0;
 	/** The last frame painted into the panel. */
 	let frame = -1;
@@ -108,36 +136,72 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 	/** Drawn but not yet reported by update(). The black we start with counts. */
 	let dirty = true;
 
-	/** Loads once, never rejects: a file that fails is reported once and its scene simply never plays. */
-	function once(key: string, src: string, done: (img: HTMLImageElement) => void): Promise<void> {
+	/** Loads once and never rejects. A file that fails is reported and forgotten, so that asking again retries it. */
+	function once(key: string, src: string, done: (img: ImageBitmap) => void): Promise<void> {
 		let p = loads.get(key);
 		if (!p) {
 			p = loadImage(src).then(
 				(img) => {
-					if (!disposed) done(img);
+					if (disposed) img.close();
+					else done(img);
 				},
-				(err: unknown) => console.warn(`screen: could not load ${src}`, err)
+				(err: unknown) => {
+					loads.delete(key);
+					console.warn(`screen: could not load ${src}`, err);
+				}
 			);
 			loads.set(key, p);
 		}
 		return p;
 	}
 
+	function loadStill(s: ScreenScene): Promise<void> {
+		return once(`still:${s}`, stillUrl(s), (img) => stills.set(s, img));
+	}
+
+	/** A scene's still and, unless motion is reduced, the atlases its frames are cut from. */
 	function loadScene(s: ScreenScene): Promise<void> {
 		if (!manifest) return Promise.resolve();
-		if (reduced) return once(`still:${s}`, stillUrl(s), (img) => stills.set(s, img));
+		if (reduced) return loadStill(s);
 		const m = manifest;
-		return Promise.all(
-			m.scenes[s].atlases.map((i) =>
+		return Promise.all([
+			loadStill(s),
+			...m.scenes[s].atlases.map((i) =>
 				once(`atlas:${i}`, atlasUrl(m.atlases[i]), (img) => (atlases[i] = img))
 			)
-		).then(() => undefined);
+		]).then(() => undefined);
 	}
 
 	function playable(s: ScreenScene): boolean {
 		if (!manifest) return false;
 		if (reduced) return stills.has(s);
 		return manifest.scenes[s].atlases.every((i) => atlases[i]);
+	}
+
+	/**
+	 * Loads a scene the story needs. If it still cannot play afterwards (a file failed), it can be asked for again only
+	 * after a pause that doubles with each failure, since update() asks for the chapter's scene every frame.
+	 */
+	function request(s: ScreenScene): Promise<void> {
+		if (asked.has(s) || playable(s)) return Promise.resolve();
+		asked.add(s);
+		return loadScene(s).then(() => {
+			if (disposed || playable(s)) return;
+			const wait = retryIn.get(s) ?? RETRY_S;
+			retryIn.set(s, Math.min(wait * 2, RETRY_MAX_S));
+			setTimeout(() => asked.delete(s), wait * 1000);
+		});
+	}
+
+	/** Every scene not loaded yet, one at a time, when the browser has nothing else to do. */
+	function loadRestWhenIdle(): void {
+		const rest = ORDER.filter((s) => !playable(s));
+		const next = (): void =>
+			whenIdle(() => {
+				const s = rest.shift();
+				if (s && !disposed) void loadScene(s).then(next);
+			});
+		next();
 	}
 
 	const ready: Promise<void> = (async () => {
@@ -148,14 +212,10 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			console.warn('screen: could not load its frames', err);
 			return;
 		}
-		await loadScene(ORDER[0]);
-		// The rest in story order, one scene at a time. A scene the scroll reaches first is asked for directly.
-		void (async () => {
-			for (const s of ORDER.slice(1)) {
-				if (disposed) return;
-				await loadScene(s);
-			}
-		})();
+		// Every still now (a few kB each), so that any chapter has a picture while its frames are on their way
+		for (const s of ORDER) void loadStill(s);
+		// The other scenes' frames wait until the screen is on: update() asks for them.
+		await request(ORDER[0]);
 	})();
 
 	/** The picture on screen, when it is a scene's first or resting one; null otherwise. */
@@ -178,10 +238,11 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		}
 	}
 
-	function start(s: ScreenScene): void {
+	/** Plays a scene from its first frame, or shows it at rest from its still (reduced motion, or frames not loaded). */
+	function start(s: ScreenScene, still: boolean): void {
 		const next = manifest!.scenes[s];
 		const fromBlack = !data;
-		if (reduced || (!fromBlack && shownKey() !== next.head)) {
+		if (reduced || (!fromBlack && shownKey() !== (still ? next.tail : next.head))) {
 			prevG.drawImage(canvas, 0, 0);
 			fadeT = 0;
 			fadeLength = reduced ? FADE_REDUCED_S : FADE_S;
@@ -191,7 +252,8 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		if (fromBlack && !reduced) powerT = 0;
 		scene = s;
 		data = next;
-		if (reduced) {
+		standIn = still && !reduced;
+		if (still) {
 			// no playback: the resting picture, and the time at which the scene would have come to rest
 			pg.drawImage(stills.get(s)!, 0, 0);
 			frame = next.frames.length - 1;
@@ -278,19 +340,31 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 			dirty = false;
 			if (!on || !manifest) return changed;
 
-			const want = sceneAt(chapter);
+			const at = chapterAt(chapter);
+			const want = CHAPTERS[at].screen;
+			void request(want);
+			if (want !== wanted) {
+				// The first time, the screen is on and in view: from now on the other scenes load when the browser is idle
+				if (wanted === null) loadRestWhenIdle();
+				wanted = want;
+				wantedFor = 0;
+				// and the next chapter's at once, so that scrolling on finds it ready
+				if (at + 1 < CHAPTERS.length) void request(CHAPTERS[at + 1].screen);
+			} else {
+				wantedFor += dt;
+			}
+
 			let started = false;
-			if (want !== scene || !data) {
+			if (want !== scene || !data || standIn) {
 				if (playable(want)) {
-					start(want);
+					start(want, reduced);
 					started = changed = true;
-				} else {
-					// keep the picture until it can play, and fetch its frames ahead of the background loader
-					if (!asked.has(want)) {
-						asked.add(want);
-						void loadScene(want);
-					}
+				} else if ((want !== scene || !data) && stills.has(want) && wantedFor >= STILL_AFTER_S) {
+					// its frames are late or failed: its resting picture until they come, so the screen matches the chapter
+					start(want, true);
+					started = changed = true;
 				}
+				// otherwise the picture on screen stays a moment longer
 			}
 			if (!data) return changed;
 
@@ -328,7 +402,7 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 		},
 		dispose() {
 			disposed = true;
-			for (const img of [...atlases, ...stills.values()]) img?.removeAttribute('src');
+			for (const img of [...atlases, ...stills.values()]) img?.close();
 			atlases.length = 0;
 			stills.clear();
 			// zero-sized canvases hand their memory back at once (Safari counts canvas memory against a page limit)

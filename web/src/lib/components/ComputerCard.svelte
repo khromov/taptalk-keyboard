@@ -83,6 +83,8 @@
 	/** Chapter indexes with a computer act. */
 	const acting = CHAPTERS.flatMap((c, i) => (c.computer ? [i] : []));
 
+	let el: HTMLDivElement;
+
 	onMount(() => {
 		let raf = 0;
 		const tick = () => {
@@ -107,8 +109,25 @@
 			const next = cardAt(act, t, player?.marks[act], reducedMotion);
 			if (next.text !== card.text || next.sent !== card.sent || next.keys !== card.keys) card = next;
 		};
-		raf = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(raf);
+		// Only while the stage is on screen, like the stage's own loop: once the story has scrolled away there is
+		// nothing to keep in step, and the page can go idle. The 1px margin makes a stage that only touches the
+		// viewport's edge (scrolled to #install, exactly) count as gone; touching counts as intersecting.
+		const io = new IntersectionObserver(
+			(entries) => {
+				const shown = entries[entries.length - 1].isIntersecting;
+				if (shown && !raf) raf = requestAnimationFrame(tick);
+				else if (!shown && raf) {
+					cancelAnimationFrame(raf);
+					raf = 0;
+				}
+			},
+			{ rootMargin: '-1px 0px' }
+		);
+		io.observe(el.parentElement ?? el);
+		return () => {
+			io.disconnect();
+			cancelAnimationFrame(raf);
+		};
 	});
 
 	// The sent message rises out of the field into the thread; with reduced motion it only fades in
@@ -119,6 +138,7 @@
 </script>
 
 <div
+	bind:this={el}
 	class="card"
 	aria-hidden="true"
 	style:opacity={presence}
@@ -162,6 +182,13 @@
 		width: min(360px, calc(100% - 2 * var(--gutter)));
 		font-size: 0.875rem;
 		line-height: 1.45;
+	}
+	/* A short viewport in the portrait layout (a small phone, any phone on its side) leaves the device too small for
+	   the card to stay off its screen. The chapter text says the same, so the card goes; landscape brings it back. */
+	@media (max-height: 600px) {
+		.card {
+			display: none;
+		}
 	}
 
 	.caption {
@@ -218,6 +245,7 @@
 	/* Landscape (the shared layout rule): centred under the device, which sits at 68% across, near the bottom */
 	@media (min-width: 900px) and (min-aspect-ratio: 11/10) {
 		.card {
+			display: flex;
 			left: 68%;
 			bottom: max(16px, 3.5svh);
 			width: min(420px, 32vw);

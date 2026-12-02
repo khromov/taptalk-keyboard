@@ -74,6 +74,8 @@ export interface Device {
 	 * its brightness (linear; a few hundredths is plenty).
 	 */
 	setStreak(at: number, strength: number): void;
+	/** A new reflection map for the glass: the stage bakes the scene's again when a lost context comes back. */
+	setEnvironment(environment: Texture): void;
 }
 
 /** Render order inside the port: the stencil mask, then its interior from the back forwards, then the cable. */
@@ -337,6 +339,10 @@ export function buildDevice(screenTexture: Texture, environment: Texture): Devic
 		},
 		setStreak(at: number, strength: number) {
 			streak.value.set(at, strength);
+		},
+		setEnvironment(environment: Texture) {
+			glassReflection.envMap = environment;
+			glassReflection.needsUpdate = true;
 		}
 	};
 }

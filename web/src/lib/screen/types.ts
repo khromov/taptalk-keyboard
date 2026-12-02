@@ -6,6 +6,9 @@ import type { ScreenScene } from '#lib/story.ts';
  *
  * Playback is time-based, started by the scroll: when the nearest chapter changes, that chapter's scene plays from its
  * start at real speed and holds its last frame. Before `powerOn()` the screen is dark glass.
+ *
+ * A scene whose frames have not loaded (yet, or after a failure that is being retried) shows its resting frame
+ * meanwhile, as with reduced motion, so `scene` follows the scroll even then; it plays once its frames are there.
  */
 export interface ScreenPlayer {
 	/** 736 × 896 (the 368 × 448 panel at 2×): the screen texture's source. */

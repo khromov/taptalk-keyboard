@@ -8,7 +8,9 @@
 #   tools/flash.sh /dev/cu.usbmodem101
 #
 # If no port appears, the board is not in download mode. This board has NO
-# RESET button — CHIP_PU is driven by the AXP2101. To force the ROM bootloader:
+# RESET button — CHIP_PU is driven by the AXP2101 — and while VocaKey runs,
+# BOOT is Talk and a tap of PWR is Undo. To force the ROM bootloader:
+#   switch it off (hold PWR until the screen goes dark), then
 #   hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT.
 set -euo pipefail
 
@@ -30,7 +32,7 @@ done
 PORT="${1:-}"
 if [ -z "${PORT}" ]; then
   PORT=$(ls /dev/cu.usbmodem* 2>/dev/null | head -1 || true)
-  [ -n "${PORT}" ] || { echo "error: no /dev/cu.usbmodem* found. Hold BOOT, tap PWR, retry." >&2; exit 1; }
+  [ -n "${PORT}" ] || { echo "error: no /dev/cu.usbmodem* found. Switch the board off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, release BOOT, and retry." >&2; exit 1; }
 fi
 echo "flashing via ${PORT}"
 

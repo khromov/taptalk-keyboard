@@ -9,8 +9,8 @@ html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
 	scroll-behavior: smooth;
-	/* The fixed header must not cover an #install target */
-	scroll-padding-top: 72px;
+	/* No scroll-padding-top for the fixed header: #install's own top padding clears it, and a jump that stopped 72px
+	   short would leave the story's bottom under the header, which then stays transparent over the last chapter */
 }
 
 body {

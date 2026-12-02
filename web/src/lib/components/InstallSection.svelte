@@ -4,34 +4,19 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { ScreenPlayer } from '#lib/screen/types.ts';
-
-	interface Props {
-		/** For the setup screen's still; absent until the page has made it. */
-		player: ScreenPlayer | undefined;
-	}
-	let { player }: Props = $props();
-
-	let setupStill = $state('');
+	import { stillUrl, SETUP_STILL_2X } from '#lib/screen/frames.ts';
 
 	onMount(() => {
 		// Registers <esp-web-install-button>. Until then the element is inert and only its "activate" slot shows.
 		import('esp-web-tools').catch((err) => console.warn('The installer did not load', err));
 	});
 
-	$effect(() => {
-		const p = player;
-		if (!p) return;
-		let live = true;
-		p.ready.then(() => {
-			if (live) setupStill = p.still('setup');
-		});
-		return () => {
-			live = false;
-		};
-	});
-
 </script>
+
+<svelte:head>
+	<!-- Without scripts the installer never loads, so its button would do nothing; the note below says why instead -->
+	<noscript><style>.installer esp-web-install-button .cta { display: none; }</style></noscript>
+</svelte:head>
 
 <section id="install" class="install" aria-labelledby="install-title">
 	<div>
@@ -75,9 +60,16 @@
 							<p slot="unsupported" class="unavailable">Installing needs Chrome or Edge on a computer.</p>
 							<p slot="not-allowed" class="unavailable">Installing needs this page over https.</p>
 						</esp-web-install-button>
+						<noscript><p class="unavailable">Installing needs JavaScript, in Chrome or Edge on a computer.</p></noscript>
 					</div>
-					<p class="small">Chrome or Edge on a computer, and a USB-C cable that carries data.</p>
-					<p class="small">Updating? Hold BOOT, tap PWR, let go of BOOT, then install.</p>
+					<!-- No browser named here: where it cannot install, the button shows the "unsupported" note -->
+					<p class="small">You need a USB-C cable that carries data.</p>
+					<!-- A running VocaKey reads BOOT as talk and PWR as Undo; only BOOT held while it powers up enters
+					     download mode -->
+					<p class="small">
+						Updating? Switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, let go of BOOT,
+						and install.
+					</p>
 				</div>
 			</li>
 
@@ -87,18 +79,19 @@
 					<h3 class="display">Scan the code</h3>
 					<p>It shows a QR code. Join from your phone, pick your Wi-Fi, add your API key.</p>
 				</div>
-				{#if setupStill}
-					<figure class="still">
-						<img
-							src={setupStill}
-							width="368"
-							height="448"
-							alt="The setup screen: a QR code, the Wi-Fi to join, and its password"
-							loading="lazy"
-							decoding="async"
-						/>
-					</figure>
-				{/if}
+				<!-- In the prerendered markup, so it holds its space from the start and shows without scripts -->
+				<figure class="still">
+					<img
+						src={stillUrl('setup')}
+						srcset="{stillUrl('setup')} 368w, {SETUP_STILL_2X} 736w"
+						sizes="150px"
+						width="368"
+						height="448"
+						alt="The setup screen: a QR code, the Wi-Fi to join, and its password"
+						loading="lazy"
+						decoding="async"
+					/>
+				</figure>
 			</li>
 		</ol>
 
@@ -118,15 +111,18 @@
 		margin-bottom: 18px;
 	}
 	.title {
-		/* Width-matched across the themes, like the chapter headlines, with the same limit on how tall it may grow */
-		font-size: max(2.75rem, min(calc(var(--display-scale) * 15.5vw), calc(min(var(--display-scale), 1.1) * 8.5rem)));
+		/* Width-matched across the themes, like the chapter headlines, with the same limit on how tall it may grow; the
+		   floor scales too, or the wide face would break onto a third line on phones */
+		font-size: max(
+			calc(var(--display-scale-small) * 2.75rem),
+			min(calc(var(--display-scale) * 15.5vw), calc(min(var(--display-scale), 1.1) * 8.5rem))
+		);
 		text-wrap: balance;
 	}
 
-	/* Numbered steps: big numerals, thin rules */
+	/* Numbered steps: big numerals, thin rules. No rule under the last: the callouts' rule follows. */
 	.steps {
 		margin-top: clamp(56px, 9vh, 104px);
-		border-bottom: 1px solid var(--ink);
 	}
 	/* Phones: the numeral beside the text; wider: numeral, text and the setup screen in three columns */
 	.step {
@@ -160,6 +156,12 @@
 	}
 	.content a:hover {
 		text-decoration-thickness: 2px;
+	}
+	/* The board's name moves to a line of its own rather than break at a hyphen; below 360px it does not fit one */
+	@media (min-width: 360px) {
+		.content a {
+			white-space: nowrap;
+		}
 	}
 
 	.installer {

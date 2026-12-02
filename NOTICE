@@ -79,6 +79,18 @@ the same licences. The site also bundles the following.
     MIT License
     https://github.com/mrdoob/three.js
 
+  Svelte (the page's runtime)
+    Copyright (c) 2016-2026 Svelte Contributors
+    MIT License
+    https://github.com/sveltejs/svelte
+
+  SvelteKit (the page's router and start-up)
+    Copyright (c) 2020 SvelteKit contributors
+    MIT License
+    https://github.com/sveltejs/kit
+    It brings in devalue (Copyright (c) 2018-19 devalue contributors; MIT
+    License).
+
   ESP Web Tools (the browser installer)
     Copyright (c) ESPHome maintainers
     Apache License 2.0

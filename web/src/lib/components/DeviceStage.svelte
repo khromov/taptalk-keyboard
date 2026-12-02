@@ -23,7 +23,14 @@
 	let stage: StageHandle | null = null;
 
 	onMount(() => {
-		stage = createStage(host, { player, getChapter, reducedMotion });
+		// A stage that fails to start (createStage has given its context back) costs only the 3D: thrown out of
+		// onMount, the error would replace the whole page with SvelteKit's error page.
+		try {
+			stage = createStage(host, { player, getChapter, reducedMotion });
+		} catch (err) {
+			console.error('The 3D stage did not start', err);
+			stage = null;
+		}
 		if (stage) return () => stage?.destroy();
 
 		fallback = true;

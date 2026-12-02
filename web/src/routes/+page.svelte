@@ -36,7 +36,12 @@
 	const getChapter = () => tracker?.chapter ?? 0;
 
 	onMount(() => {
-		reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		// Followed live: someone the motion bothers turns the setting on without reloading. The screen player keeps the
+		// mode it started in (its playback is content, not decoration); the stage and the text slides follow.
+		const motion = matchMedia('(prefers-reduced-motion: reduce)');
+		reducedMotion = motion.matches;
+		const onMotion = (e: MediaQueryListEvent) => (reducedMotion = e.matches);
+		motion.addEventListener('change', onMotion);
 		tracker = trackChapter(story);
 		const stop = tracker.subscribe((c) => (chapter = c));
 		// The story reads fine without the device, so a player that cannot start costs only the stage
@@ -60,6 +65,7 @@
 		header();
 
 		return () => {
+			motion.removeEventListener('change', onMotion);
 			stop();
 			tracker?.destroy();
 			removeEventListener('scroll', onScroll);
@@ -116,7 +122,7 @@
 		</div>
 	</section>
 
-	<InstallSection {player} />
+	<InstallSection />
 	<Callouts />
 </main>
 
