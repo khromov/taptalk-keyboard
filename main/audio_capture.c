@@ -44,8 +44,9 @@ static volatile bool s_recording;
  * read by the capture task, and 64-bit, so under a lock. */
 static portMUX_TYPE s_gate_lock = portMUX_INITIALIZER_UNLOCKED;
 static int64_t s_open_us, s_close_us;
-/* When the clip's first sample was taken, for the log. */
-static int64_t s_first_us;
+/* When the clip's first sample was taken, for the log, and its latest, so a
+ * cut that reaches into the past (audio_record_cut()) can come off the end. */
+static int64_t s_first_us, s_last_us;
 static uint32_t s_clip_ms;
 static int s_clip_peak;
 static int s_live_peak;
@@ -118,8 +119,9 @@ static void capture_task(void *arg)
             gate.close_us = s_close_us;
             portEXIT_CRITICAL(&s_gate_lock);
             beeper_window(&gate.mute_from_us, &gate.mute_until_us);
-            const size_t kept =
-                tonegate_keep(&gate, s_chunk, CHUNK_SAMPLES, last_us, SAMPLE_NS, s_kept);
+            int64_t last_kept_us;
+            const size_t kept = tonegate_keep(&gate, s_chunk, CHUNK_SAMPLES, last_us, SAMPLE_NS,
+                                              s_kept, &last_kept_us);
             if (kept == 0) {
                 continue;
             }
@@ -128,6 +130,7 @@ static void capture_task(void *arg)
                  * it is its newest samples. */
                 s_first_us = last_us - (int64_t)(kept - 1) * SAMPLE_NS / 1000;
             }
+            s_last_us = last_kept_us;
 
             const int kept_peak = peak_of(s_kept, kept);
             if (kept_peak > s_clip_peak) {
@@ -218,6 +221,7 @@ void audio_record_begin(void)
     s_clip_ms   = 0;
     s_clip_peak = 0;
     s_first_us  = 0;
+    s_last_us   = 0;
     /* The screen's copy too, now: the next report from the capture task is
      * only after the press tone, and until then it would show the last
      * clip's length. */
@@ -233,6 +237,19 @@ void audio_record_begin(void)
 void audio_record_end(void)
 {
     s_recording = false;
+    /* A cut reaches back past what the capture task has already kept (the
+     * BOOT button's click comes before its release is seen), so what was
+     * taken from the cut on comes off the end now. The tail of a clip is
+     * one unbroken run of samples: no tone plays while someone talks. */
+    portENTER_CRITICAL(&s_gate_lock);
+    const int64_t close_us = s_close_us;
+    portEXIT_CRITICAL(&s_gate_lock);
+    if (s_cursor > 0 && close_us <= s_last_us) {
+        const size_t drop =
+            ((size_t)((s_last_us - close_us) * AUDIO_SAMPLE_RATE / 1000000) + 1) * sizeof(int16_t);
+        s_cursor  = drop < s_cursor ? s_cursor - drop : 0;
+        s_clip_ms = (uint32_t)(s_cursor / (AUDIO_SAMPLE_RATE * sizeof(int16_t) / 1000));
+    }
     /* Backfill the header now that the payload length is known. The PCM was
      * written straight into s_clip + 44, so no copy is needed. */
     wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,

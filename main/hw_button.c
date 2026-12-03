@@ -35,10 +35,11 @@ static const char *TAG = "button";
  * tone, so a hold never waits; a tap drops it again and sends. */
 #define TAP_MS           350
 
-/* The contacts click as they part, and the debounce sees the release 15-20 ms
- * later. Measured in the clips: a 5 ms click 20-25 ms before the release tone.
- * Nothing from this long before the release is kept. */
-#define RELEASE_CLICK_US 40000
+/* The contacts click as they part, before the debounce sees the release.
+ * Measured in 6 clips: a 4-6 ms click at about -30 dBFS, 14-42 ms before the
+ * release counted, which levelling then raised into an audible pop. Nothing
+ * from this long before the release is kept. */
+#define RELEASE_CLICK_US 60000
 
 /* Send and Undo have something to act on: the same test as the screen's own
  * two buttons, so a hardware button never clicks for what the screen shows as

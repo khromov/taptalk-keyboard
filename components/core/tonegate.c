@@ -35,7 +35,7 @@ void tonegate_played(tonegate_window_t *w, int64_t write_us, int64_t tone_us, in
 void tonegate_dropped(tonegate_window_t *w) { settle(w); }
 
 size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t last_us,
-                     uint32_t period_ns, int16_t *out)
+                     uint32_t period_ns, int16_t *out, int64_t *last_kept_us)
 {
     size_t kept = 0;
     for (size_t i = 0; i < n; i++) {
@@ -43,6 +43,9 @@ size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t l
         const bool muted = t >= g->mute_from_us && t < g->mute_until_us;
         if (t >= g->open_us && t < g->close_us && !muted) {
             out[kept++] = in[i]; /* kept <= i, so out == in is safe */
+            if (last_kept_us != NULL) {
+                *last_kept_us = t;
+            }
         }
     }
     return kept;

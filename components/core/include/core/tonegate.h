@@ -56,9 +56,10 @@ typedef struct {
 
 /* `in` holds n samples, the last taken at last_us and the others period_ns
  * apart before it. Copies the ones the gate keeps to `out`, in order (out may
- * be in), and returns how many. */
+ * be in), and returns how many. If any were kept and last_kept_us is not NULL,
+ * it gets when the last of them was taken. */
 size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t last_us,
-                     uint32_t period_ns, int16_t *out);
+                     uint32_t period_ns, int16_t *out, int64_t *last_kept_us);
 
 /* Which microphone DMA buffer a read returned, so its samples can be timed.
  *

@@ -52,25 +52,25 @@ TEST_MAIN("tonegate", {
     for (int i = 0; i < 10; i++) in[i] = (int16_t)(i + 1);
     /* Samples taken at 100..109; the recording began at 104. */
     tonegate_t g = {.open_us = 104, .close_us = TONEGATE_NEVER, .mute_from_us = 0, .mute_until_us = 0};
-    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out), 6);
+    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out, NULL), 6);
     CHECK_EQ_INT(out[0], 5);
     CHECK_EQ_INT(out[5], 10);
 
     /* --- keep: the press tone was asked for before the recording began and dies away inside this buffer --- */
     g = (tonegate_t){.open_us = 100, .close_us = TONEGATE_NEVER, .mute_from_us = 90, .mute_until_us = 107};
-    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out), 3);
+    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out, NULL), 3);
     CHECK_EQ_INT(out[0], 8);
 
     /* --- keep: a tone still waiting to play mutes everything from when it was asked for --- */
     g = (tonegate_t){.open_us = 0, .close_us = TONEGATE_NEVER, .mute_from_us = 105, .mute_until_us = TONEGATE_NEVER};
-    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out), 5);
+    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out, NULL), 5);
     CHECK_EQ_INT(out[4], 5);
 
     /* --- keep: a window inside the buffer cuts out its middle, in place --- */
     int16_t buf[10];
     for (int i = 0; i < 10; i++) buf[i] = (int16_t)(i + 1);
     g = (tonegate_t){.open_us = 0, .close_us = TONEGATE_NEVER, .mute_from_us = 102, .mute_until_us = 105};
-    CHECK_EQ_INT(tonegate_keep(&g, buf, 10, 109, US, buf), 7);
+    CHECK_EQ_INT(tonegate_keep(&g, buf, 10, 109, US, buf, NULL), 7);
     CHECK_EQ_INT(buf[1], 2);
     CHECK_EQ_INT(buf[2], 6); /* 3, 4, 5 (taken at 102..104) are gone */
     CHECK_EQ_INT(buf[6], 10);
@@ -78,21 +78,28 @@ TEST_MAIN("tonegate", {
     /* --- keep: the button's click, just before the release, is cut off with everything after it --- */
     for (int i = 0; i < 10; i++) buf[i] = (int16_t)(i + 1);
     g = (tonegate_t){.open_us = 0, .close_us = 106, .mute_from_us = 0, .mute_until_us = 0};
-    CHECK_EQ_INT(tonegate_keep(&g, buf, 10, 109, US, buf), 6);
+    CHECK_EQ_INT(tonegate_keep(&g, buf, 10, 109, US, buf, NULL), 6);
     CHECK_EQ_INT(buf[5], 6); /* taken at 105, the last before the cut */
+    int64_t last_kept = -1;
+    for (int i = 0; i < 10; i++) buf[i] = (int16_t)(i + 1);
+    g.close_us = 106;
+    CHECK_EQ_INT(tonegate_keep(&g, buf, 10, 109, US, buf, &last_kept), 6);
+    CHECK_EQ_INT((int)last_kept, 105); /* what the recorder trims back to when a cut reaches into the past */
     g.close_us = 100;        /* closed before anything in this buffer */
-    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out), 0);
+    last_kept = -1;
+    CHECK_EQ_INT(tonegate_keep(&g, in, 10, 109, US, out, &last_kept), 0);
+    CHECK_EQ_INT((int)last_kept, -1); /* nothing kept: left alone */
 
     /* --- keep: the real clock, 16 kHz in 80-sample buffers --- */
     int16_t pcm[80];
     for (int i = 0; i < 80; i++) pcm[i] = 1;
     /* Buffer finished at 10000 us: its samples were taken from about 5063 us on. */
     g = (tonegate_t){.open_us = 5000, .close_us = TONEGATE_NEVER, .mute_from_us = 0, .mute_until_us = 0};
-    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm), 80);
+    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm, NULL), 80);
     g.open_us = 10001;
-    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm), 0);
+    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm, NULL), 0);
     g.open_us = 7500; /* half way: the 41 taken at 7500 and after */
-    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm), 41);
+    CHECK_EQ_INT(tonegate_keep(&g, pcm, 80, 10000, 62500, pcm, NULL), 41);
 
     /* --- miclock: a reader that keeps up waits on every read --- */
     miclock_t c = {0};
