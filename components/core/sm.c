@@ -94,6 +94,9 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
             return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START)
                                       : out(ST_IDLE_READY, ACT_HINT_NOT_READY);
         }
+        if (event == EV_BTN_PRESS_QUIET) {
+            return ready_to_record(g) ? out(ST_RECORDING, ACT_REC_START) : ignore;
+        }
         /* Send and Undo act on the dictation that was just typed. Both need a
          * host still listening and something pending; with neither, the buttons
          * are dimmed on screen, and a stray event here is simply ignored. */
@@ -249,6 +252,7 @@ const char *sm_event_name(app_event_t event)
     case EV_SETTINGS_CHANGED: return "SETTINGS_CHANGED";
     case EV_NET_CHANGED: return "NET_CHANGED";
     case EV_REC_CANCEL:  return "REC_CANCEL";
+    case EV_BTN_PRESS_QUIET: return "BTN_PRESS_QUIET";
     case EV_COUNT:
     default:             return "?";
     }

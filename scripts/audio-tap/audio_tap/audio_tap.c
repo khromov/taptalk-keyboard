@@ -3,7 +3,7 @@
  * computer, where it can be listened to and compared.
  *
  * Built only by scripts/audio-tap/build.sh. It changes no file in main/: the
- * linker's --wrap (CMakeLists.txt here) routes three calls through this file.
+ * linker's --wrap (CMakeLists.txt here) routes four calls through this file.
  *
  *   stt_start()                   app_sm.c -> stt_client.c
  *       copy the WAV before the upload starts; start the clock
@@ -16,7 +16,7 @@
  *       keep the clip as it was before the levelling, and what it did, so
  *       the page can play both
  *
- * --wrap redirects only references between object files. All three calls
+ * --wrap redirects only references between object files. All four calls
  * cross one, so every call that matters is caught.
  *
  * The clip goes out after the transcription has finished, never alongside

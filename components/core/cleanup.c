@@ -133,7 +133,12 @@ static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_
     }
     *largest = most + 1.0f; /* after rounding */
 
-    /* Leave the edges out once the clip is long enough to spare them. */
+    /* The top leaves the edges out once the clip is long enough to spare
+     * them: what is left of a tone or a click is loud and lives there. The
+     * floor does not: the quiet before the first word and after the last is
+     * exactly where it is, and a one-word clip has little else. Taken from
+     * the middle alone, a short "yes" had its floor in the word itself, and
+     * passed for not speech. */
     const size_t guard = frames >= 4 * GUARD_FRAMES + 10 ? GUARD_FRAMES : 0;
     const size_t first = guard, count = frames - 2 * guard;
     r->speech_dbfs = -120.0f;
@@ -145,8 +150,12 @@ static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_
         sorted[f] = level_dbfs(energy[first + f]);
     }
     qsort(sorted, count, sizeof(float), by_value);
-    const float noise = percentile(sorted, count, 0.10f);
-    const float top   = percentile(sorted, count, 0.95f);
+    const float top = percentile(sorted, count, 0.95f);
+    for (size_t f = 0; f < frames; f++) {
+        sorted[f] = level_dbfs(energy[f]);
+    }
+    qsort(sorted, frames, sizeof(float), by_value);
+    const float noise = percentile(sorted, frames, 0.10f);
     r->noise_dbfs     = noise;
     if (top - noise < 10.0f || top < -72.0f) {
         return; /* nothing stands out from the floor: not speech */
@@ -176,6 +185,12 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
     const size_t lookahead = (size_t)rate * LOOKAHEAD_MS / 1000;
     if (pcm == NULL || n == 0 || rate == 0 || p == NULL || r == NULL || lookahead + 1 >= RING ||
         (cleanup_frames(n, rate) > 0 && scratch == NULL)) {
+        return false;
+    }
+    /* At or past half the rate the filter is unstable, and a limiter whose
+     * ceiling the gain puts below one LSB limits everything to nothing. */
+    if (!(p->highpass_hz >= 0.0f && p->highpass_hz < (float)rate / 2.0f) || !(p->max_gain_db >= 0.0f) ||
+        !(p->ceiling_dbfs <= 0.0f) || p->ceiling_dbfs - p->max_gain_db < -90.0f) {
         return false;
     }
     *r = (cleanup_report_t){0};
@@ -256,6 +271,6 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
     for (size_t i = 0; i < out; i++) {
         pcm[n - 1 - i] = to_pcm((float)pcm[n - 1 - i] * 0.5f * (1.0f - cosf(PI_F * (float)i / (float)out)));
     }
-    r->max_reduction_db = -20.0f * log10f(lowest);
+    r->max_reduction_db = lowest < 1.0f ? -20.0f * log10f(lowest) : 0.0f; /* not -0.0 */
     return true;
 }

@@ -56,6 +56,12 @@ size_t cleanup_frames(size_t n, uint32_t rate);
 
 /* Cleans pcm in place. scratch holds at least 2 * cleanup_frames(n, rate)
  * floats; on the device it is PSRAM. Fills r and returns true; false if the
- * arguments are unusable (pcm then unchanged). */
+ * arguments are unusable (pcm then unchanged): a high-pass at or past half
+ * the rate, a negative gain, a ceiling above full scale, or one the gain
+ * would push below a single LSB.
+ *
+ * With no quiet at all in the clip (one unbroken phrase from the first sample
+ * to the last), the floor cannot be told from the speech, and the clip is
+ * left as it was. */
 bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, float *scratch,
                  cleanup_report_t *r);

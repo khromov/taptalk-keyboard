@@ -60,6 +60,11 @@ typedef enum {
      * waiting, when a quick tap means Send instead: this is that tap. The
      * recording is dropped without a word, and EV_SEND follows. */
     EV_REC_CANCEL,
+    /* That same press, as BOOT posts it: it may yet be a tap for Send, which
+     * needs no Wi-Fi. So it records if it can and says nothing if it cannot;
+     * only once it is held past a tap does BOOT post EV_BTN_PRESS, and with
+     * it the "not ready" hint. */
+    EV_BTN_PRESS_QUIET,
     EV_COUNT,
 } app_event_t;
 

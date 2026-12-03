@@ -24,6 +24,16 @@ TEST_MAIN("tonegate", {
     tonegate_played(&w, 30100, 34000, 5000, 10000);
     CHECK_EQ_INT(w.until_us, 40100 + 34000 + 10000);
 
+    /* --- written just before the tone ahead's upper bound: I2S may already be idle, so it can wait a buffer --- */
+    {
+        tonegate_window_t x = {0};
+        tonegate_asked(&x, 1000);
+        tonegate_played(&x, 1000, 34000, 5000, 10000); /* tx_free 40000, though it may have ended at 35000 */
+        tonegate_asked(&x, 39900);
+        tonegate_played(&x, 39900, 34000, 5000, 10000);
+        CHECK_EQ_INT(x.until_us, 39900 + 5000 + 34000 + 10000);
+    }
+
     /* --- once it has rung out, the next tone opens a new window --- */
     tonegate_asked(&w, 200000);
     CHECK_EQ_INT(w.from_us, 200000);
@@ -126,9 +136,25 @@ TEST_MAIN("tonegate", {
     CHECK_EQ_INT(miclock_next(&r, 1, 2, 0, true), 1);
 
     /* --- miclock: an emptied queue (channel re-enabled) loses buffers without a drop count --- */
+    /* 1..4 vanished. Waiting says it is 5; one waited read could also be a held-up reader with a backlog, so the
+     * count stands until MICLOCK_RESYNC reads in a row disagree, then it resyncs. */
     miclock_t q = {0};
     CHECK_EQ_INT(miclock_next(&q, 0, 1, 0, true), 0);
-    CHECK_EQ_INT(miclock_next(&q, 5, 6, 0, true), 5); /* 1..4 vanished; waiting proves it is 5 */
+    CHECK_EQ_INT(miclock_next(&q, 5, 6, 0, true), 1);
+    CHECK_EQ_INT(miclock_next(&q, 6, 7, 0, true), 2);
+    CHECK_EQ_INT(miclock_next(&q, 7, 8, 0, true), 7);
+    CHECK_EQ_INT(miclock_next(&q, 8, 9, 0, true), 8);
+
+    /* --- miclock: a reader held up mid-read with a backlog is not drift --- */
+    /* It had 96..99 queued; the read took long because it was preempted, not because it waited. The count is
+     * right, and the backlog then drains without waiting. */
+    miclock_t p = {.last = 95, .started = true};
+    CHECK_EQ_INT(miclock_next(&p, 100, 101, 0, true), 96);
+    CHECK_EQ_INT(miclock_next(&p, 101, 101, 0, false), 97);
+    CHECK_EQ_INT(miclock_next(&p, 101, 101, 0, false), 98);
+    CHECK_EQ_INT(miclock_next(&p, 101, 101, 0, false), 99);
+    CHECK_EQ_INT(miclock_next(&p, 101, 101, 0, false), 100);
+    CHECK_EQ_INT(miclock_next(&p, 101, 102, 0, true), 101);
 
     /* --- miclock: the numbering wraps --- */
     miclock_t z = {0};

@@ -53,6 +53,15 @@ DEVICE_FIELDS = {
 }
 
 
+def strict_json(text):
+    """json.loads without NaN and Infinity, which Python accepts and a browser's
+    JSON.parse does not: one such number from the network, saved, broke the page
+    for every later visit."""
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+    return json.loads(text, parse_constant=refuse)
+
+
 def dbfs(x):
     return round(20 * math.log10(x / 32768), 1) if x > 0 else -120.0
 
@@ -91,6 +100,8 @@ def analyze(frames, rate):
     levels.sort()
     whole = n // frame * frame
     rms = math.sqrt(max(0.0, total / whole - mean * mean)) if whole else 0.0
+    if not levels:  # shorter than one 20 ms frame: one level for all of it
+        levels = [dbfs(math.sqrt(max(0.0, sum(v * v for v in a) / n - mean * mean)))]
     noise = percentile(levels, 0.10)
     speech = percentile(levels, 0.95)
     return {
@@ -137,7 +148,7 @@ class Store:
         self.rev = 0
         for meta in sorted(root.glob("*.json")):
             try:
-                rec = json.loads(meta.read_text())
+                rec = strict_json(meta.read_text())
                 if ID_RE.match(rec.get("id", "")) and (root / f"{rec['id']}.wav").exists():
                     self.clips[rec["id"]] = rec
             except (OSError, ValueError):
@@ -182,7 +193,7 @@ class Store:
                 return None
             if "rating" in patch:
                 r = patch["rating"]
-                if r is not None and not (isinstance(r, int) and 1 <= r <= 5):
+                if r is not None and not (isinstance(r, int) and not isinstance(r, bool) and 1 <= r <= 5):
                     raise ValueError("rating is 1-5 or null")
                 rec["rating"] = r
             if "notes" in patch:
@@ -222,6 +233,8 @@ def parse_wav(data):
         if w.getnchannels() != 1 or w.getsampwidth() != 2:
             raise ValueError(f"expected mono 16-bit, got {w.getnchannels()} ch, {8 * w.getsampwidth()}-bit")
         rate = w.getframerate()
+        if not 8000 <= rate <= 48000:
+            raise ValueError(f"sample rate {rate} Hz")
         frames = w.readframes(w.getnframes())
     return frames, {"rate": rate, "channels": 1, "bits": 16, "bytes": len(data)}
 
@@ -233,6 +246,8 @@ def clean_device_meta(raw):
     for key, kind in DEVICE_FIELDS.items():
         val = raw.get(key)
         if isinstance(val, kind) and not (kind is not bool and isinstance(val, bool)):
+            if isinstance(val, float) and not math.isfinite(val):
+                continue
             out[key] = val[:8000] if isinstance(val, str) else val
     return out
 
@@ -249,7 +264,11 @@ class Handler(BaseHTTPRequestHandler):
         own name, so a web page cannot reach them by rebinding a DNS name."""
         if self.client_address[0] not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
             return False
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        host = (self.headers.get("Host") or "").strip()
+        if host.startswith("["):  # [::1] or [::1]:8765
+            host = host[: host.find("]") + 1]
+        else:
+            host = host.rsplit(":", 1)[0]
         return host in ("127.0.0.1", "localhost", "[::1]")
 
     def _send(self, code, body, ctype="application/json", extra=None):
@@ -283,7 +302,10 @@ class Handler(BaseHTTPRequestHandler):
     def _json_body(self):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             raise ValueError("send application/json")
-        return json.loads(self._read_body(64 * 1024))
+        body = strict_json(self._read_body(64 * 1024))
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        return body
 
     # -- routes --
 
@@ -337,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             meta_len = int(self.headers.get("X-Tap-Meta-Length") or -1)
             if not 0 <= meta_len <= min(MAX_META, len(body)):
                 raise ValueError("bad X-Tap-Meta-Length")
-            device = clean_device_meta(json.loads(body[:meta_len].decode("utf-8")))
+            device = clean_device_meta(strict_json(body[:meta_len].decode("utf-8")))
             raw_len = device.get("raw_bytes", 0)
             if not 0 <= raw_len <= len(body) - meta_len:
                 raise ValueError("bad raw_bytes")

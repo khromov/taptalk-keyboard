@@ -127,11 +127,11 @@ static void capture_task(void *arg)
                 continue;
             }
             if (s_cursor == 0) {
-                /* The press tone took this chunk's head, so what is left of
-                 * it is its newest samples. */
-                s_first_us = last_us - (int64_t)(kept - 1) * SAMPLE_NS / 1000;
+                /* When the clip's first sample was taken: kept samples are
+                 * contiguous within a chunk unless a window cut its middle,
+                 * which a clip's first chunk does not have. */
+                s_first_us = last_kept_us - (int64_t)(kept - 1) * SAMPLE_NS / 1000;
             }
-            s_last_us = last_kept_us;
 
             const int kept_peak = peak_of(s_kept, kept);
             if (kept_peak > s_clip_peak) {
@@ -142,7 +142,12 @@ static void capture_task(void *arg)
             const size_t room  = AUDIO_MAX_PCM_BYTES - s_cursor;
             const size_t n     = room < bytes ? room : bytes;
             memcpy(s_clip + WAV_HEADER_SIZE + s_cursor, s_kept, n);
+            /* With the cut's arithmetic (kept_bytes()) reading both on another
+             * task: 64-bit, so a torn read is possible without the lock. */
+            portENTER_CRITICAL(&s_gate_lock);
             s_cursor += n;
+            s_last_us = last_kept_us;
+            portEXIT_CRITICAL(&s_gate_lock);
 
             s_clip_ms = (uint32_t)(s_cursor / (AUDIO_SAMPLE_RATE * sizeof(int16_t) / 1000));
             ui_set_clip(s_clip_ms, s_clip_peak);
@@ -241,19 +246,19 @@ void audio_record_begin(void)
  * release is seen), so what was taken from the cut on comes off the end. The
  * tail of a clip is one unbroken run of samples: no tone plays while someone
  * talks. Read on the state machine's task while the capture task may still
- * be appending: at worst one 5 ms chunk out, which a 300 ms minimum does not
- * notice. */
+ * be appending, so the three values are read together, under the lock. */
 static size_t kept_bytes(void)
 {
     portENTER_CRITICAL(&s_gate_lock);
     const int64_t close_us = s_close_us;
+    const int64_t last_us  = s_last_us;
+    const size_t cursor    = s_cursor;
     portEXIT_CRITICAL(&s_gate_lock);
-    const size_t cursor = s_cursor;
-    if (cursor == 0 || close_us > s_last_us) {
+    if (cursor == 0 || close_us > last_us) {
         return cursor;
     }
     const size_t drop =
-        ((size_t)((s_last_us - close_us) * AUDIO_SAMPLE_RATE / 1000000) + 1) * sizeof(int16_t);
+        ((size_t)((last_us - close_us) * AUDIO_SAMPLE_RATE / 1000000) + 1) * sizeof(int16_t);
     return drop < cursor ? cursor - drop : 0;
 }
 
@@ -280,24 +285,26 @@ void audio_record_end(void)
      * comes back as empty text ("No speech detected") rather than being eaten
      * here. A client-side volume gate that discards a deliberate hold is wrong. */
     s_reject = s_clip_ms < AUDIO_MIN_CLIP_MS ? "Too short - hold and speak" : "";
+    /* How long the press tone held the start back. */
+    ESP_LOGI(TAG, "record: end -- %u ms, %u bytes, peak %d/32767 (%s); starts %d ms after the press",
+             (unsigned)s_clip_ms, (unsigned)s_cursor, s_clip_peak, s_reject[0] ? s_reject : "usable",
+             s_cursor ? (int)((s_first_us - s_open_us) / 1000) : -1);
+}
+
+void audio_clip_level(void)
+{
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
-    /* Level it for the transcriber, in place, before anything reads it: the
-     * upload and the listening-test tap both get the levelled clip. Only a
-     * clip that will be uploaded is worth the few tens of milliseconds. */
-    if (!s_reject[0]) {
-        const int64_t t0 = esp_timer_get_time();
-        cleanup_report_t r;
-        cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
-                    AUDIO_SAMPLE_RATE, &CLEANUP_DEFAULTS, s_scratch, &r);
+    /* In place, before anything reads it: the upload and the listening-test
+     * tap both get the levelled clip. */
+    const int64_t t0 = esp_timer_get_time();
+    cleanup_report_t r;
+    if (s_cursor > 0 && cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
+                                    AUDIO_SAMPLE_RATE, &CLEANUP_DEFAULTS, s_scratch, &r)) {
         ESP_LOGI(TAG, "levelled in %d ms: speech %.1f dBFS, floor %.1f dBFS, %+.1f dB%s; limiter on %u samples, at most %.1f dB",
                  (int)((esp_timer_get_time() - t0) / 1000), r.speech_dbfs, r.noise_dbfs, r.gain_db,
                  r.speech ? "" : " (no speech found)", (unsigned)r.limited, r.max_reduction_db);
     }
 #endif
-    /* How long the press tone held the start back. */
-    ESP_LOGI(TAG, "record: end -- %u ms, %u bytes, peak %d/32767 (%s); starts %d ms after the press",
-             (unsigned)s_clip_ms, (unsigned)s_cursor, s_clip_peak, s_reject[0] ? s_reject : "usable",
-             s_cursor ? (int)((s_first_us - s_open_us) / 1000) : -1);
 }
 
 bool audio_clip_usable(void)

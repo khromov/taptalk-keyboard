@@ -2,7 +2,7 @@
 # EXTRA_COMPONENT_DIRS; the shipping and bring-up builds never see it, and nothing under main/ knows it exists.
 #
 # It hooks in through the linker, not the source: --wrap=<fn> sends every call to <fn> made from another object
-# file to __wrap_<fn>, and __real_<fn> reaches the original. See audio_tap.c for the three calls it wraps.
+# file to __wrap_<fn>, and __real_<fn> reaches the original. See audio_tap.c for the four calls it wraps.
 
 idf_component_register(
     SRCS "audio_tap.c"

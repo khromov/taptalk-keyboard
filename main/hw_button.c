@@ -77,12 +77,13 @@ static void pwr_poll(void)
 
 /* Same order as the touch handlers: the tone is bound to the button, not to
  * what the state machine makes of it, so a refused press still clicks (and
- * then gets the error tone). */
-static void talk_start(void)
+ * then gets the error tone). A press that may yet be a tap for Send posts the
+ * quiet form: Send needs no Wi-Fi, so a tap must not say it is missing. */
+static void talk_start(bool may_send)
 {
     ESP_LOGD(TAG, "BOOT talk");
     beeper_play(BEEP_PRESS);
-    app_sm_post(EV_BTN_PRESS);
+    app_sm_post(may_send ? EV_BTN_PRESS_QUIET : EV_BTN_PRESS);
 }
 
 static void talk_stop(void)
@@ -101,6 +102,7 @@ static void button_task(void *arg)
     int pwr_tick = 0;
     bool talking = false;  /* this press is holding a recording open */
     bool may_send = false; /* a tap on this press would be Send */
+    bool held     = false; /* ...and it has been held past one */
     int64_t down_us = 0;
 
     for (;;) {
@@ -108,6 +110,14 @@ static void button_task(void *arg)
         if (++pwr_tick >= PWR_EVERY) {
             pwr_tick = 0;
             pwr_poll();
+        }
+        /* Held past a tap: a dictation after all. If the quiet press could
+         * not start one, the plain press now says why. */
+        if (talking && may_send && !held && esp_timer_get_time() - down_us >= TAP_MS * 1000) {
+            held = true;
+            if (app_sm_state() != ST_RECORDING) {
+                app_sm_post(EV_BTN_PRESS);
+            }
         }
         const bool level_pressed = gpio_get_level(BOOT_GPIO) == 0;
         if (level_pressed == pressed) {
@@ -123,9 +133,10 @@ static void button_task(void *arg)
         if (pressed) {
             ui_note_hw_button();
             may_send = can_act();
+            held     = false;
             down_us  = esp_timer_get_time();
             talking  = true;
-            talk_start();
+            talk_start(may_send);
         } else if (talking) {
             talking = false;
             if (may_send && esp_timer_get_time() - down_us < TAP_MS * 1000) {

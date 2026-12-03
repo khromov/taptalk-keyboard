@@ -123,7 +123,9 @@ static int string(cursor_t *c, char *out, size_t cap, size_t *whole)
                 } else if (cp >= 0xDC00 && cp < 0xE000) {
                     cp = 0xFFFD; /* a low half on its own */
                 }
-                len = utf8(cp, b);
+                /* A NUL would end the transcript for everything after this
+                 * (textnorm, the keyboard): drop it. */
+                len = cp == 0 ? 0 : utf8(cp, b);
                 break;
             default:
                 return -1;
@@ -232,7 +234,9 @@ int sttresp_text(const char *body, size_t len, char *out, size_t cap)
         while (n > 0 && n < len && ((unsigned char)body[n] & 0xC0) == 0x80) {
             n--;
         }
-        memmove(out, body, n);
+        if (n > 0) {
+            memmove(out, body, n); /* not with a NULL body, even for 0 bytes */
+        }
         out[n] = '\0';
         return (int)n;
     }

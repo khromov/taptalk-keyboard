@@ -81,6 +81,14 @@ TEST_MAIN("sttresp", {
     CHECK_EQ_INT(sttresp_text("\xc3\xa9\xc3\xa9\xc3\xa9", 6, small, sizeof(small)), 2); /* plain text too */
     CHECK_EQ_STR(small, "\xc3\xa9");
 
+    /* --- \u0000 is dropped: it would end the transcript for textnorm and the keyboard --- */
+    CHECK_EQ_INT(text("{\"text\":\"hello\\u0000 world\"}"), 11);
+    CHECK_EQ_STR(out, "hello world");
+
+    /* --- an empty answer, even with no body at all --- */
+    CHECK_EQ_INT(sttresp_text(NULL, 0, out, sizeof(out)), 0);
+    CHECK_EQ_STR(out, "");
+
     /* --- in place, as stt_client.c does it --- */
     char body[] = "{\"usage\":{\"n\":1},\"text\":\"In place \\u00e9 \\ud83d\\ude00.\"}";
     CHECK(sttresp_text(body, strlen(body), body, sizeof(body)) > 0);

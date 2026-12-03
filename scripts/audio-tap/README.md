@@ -68,7 +68,7 @@ to `--wrap` four calls:
 
 The clip is sent after the transcription finishes, so it never competes with the real upload. The one cost on the
 dictation path is a PSRAM copy of the clip (the `tap: copied` log line gives its time). Because the hooks attach to
-function names, a change under `main/` that renames or re-signatures one of those three fails this build, and does
+function names, a change under `main/` that renames or re-signatures one of those four fails this build, and does
 not silently stop tapping.
 
 The server's address is compiled in. If this computer's address changes, run `build.sh` again. The page answers

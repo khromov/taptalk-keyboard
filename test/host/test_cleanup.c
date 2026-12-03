@@ -154,6 +154,45 @@ TEST_MAIN("cleanup", {
     CHECK(rms_dbfs(0, 160) < rms_dbfs(1600, 3200) - 20.0f);
     CHECK(rms_dbfs(n - 240, n - 80) > rms_dbfs(1600, 3200) - 1.0f); /* the 5 ms fade out leaves this alone */
 
+    /* --- a one-word clip: the quiet is at the edges, the middle is all word --- */
+    /* 120 ms of hiss, 600 ms of speech-like tone at -45 dBFS, 120 ms of hiss: the middle (all but 100 ms at each
+     * end) is 30 frames of word and 2 of hiss, so a floor taken there is the word itself. */
+    {
+        const size_t len = (size_t)(0.84 * RATE);
+        const float amp  = 32768.0f * powf(10.0f, -45.0f / 20.0f) * 1.41421f;
+        for (size_t i = 0; i < len; i++) {
+            const bool word = i >= (size_t)(0.12 * RATE) && i < (size_t)(0.72 * RATE);
+            const float v   = hiss(3.0f) + (word ? amp * sinf(2.0f * (float)PI * 300.0f * (float)i / RATE) : 0.0f);
+            pcm[i]          = (int16_t)lrintf(v);
+        }
+        CHECK(cleanup_run(pcm, len, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+        CHECK(r.speech);
+        CHECK(fabsf(r.gain_db - 21.0f) < 1.0f);
+        CHECK(r.noise_dbfs < -70.0f);
+    }
+
+    /* --- unusable settings are refused, the clip untouched --- */
+    {
+        int16_t keep[400];
+        for (int i = 0; i < 400; i++) pcm[i] = keep[i] = (int16_t)(i * 37 % 2000 - 1000);
+        cleanup_params_t bad = CLEANUP_DEFAULTS;
+        bad.highpass_hz = 8000.0f; /* half the rate: unstable */
+        CHECK(!cleanup_run(pcm, 400, RATE, &bad, scratch, &r));
+        bad = CLEANUP_DEFAULTS;
+        bad.ceiling_dbfs = -80.0f; /* with +40 dB, below one LSB */
+        CHECK(!cleanup_run(pcm, 400, RATE, &bad, scratch, &r));
+        bad = CLEANUP_DEFAULTS;
+        bad.max_gain_db = -1.0f;
+        CHECK(!cleanup_run(pcm, 400, RATE, &bad, scratch, &r));
+        CHECK(memcmp(pcm, keep, sizeof(keep)) == 0);
+    }
+
+    /* --- nothing limited: the reduction is 0, not -0 --- */
+    n = speechlike(2.0f, 3.0f, -50.0f);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK_EQ_INT((int)r.limited, 0);
+    CHECK(r.max_reduction_db == 0.0f && !signbit(r.max_reduction_db));
+
     /* --- the fades start and end at zero --- */
     n = speechlike(2.0f, 3.0f, -50.0f);
     for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 300 : -300);

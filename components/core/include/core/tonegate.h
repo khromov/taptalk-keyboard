@@ -68,13 +68,18 @@ size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t l
  * driver's callback, which numbers buffers as they finish, says when it
  * finished. Counting alone can drift: a read made while the driver is being
  * reconfigured returns silence without taking a buffer, and enabling a channel
- * empties its queue. Two facts correct it on every read:
- *   - a read cannot return a buffer that has not finished yet;
- *   - a read that had to wait got the first buffer to finish after it began.
+ * empties its queue. Two facts correct it:
+ *   - a read cannot return a buffer that has not finished yet (every read);
+ *   - a read that had to wait got the first buffer to finish after it began
+ *     (once MICLOCK_RESYNC reads in a row say so: a reader held up mid-read
+ *     with a backlog also looks as if it waited, but only for a read or two).
  * In steady use the reader keeps up and waits on every read, so it is exact. */
+#define MICLOCK_RESYNC 3
+
 typedef struct {
-    uint32_t last;    /* the buffer the previous read returned */
-    uint32_t dropped; /* the driver's overflow count at that read */
+    uint32_t last;     /* the buffer the previous read returned */
+    uint32_t dropped;  /* the driver's overflow count at that read */
+    uint8_t disagree;  /* waited reads in a row the count disagreed with */
     bool started;
 } miclock_t;
 
