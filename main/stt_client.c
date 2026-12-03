@@ -5,6 +5,7 @@
 #include "app_sm.h"
 #include "config_store.h"
 #include "core/multipart.h"
+#include "core/sttresp.h"
 #include "core/textnorm.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
@@ -22,11 +23,13 @@ static const char *TAG = "stt";
 #define STT_TIMEOUT_MS 60000
 #define CHUNK 4096
 
-/* One PSRAM block, STT_TRANSCRIPT_CAP bytes each: at ~4 KB apiece they no
- * longer fit this task's stack, and internal RAM is too tight for buffers
- * that sit idle between requests (sdkconfig.defaults has the history). */
-static char *s_raw;        /* the response body as received */
-static char *s_transcript; /* the body after textnorm_clean() */
+/* One PSRAM block: at ~4 KB apiece they no longer fit this task's stack, and
+ * internal RAM is too tight for buffers that sit idle between requests
+ * (sdkconfig.defaults has the history). The body gets twice the transcript's
+ * room: JSON adds its own members and escapes. */
+#define RAW_CAP (2 * STT_TRANSCRIPT_CAP)
+static char *s_raw;        /* the response body as received, then its "text" */
+static char *s_transcript; /* that text after textnorm_clean() */
 static char s_error[64];
 static volatile bool s_abort;
 
@@ -79,7 +82,8 @@ static void stt_task(void *arg)
              (unsigned long)esp_random());
 
     multipart_t mp;
-    if (!multipart_build(&mp, boundary, s_model, "text",
+    /* json: OpenAI's gpt-4o transcribe models accept nothing else. */
+    if (!multipart_build(&mp, boundary, s_model, "json",
                          s_language[0] ? s_language : NULL, "audio.wav", s_wav_len)) {
         fail("Request too large");
         vTaskDelete(NULL);
@@ -153,8 +157,7 @@ static void stt_task(void *arg)
         goto done;
     }
 
-    /* response_format=text, so the body IS the transcript. */
-    const int n = esp_http_client_read_response(c, s_raw, STT_TRANSCRIPT_CAP - 1);
+    const int n = esp_http_client_read_response(c, s_raw, RAW_CAP - 1);
     if (n < 0) {
         fail("Truncated response");
         goto done;
@@ -164,15 +167,25 @@ static void stt_task(void *arg)
     /* The cap is sized so a full-length clip cannot fill it (see
      * stt_client.h); if a body ever does, say so instead of silently typing
      * half a dictation. */
-    if (n == STT_TRANSCRIPT_CAP - 1) {
+    if (n == RAW_CAP - 1) {
         char probe;
         if (esp_http_client_read(c, &probe, 1) > 0) {
-            ESP_LOGW(TAG, "transcript exceeds %d bytes; tail dropped", STT_TRANSCRIPT_CAP - 1);
+            ESP_LOGW(TAG, "response exceeds %d bytes; tail dropped", RAW_CAP - 1);
         }
     }
 
-    textnorm_clean(s_raw, (size_t)n, s_transcript, STT_TRANSCRIPT_CAP);
-    memset(s_raw, 0, STT_TRANSCRIPT_CAP);
+    /* {"text": "..."} from anything that honours response_format=json; a
+     * server that answers with the plain transcript anyway is taken as is.
+     * Decoded in place. */
+    const int text = sttresp_text(s_raw, (size_t)n, s_raw, RAW_CAP);
+    if (text < 0) {
+        ESP_LOGE(TAG, "no transcript in a %d byte answer", n);
+        memset(s_raw, 0, RAW_CAP);
+        fail("Unexpected answer from the server");
+        goto done;
+    }
+    textnorm_clean(s_raw, (size_t)text, s_transcript, STT_TRANSCRIPT_CAP);
+    memset(s_raw, 0, RAW_CAP);
 
     if (s_transcript[0] == '\0') {
         ESP_LOGI(TAG, "no speech");
@@ -200,7 +213,7 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
     }
 
     if (s_transcript == NULL) {
-        char *buf = heap_caps_malloc(2 * STT_TRANSCRIPT_CAP, MALLOC_CAP_SPIRAM);
+        char *buf = heap_caps_malloc(STT_TRANSCRIPT_CAP + RAW_CAP, MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;

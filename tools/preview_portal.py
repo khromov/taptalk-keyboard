@@ -71,7 +71,7 @@ FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
          "layout": "", "sendkey": 0, "orient": 0}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
-          "model": "gpt-4o-mini-transcribe", "lang": "", "layout": "se-mac",
+          "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
           "sendkey": 1, "orient": 4}
 
 

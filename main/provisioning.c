@@ -221,7 +221,7 @@ static const char PAGE_FORM[] =
      * endpoint, model and language fold away behind a line that says what is in
      * use. The pattern is the server's own rule: printable ASCII, no '@'. */
     "<details id=svc><summary class=sm><b>Service</b>"
-    "<span id=sv>api.openai.com \xc2\xb7 gpt-4o-mini-transcribe</span></summary>"
+    "<span id=sv>api.openai.com \xc2\xb7 gpt-transcribe</span></summary>"
     "<div class=f><input id=url name=url type=url maxlength=255 required placeholder=' '"
     " pattern='https?://[!-?A-~]+' title='An http:// or https:// address' autocapitalize=off"
     " autocorrect=off spellcheck=false value='https://api.openai.com/v1/audio/transcriptions'>"
@@ -229,7 +229,7 @@ static const char PAGE_FORM[] =
     "<p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only"
     " on a network you trust.</p>"
     "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
-    " autocorrect=off spellcheck=false value='gpt-4o-mini-transcribe'>"
+    " autocorrect=off spellcheck=false value='gpt-transcribe'>"
     "<label for=model>Model</label></div>"
     "<div class=f><input id=lang name=lang maxlength=15 placeholder='Detected from speech'"
     " autocapitalize=off autocorrect=off spellcheck=false>"

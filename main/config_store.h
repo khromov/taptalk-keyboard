@@ -35,7 +35,7 @@ extern "C" {
 #define CONFIG_KBD_LAYOUT_CAP  16
 
 #define CONFIG_DEFAULT_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
-#define CONFIG_DEFAULT_STT_MODEL "gpt-4o-mini-transcribe"
+#define CONFIG_DEFAULT_STT_MODEL "gpt-transcribe"
 
 /* What the Send button strikes. Enter is the safe default; the modified forms
  * are what chat apps (Slack, Discord, iMessage on macOS) bind to "send" so a
