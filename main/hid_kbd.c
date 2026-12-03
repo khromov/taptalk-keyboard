@@ -5,6 +5,7 @@
 #include "app_sm.h"
 #include "ble_kbd.h"
 #include "core/keymap.h"
+#include "core/pace.h"
 #include "core/typeplan.h"
 #include "core/textnorm.h"
 #include "esp_check.h"
@@ -49,6 +50,8 @@ static bool s_held; /* the last report that went out had a key or modifier down 
  * makes the cable moved to another computer a new link. */
 static volatile uint32_t s_usb_mounts;
 
+/* USB: the least time between two reports, counted from the one before
+ * (usb_send()). */
 #define KEY_MS CONFIG_VOCAKEY_KEY_INTERVAL_MS
 /* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
  * them any faster only queues them up in the stack. */
@@ -108,8 +111,12 @@ enum { ITF_NUM_CDC = 0, ITF_NUM_CDC_DATA, ITF_NUM_HID, ITF_NUM_TOTAL };
 static const uint8_t s_cfg_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_NUM_TOTAL, 0, CFG_TOTAL_LEN, 0, 100),
     TUD_CDC_DESCRIPTOR(ITF_NUM_CDC, 4, EPNUM_CDC_NOTIF, 8, EPNUM_CDC_OUT, EPNUM_CDC_IN, 64),
-    /* bInterval 5 ms: two reports per keystroke, so this bounds typing speed.
-     * Lower than the host polls and keys are dropped. */
+    /* bInterval 5: the host asks for a report at least once every 5 ms. Computers
+     * round that down to a power of two, so most ask every 4 ms. The host
+     * takes one report per poll and a keystroke is two (press, release), so
+     * this is what bounds typing speed: 8 ms per character at 4 ms. No pace
+     * can drop a key: usb_send() hands a report over only once the host has
+     * taken the one before. */
     TUD_HID_DESCRIPTOR(ITF_NUM_HID, 5, false, sizeof(s_hid_report_desc), EPNUM_HID, 16, 5),
 };
 
@@ -169,7 +176,10 @@ static bool usb_up(void) { return tud_mounted() && s_usb_power; }
 
 /* The typing task is the ONLY caller of tud_hid_*. Two tasks racing into the
  * HID endpoint is a documented crash (espressif/esp-idf#9691); one writer,
- * guarded by tud_hid_ready(), removes the race by construction. */
+ * guarded by tud_hid_ready(), removes the race by construction. Polled once
+ * per tick: the endpoint the host has emptied is seen at most 1 ms late, and
+ * the next report still makes the host's next poll, so waking from
+ * tud_hid_report_complete_cb() instead would gain nothing. */
 static bool usb_wait_ready(void)
 {
     for (int i = 0; i < READY_TIMEOUT_MS; i++) {
@@ -185,15 +195,38 @@ static bool usb_wait_ready(void)
     return false;
 }
 
+/* When the last report went out. Only the typing task touches it, and it
+ * carries over from one operation to the next: a Send right after the typing
+ * keeps the same distance. */
+static pace_t s_usb_pace;
+_Static_assert(sizeof(TickType_t) == sizeof(uint32_t), "pace_t counts 32-bit ticks");
+
+/* One report, as soon as the host and KEY_MS both allow. The host takes one
+ * report per poll, and waiting for it to take the one before sends one per
+ * poll, never more. KEY_MS is a floor on top of that, counted from the report
+ * before rather than slept after it, so it overlaps the wait for the poll
+ * instead of adding to it: it only sets the pace on a host that polls more
+ * often than every KEY_MS. It is counted in 1 ms ticks: a report goes out on
+ * the KEY_MS-th tick after the one the report before went out in, KEY_MS - 1
+ * to KEY_MS ms after it, so at 4 it is ready before a 4 ms host's next poll
+ * (test/host/test_pace.c models this). */
 static bool usb_send(uint8_t mod, uint8_t key)
 {
+    const uint32_t wait = pace_wait(&s_usb_pace, xTaskGetTickCount(), pdMS_TO_TICKS(KEY_MS));
+    if (wait > 0) {
+        vTaskDelay(wait);
+    }
     if (!usb_wait_ready()) {
         return false;
     }
     uint8_t kc[6] = {key, 0, 0, 0, 0, 0};
     /* False if the endpoint was lost after the ready check (a suspend, an
      * unplug): then the report never left, and must not count as sent. */
-    return tud_hid_keyboard_report(HID_RID_KBD, mod, kc);
+    if (!tud_hid_keyboard_report(HID_RID_KBD, mod, kc)) {
+        return false;
+    }
+    pace_sent(&s_usb_pace, xTaskGetTickCount());
+    return true;
 }
 
 esp_err_t hid_kbd_start(void)
@@ -294,12 +327,12 @@ static const char *host_name(hid_host_t h)
     return h == HID_HOST_USB ? "USB" : h == HID_HOST_BLE ? "Bluetooth" : "no host";
 }
 
-/* One keyboard report to the operation's host, then the inter-key gap. A BLE
- * report rides a connection event, so it gets a longer gap than USB. */
+/* One keyboard report to the operation's host. USB paces itself (usb_send());
+ * a BLE report rides a connection event, and gets a fixed gap after it. */
 static bool send_frame(const hid_step_t *f)
 {
     bool ok;
-    int gap_ms = KEY_MS;
+    int gap_ms = 0;
     switch (s_host) {
     case HID_HOST_USB: ok = usb_send(f->mod, f->key); break;
     case HID_HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
@@ -307,7 +340,9 @@ static bool send_frame(const hid_step_t *f)
     }
     if (ok) {
         s_held = f->mod != 0 || f->key != 0;
-        vTaskDelay(pdMS_TO_TICKS(gap_ms));
+        if (gap_ms > 0) {
+            vTaskDelay(pdMS_TO_TICKS(gap_ms));
+        }
     }
     return ok;
 }

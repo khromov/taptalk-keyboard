@@ -12,6 +12,7 @@ judged against the same yardstick and can show that it changes nothing it should
 | Board, bring-up builds | `kbd type`: a paragraph typed through the real typing path, timed. **It types.** | `main/perf_bench.c` |
 | Host + board | One command: boot, heap, stacks, CPU, uploads, frame rate, into JSON; compare runs | `test/device/perf_run.py` |
 | Host + board | Snapshots of eight screens, and a pixel compare | `test/device/perf_run.py shots` |
+| Host + board | Any build's console recorded, and ms per typed character from it | `test/device/perf_run.py listen`, `typing` |
 
 ## Safety first: the board is someone's real device
 
@@ -81,7 +82,44 @@ bring-up build types over Bluetooth only), and logs `kbd: typed N characters in 
 unless the device is Ready with no dictation waiting for Send or Undo (Undo would then backspace over the
 paragraph) and a computer is connected. For T1/T2, in the acceptance session, with a scratch editor focused; check
 the typed text character for character. The USB numbers need a shipping build, which has no console input: there,
-use M4 in `PERF_REPORT.md` (a real dictation's log).
+use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
+
+### USB typing (T1): shipping builds, in the acceptance session
+
+A dictation typed over USB, timed by the device's clock in its console log. It needs the owner: the board's buttons
+for every flash (hold BOOT, tap PWR, release BOOT), a scratch editor focused on the computer, and the dictations.
+
+1. Two shipping builds, each in a fresh directory: the commit before T1 (`5edc0ed`, from a worktree) as the base,
+   `perf-pass` HEAD as the variant. An old `sdkconfig` keeps the interval it was made with:
+   `grep KEY_INTERVAL build-acc-*/sdkconfig` must say 6 for the base and 4 for the variant.
+   ```sh
+   tools/idf.sh -B build-acc-var -DSDKCONFIG=build-acc-var/sdkconfig build
+   ```
+2. On the board, Bluetooth off (Settings): with a computer paired, typing goes over Bluetooth instead. The layout
+   under test chosen on the board and on the computer. Flash with the board in download mode
+   (`BUILD_DIR=build-acc-var tools/flash.sh`); it boots the new image by itself.
+3. `$PY test/device/perf_run.py listen -o build-acc/var-macos-us-1.log` records the console of the shipping build's
+   CDC port (303a:4004; it appears when TinyUSB starts, the last step of boot), sends nothing, and prints each typing
+   and Undo as it ends.
+4. Dictate the `kbd type ascii` paragraph (about 300 characters), three times; then Undo three times. Each layout:
+   `us`, `abnt2` (Portuguese: dead keys), `de` (AltGr); each computer. Interleave builds: variant, base, variant.
+5. `$PY test/device/perf_run.py typing build-acc/var-*.log`, and the same for `base-*`: every run, and the median
+   per kind, link and layout. A typing runs from `sm: UPLOADING --STT_OK--> TYPING` to
+   `hid: typed N bytes (M undoable characters) over USB`, divided by M (the trailing space included); an Undo from
+   `sm: IDLE_READY --UNDO--> SENDING` to `hid: undid N characters`, divided by N. Both stamps are the device's ms.
+
+What to expect on a computer that polls every 4 ms (bInterval 5 rounded down: macOS, Windows, Linux): every report
+goes from 6 to 4 ms, so every time is two thirds of the base's. ASCII on `us` and Undo are two reports per character:
+12.0 → 8.0 ms per character, 537 characters 6.4 → 4.3 s. Dead-key and AltGr characters take more reports, in the same
+ratio. A computer that keeps 5 ms: 12 → 10. One that polls faster than asked: 12 → 8 (the 4 ms floor sets the pace).
+
+- **Pass:** the variant's median is about two thirds of the base's for the same computer, layout and text (ASCII on
+  `us` 7.9–8.3 ms per character), and every run types exactly what `stt: transcript: "…"` says, plus a space.
+- **Fail:** any character lost, doubled or wrong (accents included), a key that repeats by itself, an Undo that leaves
+  or takes too much, a Send that sends twice or not at all, or any `hid:` warning (`HID endpoint never became
+  ready`, `typing aborted`, `operation ended with a key down`), which `listen` and `typing` list. If one computer,
+  KVM or remote-desktop client loses keys only on the variant, `CONFIG_VOCAKEY_KEY_INTERVAL_MS=6` gives back the old
+  pace exactly (`test/host/test_pace.c`); say which.
 
 ## `perf_run.py`
 
@@ -133,6 +171,19 @@ $PY test/device/perf_run.py compare build-perf-baseline/ build-perf-x/      # a 
 Quote a `NAME=` argument that has a `*` (zsh refuses an unmatched glob; the tool expands it itself). One column
 per group, each figure the median over the group's runs (and within a run, over its uploads and fps
 lines), and the last column minus the first. Then every transcript each group got, with how often.
+
+### `listen` and `typing`: ms per typed character
+
+```sh
+$PY test/device/perf_run.py listen -o build-acc/var-1.log [--secs S]   # until Ctrl-C without --secs
+$PY test/device/perf_run.py typing build-acc/var-*.log
+```
+
+`listen` opens the board's console, whichever build runs (a shipping build's CDC port, 303a:4004, or a bring-up
+build's USB-Serial-JTAG port, 303a:1001), the way `run` opens it: nothing is reset or sent. It stores the console,
+redacted, and prints each typing, Undo and `kbd type` as it ends, with ms per character, and any `hid:` warning or
+`ble: report not sent`. `typing` does the same from stored logs (any capture of the console will do), then the median
+per kind, link and layout. Bluetooth typings show as `over Bluetooth`.
 
 ### `shots` and `compare-shots`: the screens, pixel for pixel
 

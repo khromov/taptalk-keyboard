@@ -10,6 +10,8 @@ snapshots with their own compare.
   $PY test/device/perf_run.py compare A.json B.json ...           one column per file
   $PY test/device/perf_run.py compare base=DIR_A var=DIR_B ...    one column per group: medians over its runs
   $PY test/device/perf_run.py compare-shots DIR_A DIR_B           exit 0 if every snapshot is pixel-identical
+  $PY test/device/perf_run.py listen -o DIR/NAME.log [--secs S]   record the console of any build; typing as it ends
+  $PY test/device/perf_run.py typing LOG ...                      ms per typed character from stored logs
   ... [-p /dev/cu.usbmodemXXXX]                                   the port (default: the board's USB-Serial-JTAG)
 
 `run`: resets the board (the USB-Serial-JTAG RTS line, as esptool does: nothing is erased or flashed) and reads the
@@ -21,6 +23,10 @@ NAME.log (the console, with the network's name, addresses and the key's tail tak
 `shots`: resets the board, waits for Ready, and in demo mode with the clock paused takes a `shot` of a fixed list of
 screens into DIR (PNG, plus shots.json). A shot keeps 11.8 KB of internal RAM for the rest of that boot: never measure
 heap in a boot that took one (`run` resets first, so the next `run` is clean).
+
+`listen`: the console of whichever build runs (a shipping build's CDC port, 303a:4004, too), opened as `run` opens it
+and never written to; stored redacted, and each typing, Undo and `kbd type` printed as it ends with its ms per
+character (M4 in PERF_REPORT.md). `typing`: the same from stored logs, with medians.
 
 Safety (tools/video/README.md, "Safety first"): only a bring-up build is ever reset (the port must be the
 USB-Serial-JTAG one, 303a:1001, and the boot must say USB HID is disabled); synthetic touches go out only after the
@@ -861,6 +867,130 @@ def cmd_compare(a):
             print(f"  {secs:>2} s x{n}: {t[:150]}{'...' if len(t) > 150 else ''}")
 
 
+# ------------------------------------------------------------------------------------------------- typing (M4)
+
+# Typing, Undo and `kbd type` in a console log: ESP-IDF's `I (ms) tag: text` lines, the device's own clock
+TYPING_START = re.compile(r"\((\d+)\) sm: \S+ --(STT_OK--> TYPING|UNDO--> SENDING)")
+TYPING_END = re.compile(r"\((\d+)\) hid: (?:typed \d+ bytes \((\d+) undoable characters\) over (.+)|undid (\d+) characters)")
+TYPING_BENCH = re.compile(r"\((\d+)\) bench: kbd: typed (\d+) characters in (\d+) ms")
+TYPING_LAYOUT = re.compile(r"hid: typing with the (\S+) layout")
+TYPING_TROUBLE = re.compile(r"hid: (typing aborted|undo aborted|send chord .* aborted|HID endpoint never became ready|"
+                            r"operation ended with a key down|\d+ characters could not be typed)|ble: report not sent")
+
+
+class TypingLog:
+    """Feeds on console lines, one at a time; each typing, Undo and `kbd type` that ends becomes a result."""
+
+    def __init__(self):
+        self.start = None  # (device ms, "type" or "undo")
+        self.layout = "?"
+        self.link = "?"  # where the last dictation went: Undo goes the same way
+        self.results = []  # dicts
+        self.trouble = []
+
+    def feed(self, line):
+        """The result this line completes, if any (and keeps it); or a problem the line reports, as a string."""
+        m = TYPING_LAYOUT.search(line)
+        if m:
+            self.layout = m.group(1)
+        m = TYPING_START.search(line)
+        if m:
+            self.start = (int(m.group(1)), "type" if m.group(2).startswith("STT_OK") else "undo")
+            return None
+        m = TYPING_TROUBLE.search(line)
+        if m:
+            self.trouble.append(line.strip())
+            self.start = None if "aborted" in line else self.start
+            return line.strip()
+        m = TYPING_END.search(line)
+        if m and self.start is not None:
+            t0, kind = self.start
+            self.start = None
+            if m.group(2) is not None:
+                n, self.link = int(m.group(2)), m.group(3).strip()
+            else:
+                n = int(m.group(4))
+            return self._result(kind, self.link, n, int(m.group(1)) - t0)
+        m = TYPING_BENCH.search(line)
+        if m:
+            return self._result("kbd type", "bench", int(m.group(2)), int(m.group(3)))
+        return None
+
+    def _result(self, kind, link, n, ms):
+        r = {"what": kind, "link": link, "layout": self.layout, "chars": n, "ms": ms,
+             "ms_per_char": round(ms / n, 2) if n else None}
+        self.results.append(r)
+        return r
+
+
+def typing_line(r):
+    per = f"{r['ms_per_char']:6.2f} ms per character" if r["ms_per_char"] is not None else "(no characters)"
+    return f"{r['what']:8} {r['link']:9} {r['layout']:7} {r['chars']:4} characters in {r['ms']:6} ms  {per}"
+
+
+def typing_summary(results, trouble):
+    groups = {}
+    for r in results:
+        if r["ms_per_char"] is not None:
+            groups.setdefault((r["what"], r["link"], r["layout"]), []).append(r["ms_per_char"])
+    print("\nmedian ms per character (runs)")
+    for (what, link, layout), v in sorted(groups.items()):
+        print(f"  {what:8} {link:9} {layout:7} {statistics.median(v):6.2f}  ({len(v)}: {', '.join(f'{x:.2f}' for x in v)})")
+    print(f"\n{len(trouble)} problem line(s)" + (":" if trouble else ""))
+    for t in trouble:
+        print("  " + t)
+
+
+def cmd_typing(a):
+    """From saved console logs (`listen`'s, or any capture of the device's console)."""
+    log = TypingLog()
+    for path in a.logs:
+        print(f"# {path}")
+        with open(path, errors="replace") as f:
+            for line in f:
+                r = log.feed(line)
+                if isinstance(r, dict):
+                    print("  " + typing_line(r))
+                elif r:
+                    print("  !! " + r)
+    typing_summary(log.results, log.trouble)
+
+
+def find_console():
+    """The board's console, whichever build runs: a shipping build's CDC port (303a:4004) or a bring-up build's
+    USB-Serial-JTAG port (303a:1001)."""
+    for p in list_ports.comports():
+        if p.vid == 0x303A and p.pid in (0x4004, 0x1001):
+            return p.device
+    sys.exit("no board console found (303a:4004, 303a:1001)")
+
+
+def cmd_listen(a):
+    """Records the console (redacted) and prints each typing as it ends. Sends nothing; opened as `run` opens it,
+    which resets nothing on either port."""
+    port = a.port or find_console()
+    dev = Dev(port, a.out)
+    log = TypingLog()
+    print(f"listening on {port} into {a.out}" + (f" for {a.secs:.0f} s" if a.secs else "") + "; Ctrl-C ends")
+    end = time.monotonic() + a.secs if a.secs else None
+    seen = 0
+    try:
+        while end is None or time.monotonic() < end:
+            dev._read()
+            for _, text in dev.lines[seen:]:
+                r = log.feed(dev.redact(text))
+                if isinstance(r, dict):
+                    print(typing_line(r))
+                elif r:
+                    print("!! " + r)
+            seen = len(dev.lines)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        dev.close()
+    typing_summary(log.results, log.trouble)
+
+
 ORDER = ["boot ms", "boot:", "idle diag", "idle sys", "after stt sys", "end sys", "stt", "frames", "stack free:",
          "stack free at end", "idle cpu"]
 
@@ -909,8 +1039,14 @@ def main():
     cs = sub.add_parser("compare-shots")
     cs.add_argument("a")
     cs.add_argument("b")
+    li = sub.add_parser("listen")
+    li.add_argument("-o", "--out", required=True, help="NAME.log")
+    li.add_argument("--secs", type=float, default=0, help="stop after this long (default: at Ctrl-C)")
+    ty = sub.add_parser("typing")
+    ty.add_argument("logs", nargs="+")
     a = ap.parse_args()
-    {"run": cmd_run, "shots": cmd_shots, "compare": cmd_compare, "compare-shots": cmd_compare_shots}[a.cmd](a)
+    {"run": cmd_run, "shots": cmd_shots, "compare": cmd_compare, "compare-shots": cmd_compare_shots,
+     "listen": cmd_listen, "typing": cmd_typing}[a.cmd](a)
 
 
 if __name__ == "__main__":
