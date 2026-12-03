@@ -58,7 +58,10 @@ static volatile uint32_t s_usb_mounts;
 static volatile bool s_bluetooth = true;
 static volatile bool s_usb_power = true;
 
-/* Written once during boot, before the typing task exists; read-only after. */
+/* Set at boot, before the typing task exists, and by the state machine when
+ * the settings change, which it applies only in a quiet state (sm_is_quiet()),
+ * when no dictation is being typed. (The bring-up `kbd type` bench types
+ * outside the state machine; don't save settings during it.) */
 static const keymap_layout_t *s_layout = &keymap_us;
 
 static void type_task(void *arg);
@@ -76,6 +79,8 @@ static void type_task(void *arg);
 /* ------------------------------------------------------------ descriptors */
 
 static const uint8_t s_hid_report_desc[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_RID_KBD))};
+/* TinyUSB's keyboard declares its key array 0-255 (HID_USAGE_MAX_N/HID_LOGICAL_MAX_N(255, 2)). */
+_Static_assert(HID_KEYCODE_MAX == 255, "TUD_HID_REPORT_DESC_KEYBOARD's key range is not HID_KEYCODE_MAX");
 
 /* A host configuring us (SET_CONFIGURATION) is a new link, even if
  * tud_mounted() never looked false to anyone polling in between: a cable
@@ -186,8 +191,9 @@ static bool usb_send(uint8_t mod, uint8_t key)
         return false;
     }
     uint8_t kc[6] = {key, 0, 0, 0, 0, 0};
-    tud_hid_keyboard_report(HID_RID_KBD, mod, kc);
-    return true;
+    /* False if the endpoint was lost after the ready check (a suspend, an
+     * unplug): then the report never left, and must not count as sent. */
+    return tud_hid_keyboard_report(HID_RID_KBD, mod, kc);
 }
 
 esp_err_t hid_kbd_start(void)

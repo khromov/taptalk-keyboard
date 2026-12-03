@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "core/hid_codes.h"
 #include "esp_check.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
@@ -41,14 +42,25 @@ _Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the adve
 #define DRAIN_WAIT_MS   500
 
 /* The same keyboard as the USB descriptor: modifiers, reserved, six keys, and
- * the LED output report the host writes Caps Lock into. Report ID 1. */
+ * the LED output report the host writes Caps Lock into. Report ID 1.
+ *
+ * The six keys' range runs to HID_KEYCODE_MAX, in the items' two-byte forms
+ * (0x26 LOGICAL_MAXIMUM, 0x2A USAGE_MAXIMUM): the one-byte form is signed, and
+ * 0xFF in it would read as -1. It once stopped at 0x65, and hosts dropped
+ * ABNT2's / and ? (HID_KEY_INTL1, 0x87) as no key.
+ *
+ * A paired host keeps the map it read when it paired. A change reaches it when
+ * it pairs again, or after a Service Changed indication (macOS then reads the
+ * map again; seen on the board). */
+_Static_assert(HID_KEYCODE_MAX <= 0xFF, "a key is one byte of the report; the map below writes the low byte only");
 static const uint8_t s_report_map[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, REPORT_ID_KBD,
     0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
     0x95, 0x01, 0x75, 0x08, 0x81, 0x03,
     0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
     0x95, 0x01, 0x75, 0x03, 0x91, 0x03,
-    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
+    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, HID_KEYCODE_MAX, 0x00,
+    0x05, 0x07, 0x19, 0x00, 0x2A, HID_KEYCODE_MAX, 0x00, 0x81, 0x00,
     0xC0,
 };
 
