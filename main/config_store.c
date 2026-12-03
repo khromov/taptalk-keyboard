@@ -24,6 +24,7 @@ static const char *TAG = "config";
 #define K_STT_MODEL "stt_model"
 #define K_STT_LANG "stt_lang"
 #define K_KBD_LAYOUT "kbd_layout"
+#define K_STT_ANY_CERT "stt_anycert"
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -100,6 +101,17 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 
 static esp_err_t save_locked(const app_config_t *cfg);
 
+/* What "Accept any certificate" is stored as: a fingerprint of the endpoint
+ * (FNV-1a), never 0, which stands for off. */
+static uint32_t endpoint_tag(const char *url)
+{
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)url; *p; p++) {
+        h = (h ^ *p) * 16777619u;
+    }
+    return h != 0 ? h : 1;
+}
+
 static esp_err_t load_locked(app_config_t *cfg)
 {
     memset(cfg, 0, sizeof(*cfg));
@@ -135,6 +147,13 @@ static esp_err_t load_locked(app_config_t *cfg)
         }
         cfg->orientation = config_orient_from_int(orient);
 
+        /* On only for the endpoint it was turned on for. Absent on a device
+         * set up before the switch existed: certificates are checked, as
+         * they always were. */
+        uint32_t any_cert = 0;
+        (void)nvs_get_u32(h, K_STT_ANY_CERT, &any_cert);
+        cfg->stt_insecure = any_cert != 0 && any_cert == endpoint_tag(config_stt_url(cfg));
+
         nvs_close(h);
         ESP_RETURN_ON_ERROR(err, TAG, "load");
     }
@@ -154,10 +173,10 @@ static esp_err_t load_locked(app_config_t *cfg)
 
     char masked[24];
     config_mask_key(cfg->api_key, masked, sizeof(masked));
-    ESP_LOGI(TAG, "ssid=%s stt_url=%s stt_model=%s language=%s layout=%s api_key=%s",
+    ESP_LOGI(TAG, "ssid=%s stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
              cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", config_stt_url(cfg),
-             config_stt_model(cfg), cfg->stt_language[0] ? cfg->stt_language : "<auto>",
-             config_kbd_layout(cfg), masked);
+             cfg->stt_insecure ? " (any certificate)" : "", config_stt_model(cfg),
+             cfg->stt_language[0] ? cfg->stt_language : "<auto>", config_kbd_layout(cfg), masked);
     return ESP_OK;
 }
 
@@ -183,6 +202,9 @@ static esp_err_t save_locked(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
+    if (err == ESP_OK) {
+        err = nvs_set_u32(h, K_STT_ANY_CERT, cfg->stt_insecure ? endpoint_tag(config_stt_url(cfg)) : 0);
+    }
     if (err == ESP_OK) err = nvs_commit(h);
 
     nvs_close(h);
@@ -225,11 +247,6 @@ const char *config_stt_url(const app_config_t *cfg)
 const char *config_stt_model(const app_config_t *cfg)
 {
     return cfg->stt_model[0] ? cfg->stt_model : CONFIG_DEFAULT_STT_MODEL;
-}
-
-bool config_stt_uses_tls(const app_config_t *cfg)
-{
-    return strncmp(config_stt_url(cfg), "https://", 8) == 0;
 }
 
 const char *config_kbd_layout(const app_config_t *cfg)

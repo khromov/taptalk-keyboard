@@ -82,6 +82,14 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 # (each dictation opens one): ~1630 ms at -Os, ~1330 ms at -O2; ~1255 ms on
 # ESP-IDF 5.5. -O2 costs 24 KB of flash and no RAM.
 CONFIG_MBEDTLS_COMPILER_OPTIMIZATION_PERF=y
+# Certificate dates are not checked (ESP-IDF's default, pinned). That is why
+# the device never syncs a clock: HTTPS works with it still reading 1970. On,
+# every HTTPS request would need SNTP to have run first.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=n
+# Not CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY: it would make every TLS client
+# given nothing to verify with skip verification without a word, this one's
+# future neighbours included. "Accept any certificate" turns verification off
+# for its own request instead (main/stt_client.c).
 
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.

@@ -25,8 +25,10 @@
 #define STT_TRANSCRIPT_CAP (AUDIO_MAX_SECONDS * 32)
 
 /* Uploads `wav` on a background task and posts EV_STT_OK, EV_STT_EMPTY (the
- * clip was silence) or EV_STT_FAIL. HTTPS requires a synced clock; HTTP is
- * intended only for a trusted local network. */
+ * clip was silence) or EV_STT_FAIL. HTTP, and HTTPS that accepts any
+ * certificate, are intended only for a trusted local network. Refused, with
+ * a reason in stt_error(), while an earlier request is still running: one
+ * whose dictation was given up on can outlive it by up to its timeout. */
 esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len);
 
 /* Asks the in-flight request to give up. */
@@ -35,5 +37,10 @@ void stt_abort(void);
 /* Valid after EV_STT_OK. Normalised, NUL-terminated. */
 const char *stt_transcript(void);
 
-/* A short, human-readable reason after EV_STT_FAIL. Never contains the key. */
+/* A short, human-readable reason after EV_STT_FAIL. Never contains the key.
+ * Empty again after stt_clear_error(), and when the next upload starts. */
 const char *stt_error(void);
+
+/* The reason has been shown: forget it, so that a later error that has
+ * nothing to do with an upload does not show it again. */
+void stt_clear_error(void);

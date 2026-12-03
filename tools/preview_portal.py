@@ -68,11 +68,11 @@ MOCK_SCAN = [
 ]
 
 FRESH = {"ssid": "", "pass": "", "key": "", "url": "", "model": "", "lang": "",
-         "layout": "", "sendkey": 0, "orient": 0}
+         "layout": "", "sendkey": 0, "orient": 0, "insecure": 0}
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "key": "sk-mock-0000",
           "url": "https://api.openai.com/v1/audio/transcriptions",
           "model": "gpt-transcribe", "lang": "", "layout": "se-mac",
-          "sendkey": 1, "orient": 4}
+          "sendkey": 1, "orient": 4, "insecure": 0}
 
 
 # ---------------------------------------------------------------- the C file
@@ -127,8 +127,8 @@ FIELD_CAP = {"ssid": define(CAPS, "CONFIG_SSID_CAP"), "pass": define(CAPS, "CONF
              "key": define(CAPS, "CONFIG_API_KEY_CAP"), "url": define(CAPS, "CONFIG_STT_URL_CAP"),
              "model": define(CAPS, "CONFIG_STT_MODEL_CAP"),
              "lang": define(CAPS, "CONFIG_STT_LANGUAGE_CAP"),
-             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "sendkey": 8,
-             "orient": 8, "pin": 8}
+             "layout": define(CAPS, "CONFIG_KBD_LAYOUT_CAP"), "clearkey": 8, "insecure": 8,
+             "sendkey": 8, "orient": 8, "pin": 8}
 
 
 def page(mode: str) -> bytes:
@@ -210,7 +210,8 @@ class Device:
         c = self.cfg
         return json.dumps({"fw": "preview", "ssid": c["ssid"], "url": c["url"], "model": c["model"],
                            "lang": c["lang"], "layout": c["layout"], "sendkey": c["sendkey"],
-                           "orient": c["orient"], "has_pass": int(bool(c["pass"])),
+                           "orient": c["orient"], "insecure": c["insecure"],
+                           "has_pass": int(bool(c["pass"])),
                            "has_key": int(bool(c["key"])), "lan": int(self.mode == "lan"),
                            "bt": self.bt()},
                           separators=(",", ":")).encode()
@@ -388,7 +389,8 @@ class Handler(BaseHTTPRequestHandler):
                     ("key", "The API key is too long."), ("url", "The endpoint is too long."),
                     ("model", "The model name is too long."),
                     ("lang", "The language code is too long."),
-                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed.")]
+                    ("layout", "The form arrived malformed."), ("clearkey", "The form arrived malformed."),
+                    ("insecure", "The form arrived malformed.")]
         for k, msg in too_long:
             if f[k] is False:
                 return self.text(400, msg)
@@ -403,7 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.text(400, "The language code must have no spaces, as in en or pt.")
         if f["layout"] and f["layout"] not in layouts():
             return self.text(400, "This firmware does not have that keyboard layout.")
-        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "")
+        new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
+                   insecure=int(f["insecure"] == "1" and url.startswith("https://")))
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0

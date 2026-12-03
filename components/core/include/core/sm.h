@@ -14,7 +14,6 @@ typedef enum {
     ST_PMIC_INIT,
     ST_PROVISIONING, /* SoftAP + captive portal; no credentials yet */
     ST_WIFI_CONNECTING,
-    ST_TIME_SYNC,
     ST_IDLE_READY,
     ST_RECORDING,
     ST_UPLOADING,
@@ -31,8 +30,6 @@ typedef enum {
     EV_PMIC_FAIL,
     EV_WIFI_UP,
     EV_WIFI_DOWN,
-    EV_TIME_OK,
-    EV_TIME_FAIL,
     EV_BTN_PRESS,
     EV_BTN_RELEASE,
     EV_PRESS_LOST, /* finger slid off the button */
@@ -46,7 +43,7 @@ typedef enum {
     EV_TYPE_ABORT,
     EV_USB_MOUNT,
     EV_USB_UNMOUNT,
-    EV_RETRY,
+    EV_RETRY,      /* try the network again: from app_sm.c while idle without Wi-Fi */
     EV_TIMEOUT,
     EV_ENTER_SETUP, /* user asked for the portal, or Wi-Fi never worked */
     EV_PROVISIONED, /* credentials accepted and written to NVS */
@@ -71,8 +68,6 @@ typedef enum {
 typedef struct {
     bool provisioned; /* NVS holds an SSID */
     bool wifi_up;
-    bool time_ok;
-    bool time_required; /* HTTPS needs a valid clock; LAN HTTP does not */
     bool usb_mounted;
     bool clip_usable; /* long enough, and not silence */
     bool has_pending; /* dictations typed since the last Send, so Send and Undo act */
@@ -86,23 +81,22 @@ enum {
     ACT_PMIC_INIT      = 1u << 0,
     ACT_WIFI_START     = 1u << 1,
     ACT_WIFI_RETRY     = 1u << 2,
-    ACT_SNTP_START     = 1u << 3,
-    ACT_REC_START      = 1u << 4,
-    ACT_REC_STOP       = 1u << 5,
-    ACT_CLIP_DISCARD   = 1u << 6,
-    ACT_UPLOAD_START   = 1u << 7,
-    ACT_UPLOAD_ABORT   = 1u << 8,
-    ACT_TYPE_START     = 1u << 9,
-    ACT_TYPE_ABORT     = 1u << 10,
-    ACT_SHOW_ERROR     = 1u << 11,
-    ACT_HINT_NOT_READY = 1u << 12,
-    ACT_PROV_START     = 1u << 13,
-    ACT_PROV_STOP      = 1u << 14, /* tear the setup portal down and return to STA */
-    ACT_HINT_QUIET     = 1u << 15, /* clip dropped: tell the user why */
-    ACT_SEND_KEY       = 1u << 16, /* strike the configured Send chord */
-    ACT_UNDO           = 1u << 17, /* backspace the newest unsent dictation away */
-    ACT_CONFIG_RELOAD  = 1u << 18, /* re-read the stored settings and apply them */
-    ACT_WIFI_RESTART   = 1u << 19, /* stop the station and rejoin with the reloaded settings */
+    ACT_REC_START      = 1u << 3,
+    ACT_REC_STOP       = 1u << 4,
+    ACT_CLIP_DISCARD   = 1u << 5,
+    ACT_UPLOAD_START   = 1u << 6,
+    ACT_UPLOAD_ABORT   = 1u << 7,
+    ACT_TYPE_START     = 1u << 8,
+    ACT_TYPE_ABORT     = 1u << 9,
+    ACT_SHOW_ERROR     = 1u << 10,
+    ACT_HINT_NOT_READY = 1u << 11,
+    ACT_PROV_START     = 1u << 12,
+    ACT_PROV_STOP      = 1u << 13, /* tear the setup portal down and return to STA */
+    ACT_HINT_QUIET     = 1u << 14, /* clip dropped: tell the user why */
+    ACT_SEND_KEY       = 1u << 15, /* strike the configured Send chord */
+    ACT_UNDO           = 1u << 16, /* backspace the newest unsent dictation away */
+    ACT_CONFIG_RELOAD  = 1u << 17, /* re-read the stored settings and apply them */
+    ACT_WIFI_RESTART   = 1u << 18, /* stop the station and rejoin with the reloaded settings */
 };
 
 typedef struct {

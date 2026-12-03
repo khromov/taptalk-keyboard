@@ -26,6 +26,11 @@ static const char *TAG = "sm";
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
 #define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
+/* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
+ * last, doubling each time up to the cap: a router that restarts is back in
+ * seconds, and a network that has gone costs a scan a minute. */
+#define RECONNECT_FIRST_TICKS (2000 / TICK_MS)
+#define RECONNECT_MAX_TICKS (60000 / TICK_MS)
 
 static QueueHandle_t s_queue;
 static app_state_t s_state = ST_BOOT; /* written only by the sm task */
@@ -34,7 +39,7 @@ static app_config_t s_cfg;
 /* Latched from the events themselves, so a guard reflects exactly what the
  * state machine has been told rather than whatever a driver happens to report
  * at the moment it is asked. Written only by the sm task. */
-static bool s_wifi_up, s_time_ok, s_usb;
+static bool s_wifi_up, s_usb;
 
 /* The dictations typed since the last Send, newest on top, and the link they
  * were all typed over (hid_kbd_link()). Each Undo takes one back; Send takes
@@ -90,10 +95,9 @@ static void clear_msg(void)
  * missing. */
 static const char *not_ready_reason(void)
 {
-    return !s_usb                                      ? "No computer connected"
-         : !s_wifi_up                                  ? "Wi-Fi not connected"
-         : config_stt_uses_tls(&s_cfg) && !s_time_ok   ? "Clock not synced"
-                                                       : NULL;
+    return !s_usb      ? "No computer connected"
+         : !s_wifi_up  ? "Wi-Fi not connected"
+                       : NULL;
 }
 
 /* Bluetooth is switched on and a computer is paired: typing has somewhere to
@@ -166,8 +170,6 @@ static sm_guards_t current_guards(void)
     sm_guards_t g = {
         .provisioned = config_is_provisioned(&s_cfg),
         .wifi_up     = s_wifi_up,
-        .time_ok     = s_time_ok,
-        .time_required = config_stt_uses_tls(&s_cfg),
         /* A host that has enumerated us, not merely a cable delivering power. */
         .usb_mounted  = s_usb,
         .clip_usable  = audio_clip_usable(),
@@ -237,8 +239,8 @@ static void run_actions(uint32_t actions)
     }
     if (actions & ACT_CONFIG_RELOAD) {
         /* Saved from the LAN settings page. Everything that reads s_cfg reads it
-         * fresh per use (the STT request, the Send chord, the TLS guard), and the
-         * typing task is idle -- the state machine only gets here when quiet. */
+         * fresh per use (the STT request, the Send chord), and the typing task
+         * is idle -- the state machine only gets here when quiet. */
         (void)config_load(&s_cfg);
         apply_config();
         ESP_LOGI(TAG, "settings reloaded");
@@ -248,7 +250,6 @@ static void run_actions(uint32_t actions)
          * one below. The latches go down with it; EV_WIFI_UP restores them. */
         net_wifi_sta_stop();
         s_wifi_up = false;
-        s_time_ok = false;
         if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
             app_sm_post(EV_WIFI_DOWN);
         }
@@ -257,9 +258,6 @@ static void run_actions(uint32_t actions)
         if (net_wifi_sta_connect(&s_cfg) != ESP_OK) {
             app_sm_post(EV_WIFI_DOWN);
         }
-    }
-    if (actions & ACT_SNTP_START) {
-        net_sntp_start();
     }
     if (actions & ACT_REC_START) {
         /* A new recording clears whatever went wrong last time. */
@@ -343,6 +341,8 @@ static void run_actions(uint32_t actions)
         show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Settings"
                  : stt_error()[0] != '\0'      ? stt_error()
                                                : "Error - wait, or open Settings");
+        /* Once: until the next upload fails, an error is not the upload's. */
+        stt_clear_error();
     }
 }
 
@@ -354,6 +354,7 @@ static void sm_task(void *arg)
     app_sm_post(EV_NONE);
 
     int error_ticks = 0;
+    int reconnect_ticks = 0, reconnect_wait = RECONNECT_FIRST_TICKS;
 
     for (;;) {
         app_event_t ev;
@@ -376,12 +377,25 @@ static void sm_task(void *arg)
             }
             forget_if_link_changed();
 
+            /* Nothing rejoins a network lost while idle: the driver does not
+             * reconnect by itself, and connecting's retries are over. */
+            const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
+                                   (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
+            if (!wifi_lost) {
+                reconnect_ticks = 0;
+            }
+
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
              * case sm_step() keeps it there on purpose. */
             if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
                 error_ticks = 0;
                 ev = EV_TIMEOUT;
+            } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
+                reconnect_ticks = 0;
+                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
+                                                                          : RECONNECT_MAX_TICKS;
+                ev = EV_RETRY;
             } else {
                 continue;
             }
@@ -408,15 +422,13 @@ static void sm_task(void *arg)
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
+            reconnect_wait = RECONNECT_FIRST_TICKS; /* the next loss starts from soon again */
             /* The settings page on the LAN. Idempotent; and setup's own server
              * replaces it while the hotspot is up. */
             provisioning_lan_start();
         } else if (ev == EV_WIFI_DOWN) {
             s_wifi_up = false;
-            s_time_ok = false; /* the clock will drift; resync on reconnect */
         }
-        if (ev == EV_TIME_OK) s_time_ok = true;
-        if (ev == EV_TIME_FAIL) s_time_ok = false;
         if (ev == EV_USB_MOUNT) s_usb = true;
         if (ev == EV_USB_UNMOUNT) s_usb = false;
 
@@ -436,9 +448,9 @@ static void sm_task(void *arg)
         const sm_out_t out  = sm_step(s_state, ev, &g);
 
         if (out.next != s_state || out.actions != ACT_NONE) {
-            ESP_LOGI(TAG, "%s --%s--> %s (actions 0x%04x) [wifi=%d time=%d usb=%d clip=%d]",
+            ESP_LOGI(TAG, "%s --%s--> %s (actions 0x%04x) [wifi=%d usb=%d clip=%d]",
                      sm_state_name(s_state), sm_event_name(ev), sm_state_name(out.next),
-                     (unsigned)out.actions, g.wifi_up, g.time_ok, g.usb_mounted, g.clip_usable);
+                     (unsigned)out.actions, g.wifi_up, g.usb_mounted, g.clip_usable);
         }
 
         const app_state_t prev = s_state;

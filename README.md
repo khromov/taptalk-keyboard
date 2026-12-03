@@ -67,7 +67,8 @@ optional language, and an optional bearer key.
 
 - Use the included OpenAI default with your own key.
 - Point it at a compatible provider.
-- Point it at your own server on your LAN; a local server can omit the key.
+- Point it at your own server on your LAN; a local server can omit the key,
+  and one with a self-signed certificate works with **Accept any certificate**.
 
 The ESP32 records and sends the audio, then behaves as a keyboard. It does not
 run a general-purpose speech-to-text model itself. See
@@ -184,7 +185,7 @@ typed into the host.**
 | Display, touch and UI (Halo) | ✅ on hardware |
 | Settings on the device | ✅ on hardware |
 | Dimming and Always On | ✅ implemented; hardware validation pending |
-| PMIC, Wi-Fi, SNTP, microphone capture | ✅ on hardware |
+| PMIC, Wi-Fi, microphone capture | ✅ on hardware |
 | Setup portal (SoftAP + captive portal) | ✅ on hardware |
 | Transcription over HTTPS (multipart, OpenAI) | ✅ on hardware |
 | Configurable OpenAI-compatible endpoint | ✅ implemented; hardware validation pending |
