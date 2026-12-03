@@ -44,8 +44,8 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 
 | Field | From → to |
 |---|---|
-| connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers |
-| waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage, which runs alongside the connection (`stt_body_ready()`). About 0–2 ms whenever connecting takes longer than levelling |
+| connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers. The handshake is a full one for the boot's first upload, and after the endpoint changes or an upload fails; otherwise it resumes the last upload's session, and the `POST` line ends `, resuming TLS` |
+| waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage, which runs alongside the connection (`stt_body_ready()`). About 0–2 ms whenever connecting takes longer than levelling, as a full handshake does; a resumed one can finish first, and this is then the rest of the levelling |
 | body | the WAV and the closing boundary written; KB/s is WAV bytes per millisecond (1 KB = 1000 B) |
 | answer | last byte sent → the whole answer read: the server's work plus the response's way back |
 | total | the request task's start → the answer read (everything above plus the request's set-up) |

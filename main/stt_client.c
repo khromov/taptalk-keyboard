@@ -1,6 +1,7 @@
 #include "stt_client.h"
 
 #include <string.h>
+#include <strings.h>
 
 #include "app_sm.h"
 #include "config_store.h"
@@ -14,6 +15,8 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_transport.h"
+#include "esp_transport_ssl.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -56,6 +59,29 @@ static const char *s_language;
 static bool s_insecure;
 static const uint8_t *s_wav;
 static size_t s_wav_len;
+
+/* TLS session resumption. A full TLS 1.2 handshake with api.openai.com takes
+ * about 1.35 s on this board: ECDHE, and the certificate chain's
+ * verification (about 0.8 s of it). The server hands out a session ticket in
+ * that handshake, and a later handshake that presents the ticket is one round
+ * trip with neither, 30 to 100 ms; the server takes a ticket back for 18
+ * hours. The ticket is kept in s_tls, an SSL transport that outlives the
+ * request: each request still gets an esp_http_client of its own, with s_tls
+ * as its transport (CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT). Held
+ * between dictations: 392 B of internal RAM (the transport, the session) and
+ * 232 B of PSRAM (the ticket).
+ *
+ * It is good for one server: the endpoint it was made with (s_tls_url, PSRAM,
+ * next to the response buffers), and whether that server's certificate was
+ * checked. A resumed handshake shows no certificate, so a session from a
+ * server taken without checking must never resume where certificates are
+ * checked. A request to anything else, and any request that does not succeed,
+ * lets it go, and the next request makes a full handshake. Plain http never
+ * gets one. */
+static esp_transport_handle_t s_tls;
+static char *s_tls_url;
+static bool s_tls_insecure;
+static bool s_tls_resumable; /* s_tls holds a session from a request that succeeded */
 
 #if PERF_HARNESS
 /* stt_bench_arm() was called for the next request (s_bench_armed), and the
@@ -102,6 +128,64 @@ static esp_err_t accept_any_certificate(void *conf)
 {
     mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)conf, MBEDTLS_SSL_VERIFY_NONE);
     return ESP_OK;
+}
+
+/* Lets the kept session go, and the transport that holds it. Never while a
+ * client still uses the transport: after esp_http_client_cleanup(). */
+static void tls_drop(void)
+{
+    if (s_tls != NULL) {
+        esp_transport_destroy(s_tls);
+        s_tls = NULL;
+    }
+    s_tls_resumable = false;
+}
+
+/* The transport for this request: the one kept from the last request when it
+ * is for the same server, else a new one. NULL for plain http, or with no
+ * memory for one: the client then uses its own transport, as before. */
+static esp_transport_handle_t tls_for_request(void)
+{
+    if (s_tls != NULL && (s_tls_insecure != s_insecure || strcmp(s_tls_url, s_url) != 0)) {
+        tls_drop();
+    }
+    if (strncasecmp(s_url, "https://", 8) != 0) {
+        return NULL;
+    }
+    if (s_tls == NULL) {
+        s_tls = esp_transport_ssl_init();
+        if (s_tls == NULL) {
+            return NULL;
+        }
+        /* What esp_http_client_init() sets up on its own SSL transport, for
+         * this config: the port when the URL has none, and the trust. */
+        esp_transport_set_default_port(s_tls, 443);
+        esp_transport_ssl_crt_bundle_attach(s_tls, s_insecure ? accept_any_certificate : esp_crt_bundle_attach);
+        snprintf(s_tls_url, CONFIG_STT_URL_CAP, "%s", s_url);
+        s_tls_insecure = s_insecure;
+    }
+    return s_tls;
+}
+
+/* After a request that succeeded, while it is still connected: its session
+ * is kept for the next request. SAVE frees the session kept before (the one
+ * this request offered) and copies this connection's. When the copy fails,
+ * ESP-IDF 6.1.1 leaves the transport's configuration pointing at the freed
+ * session, and the next connection would read it (transport_ssl.c); SAVE does
+ * not say so, but USE then finds no session. USE also points the
+ * configuration at the new one, for the next connection to offer. */
+static bool tls_keep_session(void)
+{
+    if (s_tls == NULL) {
+        return false;
+    }
+    (void)esp_transport_ssl_session_ticket_operation(s_tls, ESP_TRANSPORT_SESSION_TICKET_SAVE);
+    if (esp_transport_ssl_session_ticket_operation(s_tls, ESP_TRANSPORT_SESSION_TICKET_USE) != ESP_OK) {
+        ESP_LOGW(TAG, "TLS session not kept: the next request makes a full handshake");
+        return false;
+    }
+    s_tls_resumable = true;
+    return true;
 }
 
 /* Wi-Fi power save is off while a request runs. ESP-IDF's default,
@@ -207,10 +291,15 @@ static void stt_task(void *arg)
     if (!multipart_build(&mp, boundary, s_model, "json",
                          s_language[0] ? s_language : NULL, "audio.wav", s_wav_len)) {
         fail("Request too large");
+        tls_drop();
         finish();
         return;
     }
 
+    /* With a session to resume when the last request went to this server
+     * and succeeded. */
+    const esp_transport_handle_t tls = tls_for_request();
+    const bool resuming = tls != NULL && s_tls_resumable;
     const esp_http_client_config_t cfg = {
         .url               = s_url,
         .method            = HTTP_METHOD_POST,
@@ -224,10 +313,14 @@ static void stt_task(void *arg)
         .crt_bundle_attach = s_insecure ? accept_any_certificate : esp_crt_bundle_attach,
         .buffer_size       = 1024,
         .buffer_size_tx    = 1024,
+        /* The same trust, on the transport that keeps the session; NULL for
+         * plain http, and the client then uses its own. */
+        .transport         = tls,
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (c == NULL) {
         fail("HTTP init failed");
+        tls_drop();
         finish();
         return;
     }
@@ -242,9 +335,10 @@ static void stt_task(void *arg)
     }
 
     esp_http_client_set_header(c, "Content-Type", mp.content_type);
+    bool succeeded = false, kept = false;
 
-    ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (%u total)", (unsigned)s_wav_len,
-             s_url, s_model, (unsigned)mp.content_length);
+    ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (%u total)%s", (unsigned)s_wav_len,
+             s_url, s_model, (unsigned)mp.content_length, resuming ? ", resuming TLS" : "");
 
     /* Where the time goes, for the log (test/device/README.md): DNS, TCP and
      * TLS; then the wait for the levelling, which runs meanwhile; then the
@@ -353,10 +447,17 @@ static void stt_task(void *arg)
         ESP_LOGI(TAG, "transcript: \"%s\"", s_transcript);
         report(EV_STT_OK);
     }
+    succeeded = true;
 
 done:
+    /* The session is copied while connected; the transport goes only once the
+     * client has let go of it. */
+    kept = succeeded && tls_keep_session();
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
+    if (!kept) {
+        tls_drop();
+    }
     finish();
 }
 
@@ -376,7 +477,7 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
     }
 
     if (s_transcript == NULL) {
-        char *buf = heap_caps_malloc(STT_TRANSCRIPT_CAP + RAW_CAP, MALLOC_CAP_SPIRAM);
+        char *buf = heap_caps_malloc(STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP, MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;
@@ -384,6 +485,7 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
         buf[0]       = '\0';
         s_transcript = buf;
         s_raw        = buf + STT_TRANSCRIPT_CAP;
+        s_tls_url    = s_raw + RAW_CAP;
     }
 
     if (s_busy) {

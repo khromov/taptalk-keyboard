@@ -131,6 +131,16 @@ CONFIG_MBEDTLS_HAVE_TIME_DATE=n
 # future neighbours included. "Accept any certificate" turns verification off
 # for its own request instead (main/stt_client.c).
 
+# A dictation after the first resumes the last one's TLS session with the
+# server's session ticket: one round trip, no key exchange and no certificate
+# chain to verify. Connecting to api.openai.com takes 0.06 s instead of
+# 1.37 s. The session is kept on an SSL transport that outlives each
+# request's client, which needs the custom transport (main/stt_client.c says
+# when the session is let go). With session tickets, esp-tls also accepts a
+# renegotiation the server asks for (secure renegotiation only, RFC 5746).
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
+CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y
+
 # Compile DEBUG in; app_main raises our own tags to it. Without this the calls
 # are stripped by the preprocessor and no runtime switch can bring them back.
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y

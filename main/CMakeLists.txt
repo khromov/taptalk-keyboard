@@ -40,6 +40,7 @@ idf_component_register(
         esp_app_format
         nvs_flash
         esp-tls
+        tcp_transport
         esp_timer
         lwip
         esp_driver_i2c
