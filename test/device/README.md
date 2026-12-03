@@ -1,0 +1,188 @@
+# The measurement harness
+
+What the performance work (`PERF_REPORT.md`) is measured with, on the host and on the board, so that every item is
+judged against the same yardstick and can show that it changes nothing it should not.
+
+| | What | Where |
+|---|---|---|
+| Host | The level stage against a frozen copy of itself, byte for byte | `test/host/test_cleanup_equiv.c`, `make equiv-clips` |
+| Host | What every layout types for a fixed corpus, against golden numbers | `test/host/test_typesnap.c` |
+| Board, every build | One timing line per upload | `main/stt_client.c` |
+| Board, bring-up builds | `stt bench`: an upload of a canned dictation through the dictation's own path | `main/perf_bench.c` |
+| Board, bring-up builds | `kbd type`: a paragraph typed through the real typing path, timed. **It types.** | `main/perf_bench.c` |
+| Host + board | One command: boot, heap, stacks, CPU, uploads, frame rate, into JSON; compare runs | `test/device/perf_run.py` |
+| Host + board | Snapshots of eight screens, and a pixel compare | `test/device/perf_run.py shots` |
+
+## Safety first: the board is someone's real device
+
+The rules of `tools/video/README.md` ("Safety first") hold here too. In short:
+
+- Only bring-up builds (`sdkconfig.bringup`) are flashed and reset. `perf_run.py` resets the board through the
+  USB-Serial-JTAG port's RTS line, the way esptool does: the app boots again, nothing is erased or written. It finds
+  that port by its USB id (303a:1001), which a shipping build does not have, and stops if the boot does not say
+  `USB HID disabled`.
+- Synthetic touches only after the board has confirmed `demo=1`. `perf_run.py` checks that itself and leaves demo
+  mode off, confirmed, when it ends (`tools/halo.py demo off` if a run was cut short).
+- Never `pwr`, `power`, `boot`, `flip`; `pwr long`/`pwr edge` only in demo mode. `perf_run.py` refuses to send them.
+- **`kbd type` types into the paired computer.** Only with the owner's say-so and a scratch editor focused on that
+  computer. `perf_run.py` never sends it.
+- `stt bench` uploads to the configured endpoint with the owner's key. It is allowed for latency measurements; keep
+  it to about 20 minutes of audio per session. One `perf_run.py run` uploads 3 × 5 s + 3 × 30 s = 105 s.
+- The console shows the network's name, addresses and the key's last characters (`config:` line). `perf_run.py`
+  takes them out of the logs it stores (`NAME.log`); keep them out of anything shared anyway.
+
+## On the board
+
+### The timing line (every build)
+
+Every upload that gets an answer logs, from `net_stt`'s own clock:
+
+```
+stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s), answer 1333 ms, total 3803 ms
+```
+
+| Field | From → to |
+|---|---|
+| connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers |
+| waited for levelling | connected → the WAV starts going out. Until L1 that is only the multipart preamble's write, about 0–2 ms; L1 makes it the wait for the level stage running alongside the connection |
+| body | the WAV and the closing boundary written; KB/s is WAV bytes per millisecond (1 KB = 1000 B) |
+| answer | last byte sent → the whole answer read: the server's work plus the response's way back |
+| total | the request task's start → the answer read (everything above plus the request's set-up) |
+
+The level stage logs its own line just before: `audio: levelled in N ms: speech …; limiter on M samples …`.
+
+### `stt bench [RUNS [SECONDS [GAP]]]` (bring-up builds)
+
+Uploads `test/device/bench_speech.wav` (one sentence, 4.5 s, at the level the microphone gives speech; made by
+`make_bench_clip.py`, embedded only in bring-up builds), repeated to SECONDS (whole sentences, then a quiet hiss),
+RUNS times, GAP seconds apart. Defaults 1, 5, 3; at most 50 runs of 60 s.
+
+- The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`) and through `app_sm_bench_upload()`,
+  which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: level, then `stt_start()`).
+  A change to that path shows in the bench.
+- The answer goes to the bench, not to the state machine (`stt_bench_arm()` in `stt_client.c`): nothing is typed,
+  nothing touches Undo or the screen, and the error, if any, is not shown later.
+- It runs only while the device is Ready and no upload is running, checked before each run. A real press during a
+  bench is not blocked: that dictation then fails with "Still finishing the last upload". Don't save settings from
+  the LAN page during a bench either (the bench uploads with the settings the state machine holds).
+- The level stage runs on the bench's task: core 1 at priority 5 like `app_sm`, with its stack in PSRAM so that the
+  bench leaves internal RAM as a dictation does. Its `levelled in` is comparable between builds, a little slower
+  than in a dictation.
+- Each run ends with `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
+  T runs from before the level stage to the answer. The transcript is in the log so that a run that changes what
+  the server hears shows. `bench: stt: done, K of N ok` closes the set.
+
+### `kbd type [ascii|intl]` (bring-up builds) — TYPES INTO THE COMPUTER
+
+Types a fixed paragraph (about 300 characters; `ascii` by default, `intl` with accents, dead keys and AltGr
+characters) through `hid_kbd_type()`, the path a transcript takes, over whatever link a dictation would use (a
+bring-up build types over Bluetooth only), and logs `kbd: typed N characters in T ms, X ms per character`. Refused
+unless the device is Ready with no dictation waiting for Send or Undo (Undo would then backspace over the
+paragraph) and a computer is connected. For T1/T2, in the acceptance session, with a scratch editor focused; check
+the typed text character for character. The USB numbers need a shipping build, which has no console input: there,
+use M4 in `PERF_REPORT.md` (a real dictation's log).
+
+## `perf_run.py`
+
+Run it with esptool's Python, which has pyserial: `PY=~/.local/share/uv/tools/esptool/bin/python`.
+
+### `run`: one boot, everything measured
+
+```sh
+$PY test/device/perf_run.py run -o build-perf-x/var-1.json --label var
+```
+
+1. Resets the board and reads the boot log from its first line, through Ready.
+2. 30 s at Ready (`--settle`), then the next `diag` line, then `sys` twice, 10 s apart: the second one's CPU column
+   covers those 10 s (the first covers the whole boot).
+3. `stt bench 3 5 3`, then `stt bench 3 30 3` (`--stt`, `--stt-secs`, `--gap`; `--no-stt` skips them).
+4. `sys` again: the lowest internal heap the uploads left (`lowest ever`).
+5. Demo mode on (confirmed), the screens' made-up world (`tools/video/scene.py`'s), then for each of Ready,
+   listening (`ui voice 1`), transcribing, and Settings opened and closed (the gear, then `back`, every 1.5 s): two
+   of Halo's 5 s frame-rate lines after the one in which the screen changed, and Halo's `bench` of the screen at
+   rest (for Settings: the list, open). Demo mode off,
+   confirmed. `--no-frames` skips it.
+6. `sys` once more.
+
+It takes about three minutes, and writes `NAME.json` and `NAME.log` (the console, redacted).
+
+What the JSON holds:
+
+| Key | What |
+|---|---|
+| `boot.ms` | device ms at each milestone: bootloader, `esp_psram` found, PSRAM memory test start/OK, `app_main`, Halo's `vocakey start`, `display … ok`, `touch:`, `halo: started`, `internal heap after display`, PMIC, Wi-Fi driver, `beep: speaker up`, `Bluetooth took`, `boot complete`, BLE host connected, `wifi:connected`, `got ip`, Ready. Halo's own lines carry no timestamp: those (listed in `boot.estimated`) are taken from when they arrived, capped by the next timestamped line; `after_display` is the exact one right behind `halo: started` |
+| `boot.*` | `psram_memtest_ms`, `dhcp_ms` (connected → got ip), `wifi_retries` (disconnects before Ready), and the boot's heap lines: `after_display_kb`, `bt_took_kb`, `bt_left_kb`, `bt_left_blk_kb`, `boot_free_kb` |
+| `idle_diag` | the `diag` line at Ready + 30 s: internal heap and largest block, DMA heap and largest block, PSRAM, beats |
+| `idle_sys` | `sys` at Ready + 40 s: internal free / largest / lowest ever, DMA, PSRAM (KB, rounded down), CPU load per core and per task over 10 s, every task's stack high-water mark (bytes free) |
+| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, endpoint host and model |
+| `sys_after_stt` | `sys` after the uploads: `internal_lowest_kb` is the dictation path's low point |
+| `frames` | per screen: the fps lines (`frame_ms` average and `frame_max_ms`, `fps`, `behind_pct` of frames drawn behind the scan, `update_ms`, `missed`, `late`) and `bench_ms`, Halo's whole frame drawn on one core |
+| `sys_end` | `sys` at the end; Halo's `bench` has kept 11.8 KB of internal RAM by then |
+
+Heap is measured before anything that keeps memory for the rest of the boot: Halo's `bench` and `shot` each keep an
+11.8 KB internal band (`halo_frame.cpp`), so they come last, and `shots` runs in a boot of its own.
+
+### `compare`: medians, side by side
+
+```sh
+$PY test/device/perf_run.py compare 'base=build-perf-x/base-*.json' 'var=build-perf-x/var-*.json'
+$PY test/device/perf_run.py compare build-perf-baseline/ build-perf-x/      # a directory is a group
+```
+
+Quote a `NAME=` argument that has a `*` (zsh refuses an unmatched glob; the tool expands it itself). One column
+per group, each figure the median over the group's runs (and within a run, over its uploads and fps
+lines), and the last column minus the first. Then every transcript each group got, with how often.
+
+### `shots` and `compare-shots`: the screens, pixel for pixel
+
+```sh
+$PY test/device/perf_run.py shots -o build-perf-x/shots-var
+$PY test/device/perf_run.py compare-shots build-perf-baseline/shots build-perf-x/shots-var
+```
+
+Resets the board, waits for Ready, then in demo mode with Halo's clock paused (`pause`, and `step N` waited for until
+the board has computed the frames) takes a `shot` of: Ready, listening (level 60, 0:04), transcribing, Settings,
+the Wi-Fi page, the layout picker, the PWR countdown (`pwr long`), and the setup screen (`ui setup 3`). Every screen
+shows the made-up world, nothing of the board's. PNGs and `shots.json` go into the directory. `compare-shots` exits
+0 when every screen is identical; the countdown's ring may differ by a few dozen anti-aliased pixels between two boots
+of the same firmware (its start is read in real time), which it reports as jitter. None of these screens shows the
+firmware version, so two commits compare cleanly. Leave the board with a fresh boot afterwards (a `run` does that).
+
+## An A/B, the way the owner wants it
+
+Both as bring-up builds, each in its own directory with a fresh sdkconfig; the base from a worktree of the commit
+before yours (the brief has the details), interleaved variant, base, variant, and medians:
+
+```sh
+tools/idf.sh -B build-pp-ITEM-var -DSDKCONFIG=build-pp-ITEM-var/sdkconfig \
+    -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bringup" build
+# the base: the same in a worktree of HEAD~1, into build-pp-ITEM-base
+PY=~/.local/share/uv/tools/esptool/bin/python
+for i in 1 2 3; do
+  BUILD_DIR=build-pp-ITEM-var tools/flash.sh && $PY test/device/perf_run.py run -o build-pp-ITEM/var-$i.json --label var
+  BUILD_DIR=<base build dir> tools/flash.sh && $PY test/device/perf_run.py run -o build-pp-ITEM/base-$i.json --label base
+done
+$PY test/device/perf_run.py compare 'base=build-pp-ITEM/base-*.json' 'var=build-pp-ITEM/var-*.json'
+```
+
+(Flashing ends with a watchdog reset; esptool may end in `OSError` as the port drops. `run` resets the board again
+anyway, so it always starts from a fresh boot.) Then `shots` on both, and `compare-shots`.
+
+Fewer runs where the item cannot change the rest: `--no-frames` for a network item, `--no-stt` for a screen item.
+For an item that changes typing, `kbd type` in the acceptance session.
+
+## The baseline
+
+`build-perf-baseline/` at the repository root (gitignored) holds three `run`s and one `shots` of the bring-up build
+of the commit that added this harness, with a `README.txt` naming the commit. Compare against it for a first look;
+the A/B against the commit before yours is what counts.
+
+## On the host
+
+- `make test` runs `test_cleanup_equiv` twice (host flags, and `-O2 -ffp-contract=fast` as the device builds
+  `cleanup.c`): 1,169 generated clips, byte-identical output and bit-identical report against `cleanup_ref.c`, the
+  level stage as it was before the performance work. Never edit `cleanup_ref.c`.
+- `make equiv-clips` runs the same on every WAV in `scripts/audio-tap/clips/` (the owner's dictations; local only,
+  never committed, nothing printed but counts): at +0, +6 and +12 dB, 30 tail cuts each, and all of them end to end.
+- `test_typesnap` freezes what every layout types for 18 transcripts. If a change is meant to change what is typed,
+  regenerate with `./test_typesnap --print > typesnap_golden.inc` and say so in the commit.

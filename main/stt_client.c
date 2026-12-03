@@ -13,6 +13,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/ssl.h"
@@ -48,6 +49,30 @@ static const char *s_language;
 static bool s_insecure;
 static const uint8_t *s_wav;
 static size_t s_wav_len;
+
+#if PERF_HARNESS
+/* stt_bench_arm() was called for the next request (s_bench_armed), and the
+ * request running now is the bench's (s_bench): its outcome goes to
+ * s_bench_result, and nothing reaches the state machine. */
+static volatile bool s_bench_armed, s_bench;
+static volatile app_event_t s_bench_result = EV_NONE;
+
+void stt_bench_arm(void) { s_bench_armed = true; }
+bool stt_busy(void) { return s_busy; }
+app_event_t stt_bench_result(void) { return s_bench_result; }
+
+/* Where a request's outcome goes: the state machine, or the bench. */
+static void report(app_event_t ev)
+{
+    if (s_bench) {
+        s_bench_result = ev;
+    } else {
+        app_sm_post(ev);
+    }
+}
+#else
+#define report app_sm_post
+#endif
 
 const char *stt_transcript(void) { return s_transcript ? s_transcript : ""; }
 const char *stt_error(void) { return s_error; }
@@ -95,12 +120,13 @@ static void fail(const char *why)
 {
     snprintf(s_error, sizeof(s_error), "%s", why);
     ESP_LOGE(TAG, "%s", why);
-    app_sm_post(EV_STT_FAIL);
+    report(EV_STT_FAIL);
 }
 
 static void stt_task(void *arg)
 {
     (void)arg;
+    const int64_t t_start = esp_timer_get_time(); /* for the timing line */
     s_transcript[0] = '\0';
     s_error[0]      = '\0';
 
@@ -153,7 +179,12 @@ static void stt_task(void *arg)
     ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (%u total)", (unsigned)s_wav_len,
              s_url, s_model, (unsigned)mp.content_length);
 
+    /* Where the time goes, for the log (test/device/README.md): DNS, TCP and
+     * TLS; then the body, with its rate; then from the last byte sent to the
+     * answer read. */
+    const int64_t t_open = esp_timer_get_time();
     esp_err_t err = esp_http_client_open(c, (int)mp.content_length);
+    const int64_t t_conn = esp_timer_get_time();
     if (err != ESP_OK) {
         /* Almost always Wi-Fi or DNS, but a certificate the bundle does not
          * vouch for fails here too, and that one has a fix in the settings
@@ -177,11 +208,16 @@ static void stt_task(void *arg)
         goto done;
     }
 
-    if (!write_all(c, mp.preamble, mp.preamble_len) || !write_all(c, s_wav, s_wav_len) ||
-        !write_all(c, mp.epilogue, mp.epilogue_len)) {
+    if (!write_all(c, mp.preamble, mp.preamble_len)) {
         fail(s_abort ? "Cancelled" : "Upload failed");
         goto done;
     }
+    const int64_t t_body = esp_timer_get_time();
+    if (!write_all(c, s_wav, s_wav_len) || !write_all(c, mp.epilogue, mp.epilogue_len)) {
+        fail(s_abort ? "Cancelled" : "Upload failed");
+        goto done;
+    }
+    const int64_t t_sent = esp_timer_get_time();
 
     if (esp_http_client_fetch_headers(c) < 0) {
         fail("No response");
@@ -200,12 +236,17 @@ static void stt_task(void *arg)
         case 429: fail("Rate limited or out of credit"); break;
         case 413: fail("Recording too long"); break;
         default:  snprintf(s_error, sizeof(s_error), "Server error %d", status);
-                  app_sm_post(EV_STT_FAIL);
+                  report(EV_STT_FAIL);
         }
         goto done;
     }
 
     const int n = esp_http_client_read_response(c, s_raw, RAW_CAP - 1);
+    const int64_t t_done = esp_timer_get_time();
+    ESP_LOGI(TAG, "timing: connect %d ms, waited for levelling %d ms, body %d ms (%d KB/s), answer %d ms, total %d ms",
+             (int)((t_conn - t_open) / 1000), (int)((t_body - t_conn) / 1000), (int)((t_sent - t_body) / 1000),
+             (int)(t_sent > t_body ? (int64_t)s_wav_len * 1000 / (t_sent - t_body) : 0),
+             (int)((t_done - t_sent) / 1000), (int)((t_done - t_start) / 1000));
     if (n < 0) {
         fail("Truncated response");
         goto done;
@@ -237,10 +278,10 @@ static void stt_task(void *arg)
 
     if (s_transcript[0] == '\0') {
         ESP_LOGI(TAG, "no speech");
-        app_sm_post(EV_STT_EMPTY);
+        report(EV_STT_EMPTY);
     } else {
         ESP_LOGI(TAG, "transcript: \"%s\"", s_transcript);
-        app_sm_post(EV_STT_OK);
+        report(EV_STT_OK);
     }
 
 done:
@@ -251,6 +292,10 @@ done:
 
 esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
 {
+#if PERF_HARNESS
+    const bool bench = s_bench_armed; /* this request only, whatever becomes of it */
+    s_bench_armed    = false;
+#endif
     if (config == NULL) {
         snprintf(s_error, sizeof(s_error), "No transcription settings");
         return ESP_ERR_INVALID_ARG;
@@ -288,6 +333,10 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
     s_insecure = config->stt_insecure;
     s_wav     = wav;
     s_wav_len = wav_len;
+#if PERF_HARNESS
+    s_bench        = bench;
+    s_bench_result = EV_NONE;
+#endif
 
     /* Core 0, next to Wi-Fi and lwIP. 8 KB: the mbedTLS handshake is
      * stack-hungry. */

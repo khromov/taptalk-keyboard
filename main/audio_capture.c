@@ -335,3 +335,21 @@ void audio_clip_discard(void)
     s_clip_ms   = 0;
     s_clip_peak = 0;
 }
+
+#if PERF_HARNESS
+bool audio_clip_load(void (*fill)(int16_t *pcm, size_t n), size_t n)
+{
+    if (s_recording || s_clip == NULL || n * sizeof(int16_t) > AUDIO_MAX_PCM_BYTES) {
+        return false;
+    }
+    int16_t *pcm = (int16_t *)(s_clip + WAV_HEADER_SIZE);
+    fill(pcm, n);
+    s_cursor    = n * sizeof(int16_t);
+    s_clip_ms   = ms_of(s_cursor);
+    s_clip_peak = peak_of(pcm, n);
+    s_reject    = "";
+    wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,
+                     AUDIO_CHANNELS);
+    return true;
+}
+#endif

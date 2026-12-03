@@ -193,6 +193,30 @@ static void send_key_chord(send_key_t sk, uint8_t *mod, uint8_t *key)
     }
 }
 
+/* Everything between the release and the request: level the clip, then hand
+ * it to the upload. A dictation's ACT_UPLOAD_START runs it, and so does the
+ * bring-up build's `stt bench` (perf_bench.c), which is how the bench times
+ * exactly what a dictation runs; for the bench nothing reaches the screen.
+ * Inlined: the shipping build's code stays what it was before the bench. */
+static inline __attribute__((always_inline)) esp_err_t upload_clip(bool dictation)
+{
+    audio_clip_level(); /* only what is uploaded is worth levelling */
+    size_t total = 0;
+    const uint8_t *wav = audio_clip_wav(&total);
+    if (dictation) {
+        ui_set_status("Transcribing...");
+    }
+    return stt_start(&s_cfg, wav, total);
+}
+
+#if PERF_HARNESS
+esp_err_t app_sm_bench_upload(void)
+{
+    /* Read from the bench's task: the same s_cfg a dictation uploads with. */
+    return upload_clip(false);
+}
+#endif
+
 static void run_actions(uint32_t actions)
 {
     if (actions & ACT_PMIC_INIT) {
@@ -268,11 +292,7 @@ static void run_actions(uint32_t actions)
         audio_record_end();
     }
     if (actions & ACT_UPLOAD_START) {
-        audio_clip_level(); /* only what is uploaded is worth levelling */
-        size_t total = 0;
-        const uint8_t *wav = audio_clip_wav(&total);
-        ui_set_status("Transcribing...");
-        if (stt_start(&s_cfg, wav, total) != ESP_OK) {
+        if (upload_clip(true) != ESP_OK) {
             show_error(stt_error());
             app_sm_post(EV_STT_FAIL);
         }

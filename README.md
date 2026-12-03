@@ -388,8 +388,12 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
+  perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
+                   console commands (bring-up builds only)
 
 test/host/         Makefile + a C compiler; no cmake needed
+test/device/       the measurement harness: perf_run.py (boot, heap, uploads,
+                   frame rate, screenshots; compare), the canned dictation
 tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    picks the build), release.sh, halo.py (taps and screenshots,
                    bring-up builds), ui_assets.sh, gen_keymap.py (Windows .klc ->

@@ -16,6 +16,8 @@
 #include "esp_err.h"
 #include "audio_capture.h"
 #include "config_store.h"
+#include "core/sm.h"
+#include "perf_bench.h"
 
 /* Transcript buffer size, NUL included. Sized for the longest clip the
  * recorder can produce: fast English is ~3 words/s at ~7 bytes/word, so
@@ -44,3 +46,17 @@ const char *stt_error(void);
 /* The reason has been shown: forget it, so that a later error that has
  * nothing to do with an upload does not show it again. */
 void stt_clear_error(void);
+
+#if PERF_HARNESS
+/* For `stt bench` (perf_bench.c), bring-up builds only. The next stt_start()
+ * is the bench's: its outcome goes to stt_bench_result() and never to the
+ * state machine, so nothing is typed and nothing reaches the screen. */
+void stt_bench_arm(void);
+
+/* A request is running: stt_start() would refuse another. */
+bool stt_busy(void);
+
+/* What the bench's request came to: EV_STT_OK (stt_transcript()),
+ * EV_STT_EMPTY or EV_STT_FAIL (stt_error()); EV_NONE while it runs. */
+app_event_t stt_bench_result(void);
+#endif

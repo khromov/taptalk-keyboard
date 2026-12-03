@@ -33,6 +33,7 @@ extern "C" {
 #include "hid_kbd.h"
 #include "net_wifi.h"
 #include "orient.h"
+#include "perf_bench.h"
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
@@ -392,6 +393,9 @@ static void worker_task(void *) {
   halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
 #if UI_DEBUG
   halo_command("ui", dbg_command);
+  // The measurement harness (perf_bench.h, test/device/README.md)
+  halo_command("stt", perf_stt_command);
+  halo_command("kbd", perf_kbd_command);
 #endif
 
   HaloConfig cfg;

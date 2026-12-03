@@ -30,6 +30,11 @@ python3 tools/portal_page.py                # after editing tools/portal/form.ht
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/firmware/
+
+# The measurement harness (test/device/README.md), on a bring-up board: boot, heap, stacks, CPU, uploads
+# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
+~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
+cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
 ```
 
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
