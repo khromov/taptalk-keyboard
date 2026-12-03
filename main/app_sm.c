@@ -193,20 +193,29 @@ static void send_key_chord(send_key_t sk, uint8_t *mod, uint8_t *key)
     }
 }
 
-/* Everything between the release and the request: level the clip, then hand
- * it to the upload. A dictation's ACT_UPLOAD_START runs it, and so does the
- * bring-up build's `stt bench` (perf_bench.c), which is how the bench times
- * exactly what a dictation runs; for the bench nothing reaches the screen.
- * Inlined: the shipping build's code stays what it was before the bench. */
+/* Everything between the release and the request: start the upload, level
+ * the clip while it connects, then let it send the clip. A dictation's
+ * ACT_UPLOAD_START runs it, and so does the bring-up build's `stt bench`
+ * (perf_bench.c), which is how the bench times exactly what a dictation
+ * runs; for the bench nothing reaches the screen. Inlined: the shipping
+ * build's code stays what it was before the bench. */
 static inline __attribute__((always_inline)) esp_err_t upload_clip(bool dictation)
 {
-    audio_clip_level(); /* only what is uploaded is worth levelling */
     size_t total = 0;
-    const uint8_t *wav = audio_clip_wav(&total);
+    const uint8_t *wav = audio_clip_wav(&total); /* levelling changes neither length nor header */
     if (dictation) {
         ui_set_status("Transcribing...");
     }
-    return stt_start(&s_cfg, wav, total);
+    const esp_err_t err = stt_start(&s_cfg, wav, total);
+    if (err == ESP_OK) {
+        /* On this task, core 1, while the request does DNS, TCP and TLS on
+         * core 0: it reads the clip only after stt_body_ready(). Only what is
+         * uploaded is worth levelling. A request that fails meanwhile posts
+         * its EV_STT_FAIL, which this task takes once this is done. */
+        audio_clip_level();
+        stt_body_ready();
+    }
+    return err;
 }
 
 #if PERF_HARNESS

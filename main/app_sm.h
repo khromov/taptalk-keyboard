@@ -28,9 +28,9 @@ bool app_sm_has_pending(void);
 bool app_sm_can_undo(void);
 
 #if PERF_HARNESS
-/* For `stt bench` (perf_bench.c), bring-up builds only: levels the clip and
- * starts its upload, through the very code a dictation's release runs. The
- * caller arms stt_bench_arm() first, so the outcome goes to the bench, and
- * makes sure the machine is idle. */
+/* For `stt bench` (perf_bench.c), bring-up builds only: starts the clip's
+ * upload and levels the clip while it connects, through the very code a
+ * dictation's release runs. The caller arms stt_bench_arm() first, so the
+ * outcome goes to the bench, and makes sure the machine is idle. */
 esp_err_t app_sm_bench_upload(void);
 #endif

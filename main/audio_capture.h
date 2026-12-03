@@ -61,9 +61,11 @@ void audio_record_end(void);   /* stop appending, backfill the WAV header */
 void audio_record_cut(int64_t at_us);
 
 /* Levels the finished clip for the transcriber (CONFIG_VOCAKEY_AUDIO_LEVEL,
- * core/cleanup.h), in place. Only for a clip that is about to be uploaded:
- * it costs about 5 ms per second of audio, which a clip that is dropped (a
- * tap, Wi-Fi lost mid-dictation) should not pay. After audio_record_end(). */
+ * core/cleanup.h), in place: the samples only, never the length or the WAV
+ * header. Only for a clip that is about to be uploaded: it costs about 5 ms
+ * per second of audio, which a clip that is dropped (a tap, Wi-Fi lost
+ * mid-dictation) should not pay. After audio_record_end(); app_sm.c runs it
+ * while the upload connects (stt_body_ready()). */
 void audio_clip_level(void);
 
 /* True once a completed clip is long enough and loud enough to be worth

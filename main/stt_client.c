@@ -15,6 +15,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509.h"
@@ -41,6 +42,11 @@ static volatile bool s_abort;
 /* A request's task is alive, from stt_start() until it has let go of the
  * buffers above, the clip and the settings it was given. */
 static volatile bool s_busy;
+/* Given by stt_body_ready() once the clip is final: the request connects
+ * while its caller levels the clip, and reads the audio only after this.
+ * Static, so making it cannot fail; created by the first stt_start(). */
+static StaticSemaphore_t s_body_ready_buf;
+static SemaphoreHandle_t s_body_ready;
 
 static const char *s_key;
 static const char *s_url;
@@ -79,6 +85,13 @@ const char *stt_error(void) { return s_error; }
 void stt_clear_error(void) { s_error[0] = '\0'; }
 void stt_abort(void) { s_abort = true; }
 
+void stt_body_ready(void)
+{
+    if (s_body_ready != NULL) {
+        xSemaphoreGive(s_body_ready);
+    }
+}
+
 /* "Accept any certificate", for a server with a self-signed one. esp-tls
  * calls this where it would attach the root bundle, just after setting
  * verification to required, so it turns verification off for this request
@@ -112,6 +125,24 @@ static bool write_all(esp_http_client_handle_t c, const void *data, size_t len)
             return false;
         }
         sent += (size_t)n;
+    }
+    return true;
+}
+
+/* Until stt_body_ready(), looking for an abort every 100 ms. The caller
+ * levels the clip meanwhile, a second or two at most for the longest one;
+ * the cap is only for a caller that never says, so that a request cannot
+ * leave "Transcribing..." on the screen for ever. */
+static bool wait_for_body(void)
+{
+    for (int waited_ms = 0; xSemaphoreTake(s_body_ready, pdMS_TO_TICKS(100)) != pdTRUE; waited_ms += 100) {
+        if (s_abort) {
+            return false;
+        }
+        if (waited_ms >= STT_TIMEOUT_MS) {
+            ESP_LOGE(TAG, "the clip was never released for upload");
+            return false;
+        }
     }
     return true;
 }
@@ -180,8 +211,8 @@ static void stt_task(void *arg)
              s_url, s_model, (unsigned)mp.content_length);
 
     /* Where the time goes, for the log (test/device/README.md): DNS, TCP and
-     * TLS; then the body, with its rate; then from the last byte sent to the
-     * answer read. */
+     * TLS; then the wait for the levelling, which runs meanwhile; then the
+     * body, with its rate; then from the last byte sent to the answer read. */
     const int64_t t_open = esp_timer_get_time();
     esp_err_t err = esp_http_client_open(c, (int)mp.content_length);
     const int64_t t_conn = esp_timer_get_time();
@@ -208,7 +239,10 @@ static void stt_task(void *arg)
         goto done;
     }
 
-    if (!write_all(c, mp.preamble, mp.preamble_len)) {
+    /* Nothing above read the clip. Its audio goes out only once the caller
+     * has finished levelling it, on the other core, while this one
+     * connected. */
+    if (!write_all(c, mp.preamble, mp.preamble_len) || !wait_for_body()) {
         fail(s_abort ? "Cancelled" : "Upload failed");
         goto done;
     }
@@ -324,6 +358,14 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
         snprintf(s_error, sizeof(s_error), "Still finishing the last upload");
         return ESP_ERR_INVALID_STATE;
     }
+
+    /* Only now that no request is alive: one still waiting for its body
+     * would otherwise lose the give it is owed. What is taken here is a give
+     * left over from a request that ended before it read its clip. */
+    if (s_body_ready == NULL) {
+        s_body_ready = xSemaphoreCreateBinaryStatic(&s_body_ready_buf);
+    }
+    (void)xSemaphoreTake(s_body_ready, 0);
 
     s_abort   = false;
     s_key     = config->api_key;

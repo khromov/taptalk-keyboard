@@ -44,12 +44,13 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 | Field | From → to |
 |---|---|
 | connect | `esp_http_client_open()`: DNS, TCP and the TLS handshake, and the request's headers |
-| waited for levelling | connected → the WAV starts going out. Until L1 that is only the multipart preamble's write, about 0–2 ms; L1 makes it the wait for the level stage running alongside the connection |
+| waited for levelling | connected → the WAV starts going out: the multipart preamble's write, then the wait for the level stage, which runs alongside the connection (`stt_body_ready()`). About 0–2 ms whenever connecting takes longer than levelling |
 | body | the WAV and the closing boundary written; KB/s is WAV bytes per millisecond (1 KB = 1000 B) |
 | answer | last byte sent → the whole answer read: the server's work plus the response's way back |
 | total | the request task's start → the answer read (everything above plus the request's set-up) |
 
-The level stage logs its own line just before: `audio: levelled in N ms: speech …; limiter on M samples …`.
+The level stage logs its own line between the request's `POST` line and the timing line:
+`audio: levelled in N ms: speech …; limiter on M samples …`.
 
 ### `stt bench [RUNS [SECONDS [GAP]]]` (bring-up builds)
 
@@ -58,8 +59,8 @@ Uploads `test/device/bench_speech.wav` (one sentence, 4.5 s, at the level the mi
 RUNS times, GAP seconds apart. Defaults 1, 5, 3; at most 50 runs of 60 s.
 
 - The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`) and through `app_sm_bench_upload()`,
-  which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: level, then `stt_start()`).
-  A change to that path shows in the bench.
+  which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: `stt_start()`, the level
+  stage while the request connects, then `stt_body_ready()`). A change to that path shows in the bench.
 - The answer goes to the bench, not to the state machine (`stt_bench_arm()` in `stt_client.c`): nothing is typed,
   nothing touches Undo or the screen, and the error, if any, is not shown later.
 - It runs only while the device is Ready and no upload is running, checked before each run. A real press during a
@@ -69,8 +70,8 @@ RUNS times, GAP seconds apart. Defaults 1, 5, 3; at most 50 runs of 60 s.
   bench leaves internal RAM as a dictation does. Its `levelled in` is comparable between builds, a little slower
   than in a dictation.
 - Each run ends with `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
-  T runs from before the level stage to the answer. The transcript is in the log so that a run that changes what
-  the server hears shows. `bench: stt: done, K of N ok` closes the set.
+  T runs from just before `stt_start()` to the answer, the level stage included. The transcript is in the log so
+  that a run that changes what the server hears shows. `bench: stt: done, K of N ok` closes the set.
 
 ### `kbd type [ascii|intl]` (bring-up builds) — TYPES INTO THE COMPUTER
 

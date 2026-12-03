@@ -30,8 +30,18 @@
  * clip was silence) or EV_STT_FAIL. HTTP, and HTTPS that accepts any
  * certificate, are intended only for a trusted local network. Refused, with
  * a reason in stt_error(), while an earlier request is still running: one
- * whose dictation was given up on can outlive it by up to its timeout. */
+ * whose dictation was given up on can outlive it by up to its timeout.
+ *
+ * The request connects and sends its headers at once, but reads `wav` only
+ * after stt_body_ready(): until then the caller may still change the samples
+ * (it levels them meanwhile), though never the length or the header. */
 esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len);
+
+/* The clip handed to stt_start() is final: the request may send it. Call it
+ * once after every stt_start() that returned ESP_OK, on every path; a
+ * request that ended before it (a failed connection, say) simply never reads
+ * the clip. */
+void stt_body_ready(void);
 
 /* Asks the in-flight request to give up. */
 void stt_abort(void);

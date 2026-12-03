@@ -294,8 +294,10 @@ void audio_record_end(void)
 void audio_clip_level(void)
 {
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
-    /* In place, before anything reads it: the upload and the listening-test
-     * tap both get the levelled clip. */
+    /* In place, before anything reads the samples: the upload, which
+     * connects meanwhile, reads them only after stt_body_ready(), and that is
+     * where the listening-test tap copies them too. The length and the
+     * header stay as they are. */
     const int64_t t0 = esp_timer_get_time();
     cleanup_report_t r;
     if (s_cursor > 0 && cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
