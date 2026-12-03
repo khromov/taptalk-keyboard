@@ -56,6 +56,10 @@ typedef enum {
      * second also changed the Wi-Fi network, so the radio must rejoin. */
     EV_SETTINGS_CHANGED,
     EV_NET_CHANGED,
+    /* BOOT starts recording the moment it is pressed, even with a dictation
+     * waiting, when a quick tap means Send instead: this is that tap. The
+     * recording is dropped without a word, and EV_SEND follows. */
+    EV_REC_CANCEL,
     EV_COUNT,
 } app_event_t;
 

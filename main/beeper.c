@@ -43,10 +43,12 @@ static const tone_spec_t TONES[] = {
 #define TONE_COUNT (sizeof(TONES) / sizeof(TONES[0]))
 
 /* How long the microphone still hears a tone after its last sample has left
- * for the codec: the I2S FIFO and the codec's filters (a few ms between
- * them), then the speaker ringing down and the room. An estimate, generous on
- * purpose: muting a few ms too many costs nothing, since nobody starts
- * talking within 15 ms of hearing the tone. */
+ * for the codec: the I2S FIFO and the codec's filters, then the speaker
+ * ringing down. Measured on the board in a quiet room, 6 of each tone: the
+ * press tone is heard from 9-13 ms after it is asked for until 43-47 ms, and
+ * is down to the noise floor (-87 dBFS) 2-4 ms after that, so muting until
+ * 54 ms leaves 7-11 ms to spare. Muting a few ms too many costs nothing:
+ * nobody starts talking within milliseconds of hearing the tone. */
 #define RING_US 15000
 
 static esp_codec_dev_handle_t s_spk;

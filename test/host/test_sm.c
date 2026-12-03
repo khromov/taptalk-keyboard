@@ -173,6 +173,27 @@ TEST_MAIN("sm", {
     CHECK_EQ_INT(o.next, ST_IDLE_READY);
     CHECK(o.actions & ACT_CLIP_DISCARD);
 
+    /* --- a BOOT tap that started a recording drops it quietly; Send follows --- */
+    g = all_ready();
+    g.has_pending = true;
+    o = sm_step(ST_RECORDING, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK(o.actions & ACT_REC_STOP);
+    CHECK(o.actions & ACT_CLIP_DISCARD);
+    CHECK(!(o.actions & ACT_UPLOAD_START));
+    CHECK(!(o.actions & ACT_HINT_QUIET)); /* a tap is not a failed dictation */
+    o = sm_step(ST_IDLE_READY, EV_SEND, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK(o.actions & ACT_SEND_KEY);
+    /* The press was refused (not ready), so there is no recording to cancel. */
+    o = sm_step(ST_IDLE_READY, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    /* Too late: the clip already hit the cap and is uploading. Leave it be. */
+    o = sm_step(ST_UPLOADING, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_UPLOADING);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+
     /* --- max duration uploads immediately and swallows the late release --- */
     g = all_ready();
     o = sm_step(ST_RECORDING, EV_REC_MAX, &g);

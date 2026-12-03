@@ -41,7 +41,7 @@ size_t tonegate_keep(const tonegate_t *g, const int16_t *in, size_t n, int64_t l
     for (size_t i = 0; i < n; i++) {
         const int64_t t = last_us - (int64_t)((uint64_t)(n - 1 - i) * period_ns / 1000u);
         const bool muted = t >= g->mute_from_us && t < g->mute_until_us;
-        if (t >= g->open_us && !muted) {
+        if (t >= g->open_us && t < g->close_us && !muted) {
             out[kept++] = in[i]; /* kept <= i, so out == in is safe */
         }
     }

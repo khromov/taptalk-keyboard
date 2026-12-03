@@ -128,6 +128,9 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
                        ? out(ST_UPLOADING, ACT_REC_STOP | ACT_UPLOAD_START)
                        : out(ST_IDLE_READY, ACT_REC_STOP | ACT_CLIP_DISCARD | ACT_HINT_QUIET);
         }
+        /* A tap after all: nothing was meant to be said, so no "too short"
+         * hint either. */
+        if (event == EV_REC_CANCEL) return out(ST_IDLE_READY, ACT_REC_STOP | ACT_CLIP_DISCARD);
         /* Hitting the cap uploads immediately rather than waiting for the
          * finger, so there is no "recording but not really" limbo. The later
          * release lands in ST_UPLOADING and is ignored there. */
@@ -245,6 +248,7 @@ const char *sm_event_name(app_event_t event)
     case EV_SETUP_EXIT:  return "SETUP_EXIT";
     case EV_SETTINGS_CHANGED: return "SETTINGS_CHANGED";
     case EV_NET_CHANGED: return "NET_CHANGED";
+    case EV_REC_CANCEL:  return "REC_CANCEL";
     case EV_COUNT:
     default:             return "?";
     }

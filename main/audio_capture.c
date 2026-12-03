@@ -29,17 +29,20 @@ _Static_assert(AUDIO_SAMPLE_RATE == BOARD_AUDIO_SAMPLE_RATE,
 #define CHUNK_SAMPLES BOARD_AUDIO_DMA_FRAMES
 #define SAMPLE_NS     (1000000000u / AUDIO_SAMPLE_RATE)
 
-/* Peak that fills the level meter. Well below full scale (32767): loud speech
- * at 42 dB gain lands around here, so normal speech spans the bars instead of
- * pinning them near zero. */
+/* Peak that fills the level meter. Well below full scale (32767): at
+ * AUDIO_MIC_GAIN_DB speech peaks at about 500-3000, and against this (and the
+ * square root below) it spans the bars instead of pinning them near zero. */
 #define METER_REF_PEAK 8000.0f
 
 static esp_codec_dev_handle_t s_mic;
 static uint8_t *s_clip;      /* [WAV_HEADER_SIZE][pcm...] in PSRAM */
 static size_t s_cursor;      /* pcm bytes written */
 static volatile bool s_recording;
-/* When the recording began, set by audio_record_begin() before s_recording. */
-static int64_t s_open_us;
+/* When the recording began, and when the BOOT button's release cut it off
+ * (audio_record_cut()). Set from the state machine's and the button's tasks,
+ * read by the capture task, and 64-bit, so under a lock. */
+static portMUX_TYPE s_gate_lock = portMUX_INITIALIZER_UNLOCKED;
+static int64_t s_open_us, s_close_us;
 /* When the clip's first sample was taken, for the log. */
 static int64_t s_first_us;
 static uint32_t s_clip_ms;
@@ -103,7 +106,11 @@ static void capture_task(void *arg)
              * before it ends, and nothing from then on is kept. By time, not by
              * listening for it: see core/tonegate.h. Before measuring the clip
              * peak, or our own beep would set it. */
-            tonegate_t gate = {.open_us = s_open_us};
+            tonegate_t gate;
+            portENTER_CRITICAL(&s_gate_lock);
+            gate.open_us  = s_open_us;
+            gate.close_us = s_close_us;
+            portEXIT_CRITICAL(&s_gate_lock);
             beeper_window(&gate.mute_from_us, &gate.mute_until_us);
             const size_t kept =
                 tonegate_keep(&gate, s_chunk, CHUNK_SAMPLES, last_us, SAMPLE_NS, s_kept);
@@ -160,11 +167,7 @@ esp_err_t audio_capture_start(void)
         .sample_rate     = AUDIO_SAMPLE_RATE,
     };
     ESP_RETURN_ON_FALSE(esp_codec_dev_open(s_mic, &fs) == 0, ESP_FAIL, TAG, "codec open");
-    /* 42 dB, not 30. At 30 dB, normal speech peaked at ~500/32767 -- below the
-     * 600 silence guard -- so clips were silently dropped as TOO QUIET and never
-     * uploaded. +12 dB is ~4x amplitude (peak ~2000), clear of the guard with
-     * headroom below full scale for loud input. */
-    ESP_RETURN_ON_FALSE(esp_codec_dev_set_in_gain(s_mic, 42.0f) == 0, ESP_FAIL, TAG, "set gain");
+    ESP_RETURN_ON_ERROR(audio_capture_apply_gain(), TAG, "set gain");
 
     /* Core 1: I2S DMA has hard deadlines and core 0 carries Wi-Fi. */
     BaseType_t ok = xTaskCreatePinnedToCore(capture_task, "audio_cap", 4096, NULL, 6, NULL, 1);
@@ -173,6 +176,28 @@ esp_err_t audio_capture_start(void)
     ESP_LOGI(TAG, "capture up: %d Hz, %d-bit, mono, clip cap %u s", AUDIO_SAMPLE_RATE, AUDIO_BITS,
              AUDIO_MAX_SECONDS);
     return ESP_OK;
+}
+
+esp_err_t audio_capture_apply_gain(void)
+{
+    ESP_RETURN_ON_FALSE(s_mic != NULL, ESP_ERR_INVALID_STATE, TAG, "microphone not open");
+    ESP_RETURN_ON_FALSE(esp_codec_dev_set_in_gain(s_mic, AUDIO_MIC_GAIN_DB) == 0, ESP_FAIL, TAG,
+                        "set gain");
+    /* Read back: the ES8311 has one ADC scale register for both handles on
+     * it, and opening the speaker's handle writes it too (see the header). */
+    int reg = -1;
+    esp_codec_dev_read_reg(s_mic, 0x16, &reg);
+    ESP_LOGI(TAG, "microphone gain %d dB (ES8311 REG16 = 0x%02X)", AUDIO_MIC_GAIN_DB, reg & 0xFF);
+    return ESP_OK;
+}
+
+void audio_record_cut(int64_t at_us)
+{
+    portENTER_CRITICAL(&s_gate_lock);
+    if (at_us < s_close_us) {
+        s_close_us = at_us;
+    }
+    portEXIT_CRITICAL(&s_gate_lock);
 }
 
 void audio_record_begin(void)
@@ -185,7 +210,10 @@ void audio_record_begin(void)
      * only after the press tone, and until then it would show the last
      * clip's length. */
     ui_set_clip(0, 0);
-    s_open_us   = esp_timer_get_time();
+    portENTER_CRITICAL(&s_gate_lock);
+    s_open_us  = esp_timer_get_time();
+    s_close_us = TONEGATE_NEVER;
+    portEXIT_CRITICAL(&s_gate_lock);
     s_recording = true;
     ESP_LOGI(TAG, "record: begin");
 }

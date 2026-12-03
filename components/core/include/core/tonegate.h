@@ -45,10 +45,11 @@ void tonegate_played(tonegate_window_t *w, int64_t write_us, int64_t tone_us, in
 /* A tone that was asked for will not play after all (muted while it waited). */
 void tonegate_dropped(tonegate_window_t *w);
 
-/* Which samples a recording keeps: those taken at or after open_us and outside
- * [mute_from_us, mute_until_us). */
+/* Which samples a recording keeps: those taken at or after open_us, before
+ * close_us, and outside [mute_from_us, mute_until_us). */
 typedef struct {
-    int64_t open_us; /* the recording began */
+    int64_t open_us;  /* the recording began */
+    int64_t close_us; /* nothing from here on (the BOOT button's click); TONEGATE_NEVER: no end yet */
     int64_t mute_from_us;
     int64_t mute_until_us;
 } tonegate_t;
