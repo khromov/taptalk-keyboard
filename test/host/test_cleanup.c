@@ -1,0 +1,127 @@
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/cleanup.h"
+#include "test_util.h"
+
+#define RATE 16000
+#define PI   3.14159265358979 /* M_PI is not C11 */
+
+static int16_t pcm[RATE * 3];
+static float scratch[2 * 3 * RATE / 320 + 2];
+
+/* A deterministic hiss of about `amp` LSB RMS. */
+static unsigned seed = 1;
+static float hiss(float amp)
+{
+    seed = seed * 1103515245u + 12345u;
+    return amp * 1.732f * (2.0f * (float)((seed >> 8) & 0xFFFF) / 65535.0f - 1.0f);
+}
+
+/* `secs` of hiss at noise_rms, with a 1 kHz tone at tone_dbfs RMS standing
+ * in for speech from 0.2 to 0.9 s and from 1.1 to 1.8 s. */
+static size_t speechlike(float secs, float noise_rms, float tone_dbfs)
+{
+    const size_t n   = (size_t)(secs * RATE);
+    const float amp = 32768.0f * powf(10.0f, tone_dbfs / 20.0f) * 1.41421f;
+    for (size_t i = 0; i < n; i++) {
+        const float t = (float)i / RATE;
+        const bool on = (t >= 0.2f && t < 0.9f) || (t >= 1.1f && t < 1.8f);
+        float v       = hiss(noise_rms) + (on ? amp * sinf(2.0f * (float)PI * 1000.0f * t) : 0.0f);
+        pcm[i]        = (int16_t)lrintf(fmaxf(fminf(v, 32767.0f), -32768.0f));
+    }
+    return n;
+}
+
+static float rms_dbfs(size_t from, size_t to)
+{
+    double sum = 0;
+    for (size_t i = from; i < to; i++) sum += (double)pcm[i] * pcm[i];
+    return (float)(10.0 * log10(sum / (double)(to - from) / (32768.0 * 32768.0)));
+}
+
+static int peak(size_t n)
+{
+    int p = 0;
+    for (size_t i = 0; i < n; i++) p = abs(pcm[i]) > p ? abs(pcm[i]) : p;
+    return p;
+}
+
+static void sine(size_t n, float hz, float amp)
+{
+    for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)lrintf(amp * sinf(2.0f * (float)PI * hz * (float)i / RATE));
+}
+
+TEST_MAIN("cleanup", {
+    cleanup_report_t r;
+    const int ceiling = (int)(32768.0 * pow(10.0, -1.0 / 20.0)) + 1; /* -1 dBFS, plus rounding */
+
+    /* --- the high-pass: rumble goes, the voice band stays (no gain: max 0 dB) --- */
+    cleanup_params_t flat = CLEANUP_DEFAULTS;
+    flat.max_gain_db      = 0.0f;
+    sine(RATE, 30.0f, 8000.0f);
+    const float before30 = rms_dbfs(RATE / 4, 3 * RATE / 4);
+    CHECK(cleanup_run(pcm, RATE, RATE, &flat, scratch, &r));
+    CHECK(before30 - rms_dbfs(RATE / 4, 3 * RATE / 4) > 15.0f); /* 2nd order at 100 Hz: ~21 dB down */
+    sine(RATE, 1000.0f, 8000.0f);
+    const float before1k = rms_dbfs(RATE / 4, 3 * RATE / 4);
+    CHECK(cleanup_run(pcm, RATE, RATE, &flat, scratch, &r));
+    CHECK(fabsf(before1k - rms_dbfs(RATE / 4, 3 * RATE / 4)) < 0.5f);
+
+    /* --- quiet speech is brought to -24 dBFS, the floor rises with it --- */
+    size_t n = speechlike(2.0f, 3.0f, -50.0f);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(r.speech);
+    CHECK(fabsf(r.speech_dbfs - -50.0f) < 1.0f);
+    CHECK(fabsf(r.gain_db - 26.0f) < 1.0f);
+    CHECK(fabsf(rms_dbfs((size_t)(0.3 * RATE), (size_t)(0.8 * RATE)) - -24.0f) < 1.0f);
+    CHECK(r.noise_dbfs < -70.0f);
+    const float clean_gain = r.gain_db;
+
+    /* --- the same with a loud click at each end: the level does not move --- */
+    n = speechlike(2.0f, 3.0f, -50.0f);
+    for (size_t i = 0; i < 80; i++) {
+        pcm[480 + i]     = (int16_t)(i % 2 ? 20000 : -20000); /* 30 ms in: what was the press tone */
+        pcm[n - 640 + i] = (int16_t)(i % 2 ? 20000 : -20000); /* 40 ms before the end: the button */
+    }
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(fabsf(r.gain_db - clean_gain) < 1.0f);
+    CHECK(peak(n) <= ceiling); /* the clicks, raised 26 dB, were limited */
+    CHECK(r.limited > 0);
+
+    /* --- nothing but hiss: not speech, no gain --- */
+    n = speechlike(2.0f, 3.0f, -200.0f);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(!r.speech);
+    CHECK_EQ_INT((int)r.gain_db, 0);
+    CHECK(peak(n) < 40);
+
+    /* --- very quiet speech gets at most +40 dB --- */
+    n = speechlike(2.0f, 0.0f, -70.0f);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(r.speech);
+    CHECK(fabsf(r.gain_db - 40.0f) < 0.01f);
+
+    /* --- loud speech is not turned down, only its peaks are limited --- */
+    n = speechlike(2.0f, 3.0f, -6.0f); /* peaks at -3 dBFS */
+    for (size_t i = RATE / 2; i < RATE / 2 + 16; i++) pcm[i] = 32767;
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK_EQ_INT((int)r.gain_db, 0);
+    CHECK(peak(n) <= ceiling);
+
+    /* --- 5 ms fades at both ends --- */
+    n = speechlike(2.0f, 3.0f, -50.0f);
+    for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 300 : -300);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK_EQ_INT(pcm[0], 0);
+    CHECK(abs(pcm[n - 1]) <= 1);
+
+    /* --- shorter than a frame: no level, but still filtered; bad arguments refused --- */
+    CHECK(cleanup_run(pcm, 100, RATE, &CLEANUP_DEFAULTS, NULL, &r));
+    CHECK(!r.speech);
+    CHECK(!cleanup_run(NULL, 100, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(!cleanup_run(pcm, 0, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(!cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, NULL, &r)); /* frames need scratch */
+    CHECK_EQ_INT((int)cleanup_frames(32000, RATE), 100);
+})

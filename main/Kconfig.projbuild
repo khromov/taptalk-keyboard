@@ -54,6 +54,18 @@ menu "VocaKey"
             this off there is nothing to wait for, and a recording starts at
             the press.
 
+    config VOCAKEY_AUDIO_LEVEL
+        bool "Level each dictation before it is uploaded"
+        default y
+        help
+            After the button is let go: a 100 Hz high-pass, then one gain for
+            the whole clip that brings the speech to -24 dBFS (at most
+            +40 dB), a peak limiter and 5 ms fades. The microphone records
+            speech around -57 dBFS, low enough to cost transcribers accuracy.
+            No noise suppression or compression: both make transcribers
+            worse. Takes a few tens of milliseconds per 10 s of speech.
+            See components/core/include/core/cleanup.h.
+
     config VOCAKEY_HID_DELAY_MS
         int "Delay before installing TinyUSB (debug)"
         default 0

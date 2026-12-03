@@ -3,8 +3,8 @@ CORE    := ../../components/core
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O1 -g -I$(CORE)/include -I.
 SRC     := $(CORE)/wav.c $(CORE)/textnorm.c $(CORE)/keymap.c \
            $(wildcard $(CORE)/keymap_*.c) \
-           $(CORE)/multipart.c $(CORE)/sm.c $(CORE)/formdec.c $(CORE)/dnsreply.c $(CORE)/jsonesc.c $(CORE)/typeplan.c $(CORE)/undo.c $(CORE)/tonegate.c
-TESTS   := test_wav test_textnorm test_keymap test_multipart test_sm test_formdec test_dnsreply test_jsonesc test_typeplan test_undo test_tonegate
+           $(CORE)/multipart.c $(CORE)/sm.c $(CORE)/formdec.c $(CORE)/dnsreply.c $(CORE)/jsonesc.c $(CORE)/typeplan.c $(CORE)/undo.c $(CORE)/tonegate.c $(CORE)/cleanup.c
+TESTS   := test_wav test_textnorm test_keymap test_multipart test_sm test_formdec test_dnsreply test_jsonesc test_typeplan test_undo test_tonegate test_cleanup
 
 .PHONY: test interop test-linux clean
 
@@ -31,7 +31,7 @@ gen_fixtures: gen_fixtures.c $(SRC)
 	@$(CC) $(CFLAGS) -o $@ $< $(SRC) -lm
 
 $(TESTS): %: %.c $(SRC) test_util.h
-	@$(CC) $(CFLAGS) -o $@ $< $(SRC)
+	@$(CC) $(CFLAGS) -o $@ $< $(SRC) -lm
 
 clean:
 	rm -f $(TESTS) gen_fixtures

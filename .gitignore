@@ -20,6 +20,7 @@ test/host/test_jsonesc
 test/host/test_typeplan
 test/host/test_undo
 test/host/test_tonegate
+test/host/test_cleanup
 test/host/gen_fixtures
 *.dSYM/
 

@@ -5,6 +5,7 @@
 
 #include "app_sm.h"
 #include "board.h"
+#include "core/cleanup.h"
 #include "core/tonegate.h"
 #include "core/wav.h"
 #include "esp_check.h"
@@ -52,6 +53,11 @@ static const char *s_reject; /* why the last clip was unusable, or "" */
 
 static int16_t s_chunk[CHUNK_SAMPLES];
 static int16_t s_kept[CHUNK_SAMPLES];
+
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+/* cleanup_run()'s frame levels for the longest clip, in PSRAM: 48 KB. */
+static float *s_scratch;
+#endif
 
 static int peak_of(const int16_t *s, size_t n)
 {
@@ -151,6 +157,12 @@ static void capture_task(void *arg)
 esp_err_t audio_capture_start(void)
 {
     s_clip = heap_caps_malloc(WAV_HEADER_SIZE + AUDIO_MAX_PCM_BYTES, MALLOC_CAP_SPIRAM);
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+    s_scratch = heap_caps_malloc(
+        2 * cleanup_frames(AUDIO_MAX_PCM_BYTES / sizeof(int16_t), AUDIO_SAMPLE_RATE) * sizeof(float),
+        MALLOC_CAP_SPIRAM);
+    ESP_RETURN_ON_FALSE(s_scratch != NULL, ESP_ERR_NO_MEM, TAG, "no PSRAM for the clean-up");
+#endif
     ESP_RETURN_ON_FALSE(s_clip != NULL, ESP_ERR_NO_MEM, TAG, "no PSRAM for %u byte clip",
                         (unsigned)(WAV_HEADER_SIZE + AUDIO_MAX_PCM_BYTES));
 
@@ -230,6 +242,20 @@ void audio_record_end(void)
      * comes back as empty text ("No speech detected") rather than being eaten
      * here. A client-side volume gate that discards a deliberate hold is wrong. */
     s_reject = s_clip_ms < AUDIO_MIN_CLIP_MS ? "Too short - hold and speak" : "";
+#if CONFIG_VOCAKEY_AUDIO_LEVEL
+    /* Level it for the transcriber, in place, before anything reads it: the
+     * upload and the listening-test tap both get the levelled clip. Only a
+     * clip that will be uploaded is worth the few tens of milliseconds. */
+    if (!s_reject[0]) {
+        const int64_t t0 = esp_timer_get_time();
+        cleanup_report_t r;
+        cleanup_run((int16_t *)(s_clip + WAV_HEADER_SIZE), s_cursor / sizeof(int16_t),
+                    AUDIO_SAMPLE_RATE, &CLEANUP_DEFAULTS, s_scratch, &r);
+        ESP_LOGI(TAG, "levelled in %d ms: speech %.1f dBFS, floor %.1f dBFS, %+.1f dB%s; limiter on %u samples, at most %.1f dB",
+                 (int)((esp_timer_get_time() - t0) / 1000), r.speech_dbfs, r.noise_dbfs, r.gain_db,
+                 r.speech ? "" : " (no speech found)", (unsigned)r.limited, r.max_reduction_db);
+    }
+#endif
     /* How long the press tone held the start back. */
     ESP_LOGI(TAG, "record: end -- %u ms, %u bytes, peak %d/32767 (%s); starts %d ms after the press",
              (unsigned)s_clip_ms, (unsigned)s_cursor, s_clip_peak, s_reject[0] ? s_reject : "usable",
