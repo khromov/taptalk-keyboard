@@ -34,6 +34,9 @@ extern "C" {
 #define CONFIG_STT_LANGUAGE_CAP 16
 #define CONFIG_KBD_LAYOUT_CAP  16
 
+/* The settings page carries these too (tools/portal/form.html): as the endpoint and model fields'
+ * values, which their reset buttons put back, and in the summary line. Change them together;
+ * tools/portal_page.py fails while they differ. */
 #define CONFIG_DEFAULT_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
 #define CONFIG_DEFAULT_STT_MODEL "gpt-transcribe"
 

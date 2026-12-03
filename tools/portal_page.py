@@ -13,6 +13,9 @@ form.html is the page as the browser gets it, written a line at a time:
   - anything outside ASCII goes out as \\xHH bytes (UTF-8), and the literal is closed and reopened where the next
     character is a hex digit, which the escape would otherwise swallow.
 Inside <script>, write non-ASCII as \\uXXXX: the page is served without a charset header.
+
+The endpoint and model fields' value attributes, and the summary line above them, must be the firmware's defaults
+in main/config_store.h: their reset buttons put those values back. Either mode fails while they differ.
 """
 import re
 import sys
@@ -22,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HTML = ROOT / "tools/portal/form.html"
 C_FILE = ROOT / "main/provisioning.c"
+DEFAULTS = ROOT / "main/config_store.h"
 NAME = "PAGE_FORM"
 HEX = set("0123456789abcdefABCDEF")
 
@@ -63,6 +67,23 @@ def convert(html: str) -> str:
     return "\n".join(rows) + "\n"
 
 
+def stale_defaults(html: str) -> list:
+    """Where the page's endpoint and model defaults differ from the firmware's."""
+    h = DEFAULTS.read_text(encoding="utf-8")
+    want, bad = {}, []
+    for k in ("url", "model"):
+        d = re.search(rf'#define\s+CONFIG_DEFAULT_STT_{k.upper()}\s+"([^"]*)"', h)
+        v = re.search(rf"<input id={k} [^>]*\bvalue='([^']*)'", html)
+        want[k] = d[1] if d else None
+        if not d or not v or v[1] != d[1]:
+            bad.append(f"the {k} field's value is {v[1] if v else None!r}; {DEFAULTS.name} has {want[k]!r}")
+    host = re.sub(r"^\w+://", "", want["url"] or "").split("/")[0]  # as sv() in the page does
+    summary = f"<span id=sv>{host} · {want['model']}</span>"
+    if summary not in html:
+        bad.append(f"the summary line should be {summary}")
+    return bad
+
+
 def main() -> int:
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] and not check:
@@ -71,6 +92,10 @@ def main() -> int:
     script = HTML.read_text(encoding="utf-8").split("<script>", 1)[-1]
     if any(ord(c) > 127 for line in script.splitlines() if not line.startswith("//C") for c in line):
         sys.exit(f"{HTML.relative_to(ROOT)}: non-ASCII inside <script>; write it as \\uXXXX")
+    stale = stale_defaults(HTML.read_text(encoding="utf-8"))
+    if stale:
+        sys.exit(f"{HTML.relative_to(ROOT)} disagrees with {DEFAULTS.relative_to(ROOT)} on the service defaults:\n  "
+                 + "\n  ".join(stale))
     src = C_FILE.read_text(encoding="utf-8")
     pattern = re.compile(
         rf'static const char {NAME}\[\] =\n(?:(?:\s*/\*.*?\*/)|(?:\s*"(?:[^"\\]|\\.)*"))*;\n', re.S)

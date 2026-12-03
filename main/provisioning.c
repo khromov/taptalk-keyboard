@@ -110,6 +110,14 @@ static const char PAGE_FORM[] =
     ".f select{padding-right:52px;color:#34D399;font-weight:600}"
     ".f input:focus,.f select:focus{box-shadow:inset 0 0 0 2px #34D399}"
     ".w input{padding-right:96px}"
+    /* A field that holds something other than its default is marked ch, which
+     * shows its reset button (an emerald arrow inside, on the right) and makes
+     * room for it. */
+    ".ch input{padding-right:64px}"
+    ".rb{display:none;position:absolute;right:10px;top:10px;width:44px;height:44px;padding:11px;"
+    "border:0;border-radius:22px;background:none}"
+    ".ch .rb{display:block}"
+    ".rb svg{stroke:#34D399}"
     ".s:after,.sm:after{content:'';position:absolute;right:28px;top:25px;width:8px;height:8px;"
     "border:solid #34D399;border-width:0 2.5px 2.5px 0;transform:rotate(45deg);pointer-events:none}"
     ".t{position:absolute;right:10px;top:10px;height:44px;min-width:64px;padding:0 14px;border:0;"
@@ -219,18 +227,30 @@ static const char PAGE_FORM[] =
     "<path d='M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'/></svg></i>Transcription</h2>"
     /* Most people keep the default service and only paste a key, so the
      * endpoint, model and language fold away behind a line that says what is in
-     * use. The pattern is the server's own rule: printable ASCII, no '@'. */
+     * use. The pattern is the server's own rule: printable ASCII, no '@'. The
+     * endpoint's and the model's value attributes are the firmware's defaults,
+     * CONFIG_DEFAULT_STT_URL and CONFIG_DEFAULT_STT_MODEL in
+     * main/config_store.h, and the summary line shows them until the script
+     * runs: change all of them together (tools/portal_page.py fails while they
+     * differ). A fresh device shows them, and each field's reset button puts its
+     * own back. */
     "<details id=svc><summary class=sm><b>Service</b>"
     "<span id=sv>api.openai.com \xc2\xb7 gpt-transcribe</span></summary>"
     "<div class=f><input id=url name=url type=url maxlength=255 required placeholder=' '"
     " pattern='https?://[!-?A-~]+' title='An http:// or https:// address' autocapitalize=off"
     " autocorrect=off spellcheck=false value='https://api.openai.com/v1/audio/transcriptions'>"
-    "<label for=url>Endpoint</label></div>"
+    "<label for=url>Endpoint</label>"
+    "<button type=button class=rb id=ru aria-label='Reset the endpoint to the default'>"
+    "<svg viewBox='0 0 24 24'><path d='M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9'/></svg>"
+    "</button></div>"
     "<p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only"
     " on a network you trust.</p>"
     "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
     " autocorrect=off spellcheck=false value='gpt-transcribe'>"
-    "<label for=model>Model</label></div>"
+    "<label for=model>Model</label>"
+    "<button type=button class=rb id=rm aria-label='Reset the model to the default'>"
+    "<svg viewBox='0 0 24 24'><path d='M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9'/></svg>"
+    "</button></div>"
     "<div class=f><input id=lang name=lang maxlength=15 placeholder='Detected from speech'"
     " autocapitalize=off autocorrect=off spellcheck=false>"
     "<label for=lang>Language</label></div>"
@@ -353,9 +373,19 @@ static const char PAGE_FORM[] =
      * blank" offer must appear and disappear as the SSID field changes. */
     "function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}"
     "ssid.oninput=ph;"
-    "function sv(){$('sv').textContent=($('url').value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+"
-    "' \\u00b7 '+$('model').value}"
+    /* The summary line, and the ch mark on each field that differs from its
+     * default. */
+    "function sv(){var u=$('url'),m=$('model');"
+    "$('sv').textContent=(u.value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+' \\u00b7 '+m.value;"
+    "[u,m].forEach(function(i){i.parentNode.className=i.value==i.defaultValue?'f':'f ch'})}"
     "$('url').oninput=$('model').oninput=sv;"
+    /* defaultValue is the markup's value attribute, which nothing here writes:
+     * the default. A reset is an edit like any other and takes Save to keep. The
+     * button then hides, so if it had the focus, the focus goes to its field
+     * rather than off the page. */
+    "function rs(b,i){b.title='Reset to '+i.defaultValue;b.onclick=function(){"
+    "if(D.activeElement==b)i.focus();i.value=i.defaultValue;sv()}}"
+    "rs($('ru'),$('url'));rs($('rm'),$('model'));"
     /* Prefill from the stored configuration, so changing one field does not mean
      * retyping -- or silently resetting -- the others. A fresh device returns
      * empty strings and the compiled-in defaults above stand. Both selects too,
