@@ -40,4 +40,5 @@ device shows "Server certificate not trusted". For such a server, switch on
 checks nothing about the server it reaches. Anyone who can come between the two
 can read your audio and API key, so this is no safer than plain HTTP, and
 belongs on the same trusted network. The switch is offered only for an
-`https://` endpoint, and resetting the endpoint to the default turns it off.
+`https://` endpoint, and it belongs to the server it was turned on for: an
+endpoint on another server, or the reset to the default, turns it off.

@@ -15,17 +15,8 @@
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "mbedtls/x509_crt.h"
-
-/* "Accept any certificate" leaves the request with no way to verify the
- * server, and esp-tls refuses such a connection unless this is set. It
- * changes nothing for a request that brings the bundle (every other one):
- * esp-tls checks for the bundle first and falls back to this only without
- * one. An sdkconfig made before sdkconfig.defaults had it lacks it, and the
- * switch would then fail every request: delete that sdkconfig. */
-#ifndef CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY
-#error "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY is off: this sdkconfig predates sdkconfig.defaults' TLS options; delete it and build again"
-#endif
+#include "mbedtls/ssl.h"
+#include "mbedtls/x509.h"
 
 static const char *TAG = "stt";
 
@@ -46,6 +37,9 @@ static char *s_raw;        /* the response body as received, then its "text" */
 static char *s_transcript; /* that text after textnorm_clean() */
 static char s_error[64];
 static volatile bool s_abort;
+/* A request's task is alive, from stt_start() until it has let go of the
+ * buffers above, the clip and the settings it was given. */
+static volatile bool s_busy;
 
 static const char *s_key;
 static const char *s_url;
@@ -57,7 +51,26 @@ static size_t s_wav_len;
 
 const char *stt_transcript(void) { return s_transcript ? s_transcript : ""; }
 const char *stt_error(void) { return s_error; }
+void stt_clear_error(void) { s_error[0] = '\0'; }
 void stt_abort(void) { s_abort = true; }
+
+/* "Accept any certificate", for a server with a self-signed one. esp-tls
+ * calls this where it would attach the root bundle, just after setting
+ * verification to required, so it turns verification off for this request
+ * and no other. Were esp-tls ever to call it before setting that, the request
+ * would simply be verified like any other, and refused. */
+static esp_err_t accept_any_certificate(void *conf)
+{
+    mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)conf, MBEDTLS_SSL_VERIFY_NONE);
+    return ESP_OK;
+}
+
+/* The end of a request: everything it holds is let go. */
+static void finish(void)
+{
+    s_busy = false;
+    vTaskDelete(NULL);
+}
 
 /* esp_http_client_write() is allowed to write less than asked. */
 static bool write_all(esp_http_client_handle_t c, const void *data, size_t len)
@@ -101,7 +114,7 @@ static void stt_task(void *arg)
     if (!multipart_build(&mp, boundary, s_model, "json",
                          s_language[0] ? s_language : NULL, "audio.wav", s_wav_len)) {
         fail("Request too large");
-        vTaskDelete(NULL);
+        finish();
         return;
     }
 
@@ -110,19 +123,19 @@ static void stt_task(void *arg)
         .method            = HTTP_METHOD_POST,
         .timeout_ms        = STT_TIMEOUT_MS,
         /* The full Mozilla root bundle. api.openai.com chains to GTS Root R4,
-         * which I could not confirm is in the reduced filter. Left out when
-         * the settings say to accept any certificate (a self-signed server):
-         * esp-tls then checks nothing (CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY).
-         * The dates on a certificate are never checked either way
-         * (CONFIG_MBEDTLS_HAVE_TIME_DATE is off), so no clock is needed. */
-        .crt_bundle_attach = s_insecure ? NULL : esp_crt_bundle_attach,
+         * which I could not confirm is in the reduced filter. In its place
+         * when the settings say to accept any certificate (a self-signed
+         * server): accept_any_certificate() above. The dates on a certificate
+         * are never checked either way (CONFIG_MBEDTLS_HAVE_TIME_DATE is
+         * off), so no clock is needed. */
+        .crt_bundle_attach = s_insecure ? accept_any_certificate : esp_crt_bundle_attach,
         .buffer_size       = 1024,
         .buffer_size_tx    = 1024,
     };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (c == NULL) {
         fail("HTTP init failed");
-        vTaskDelete(NULL);
+        finish();
         return;
     }
 
@@ -144,13 +157,19 @@ static void stt_task(void *arg)
     if (err != ESP_OK) {
         /* Almost always Wi-Fi or DNS, but a certificate the bundle does not
          * vouch for fails here too, and that one has a fix in the settings
-         * (a self-signed server). esp-tls keeps mbedTLS's verdict on it. */
+         * (a self-signed server). esp-tls passes on mbedTLS's verify flags
+         * only when it kept the peer's certificate, which this build does not
+         * (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE), so the handshake's own
+         * error is what tells: CERT_VERIFY_FAILED (a wrong name, say),
+         * FATAL_ERROR when the bundle refused the chain, BAD_CERTIFICATE when
+         * the certificate itself is unusable. mbedTLS returns these only about
+         * a certificate. Its log lines just above say what was wrong. */
         int tls_code = 0, cert_flags = 0;
         esp_http_client_get_and_clear_last_tls_error(c, &tls_code, &cert_flags);
-        if (cert_flags != 0) {
-            char why[160];
-            mbedtls_x509_crt_verify_info(why, sizeof(why), "", (uint32_t)cert_flags);
-            ESP_LOGE(TAG, "certificate refused (0x%x): %s", cert_flags, why);
+        if (cert_flags != 0 || tls_code == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
+            tls_code == -MBEDTLS_ERR_X509_FATAL_ERROR ||
+            tls_code == -MBEDTLS_ERR_SSL_BAD_CERTIFICATE) {
+            ESP_LOGE(TAG, "certificate refused (mbedTLS -0x%04x)", (unsigned)tls_code);
             fail("Server certificate not trusted");
         } else {
             fail("Could not reach the server");
@@ -227,7 +246,7 @@ static void stt_task(void *arg)
 done:
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
-    vTaskDelete(NULL);
+    finish();
 }
 
 esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
@@ -252,6 +271,15 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
         s_raw        = buf + STT_TRANSCRIPT_CAP;
     }
 
+    if (s_busy) {
+        /* An earlier request is still waiting on the network, though its
+         * dictation was given up on (Wi-Fi went mid-upload, say). A second one
+         * now would share its buffers and the clip, and its late answer would
+         * land as this one's. It ends by its own timeout at the latest. */
+        snprintf(s_error, sizeof(s_error), "Still finishing the last upload");
+        return ESP_ERR_INVALID_STATE;
+    }
+
     s_abort   = false;
     s_key     = config->api_key;
     s_url     = config_stt_url(config);
@@ -263,7 +291,11 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
 
     /* Core 0, next to Wi-Fi and lwIP. 8 KB: the mbedTLS handshake is
      * stack-hungry. */
-    return xTaskCreatePinnedToCore(stt_task, "net_stt", 8192, NULL, 5, NULL, 0) == pdPASS
-               ? ESP_OK
-               : ESP_FAIL;
+    s_busy = true;
+    if (xTaskCreatePinnedToCore(stt_task, "net_stt", 8192, NULL, 5, NULL, 0) != pdPASS) {
+        s_busy = false;
+        snprintf(s_error, sizeof(s_error), "Out of memory");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }

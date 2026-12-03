@@ -102,6 +102,14 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         if (event == EV_WIFI_DOWN || event == EV_USB_UNMOUNT) {
             return out(ST_NOT_READY, ACT_NONE);
         }
+        /* Idle with no network: after a drop the radio does not rejoin by
+         * itself, and connecting's own retries ran out long ago or never
+         * ran. app_sm.c posts EV_RETRY, less and less often, while this
+         * lasts, and each is one more attempt. (Typing, an upload lost
+         * halfway, or an error cleared by itself can all end here.) */
+        if (event == EV_RETRY) {
+            return (!g->wifi_up && g->provisioned) ? out(ST_IDLE_READY, ACT_WIFI_RETRY) : ignore;
+        }
         return ignore;
 
     case ST_NOT_READY:
@@ -111,6 +119,10 @@ sm_out_t sm_step(app_state_t state, app_event_t event, const sm_guards_t *g)
         }
         if (event == EV_ENTER_SETUP) return out(ST_PROVISIONING, ACT_PROV_START);
         if (event == EV_BTN_PRESS) return out(ST_NOT_READY, ACT_HINT_NOT_READY);
+        /* The same as in idle: the network went, so try it again. */
+        if (event == EV_RETRY) {
+            return (!g->wifi_up && g->provisioned) ? out(ST_NOT_READY, ACT_WIFI_RETRY) : ignore;
+        }
         return ignore;
 
     case ST_RECORDING:

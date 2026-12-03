@@ -87,7 +87,10 @@ typedef struct {
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     /* "Accept any certificate": an https:// endpoint is used without checking
      * its certificate at all, for a server with a self-signed one. Off by
-     * default, and off in a record that predates it. */
+     * default, and off in a record that predates it. It is stored as a
+     * fingerprint of the endpoint it was turned on for, and reads back on
+     * only while the endpoint is still that one: a URL changed any other way
+     * (firmware that does not know the switch, say) is checked again. */
     bool stt_insecure;
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */

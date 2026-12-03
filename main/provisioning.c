@@ -382,13 +382,16 @@ static const char PAGE_FORM[] =
     "ssid.oninput=ph;"
     /* The summary line, and the ch mark on each field that differs from its
      * default. The certificate switch is only for https://, the server's own
-     * test; when it is on, the summary says so, since it sits folded away with
-     * the rest. */
-    "var ins=$('ins');"
-    "function sv(){var u=$('url'),m=$('model'),s=u.value.slice(0,8)=='https://';"
-    "$('ib').hidden=$('ih').hidden=ins.disabled=!s;"
-    "$('sv').textContent=(u.value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+' \\u00b7 '+m.value+"
-    "(s&&ins.checked?' \\u00b7 any certificate':'');"
+     * test. It vouches for one server: an endpoint on another host, or no longer
+     * https://, turns it off, so that a new service typed in never inherits it.
+     * When it is on, the summary says so, since it sits folded away with the
+     * rest. */
+    "var ins=$('ins'),uh=tls();"
+    "function host(v){return v.replace(/^\\w+:\\/\\//,'').split('/')[0]}"
+    "function tls(){var v=$('url').value;return v.slice(0,8)=='https://'?host(v):''}"
+    "function sv(){var u=$('url'),m=$('model'),h=tls();if(h!=uh)ins.checked=false;uh=h;"
+    "$('ib').hidden=$('ih').hidden=ins.disabled=!h;"
+    "$('sv').textContent=(host(u.value)||'?')+' \\u00b7 '+m.value+(h&&ins.checked?' \\u00b7 any certificate':'');"
     "[u,m].forEach(function(i){i.parentNode.className=i.value==i.defaultValue?'f':'f ch'})}"
     "$('url').oninput=$('model').oninput=ins.onchange=sv;"
     /* defaultValue is the markup's value attribute, which nothing here writes:
@@ -407,7 +410,7 @@ static const char PAGE_FORM[] =
     "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
     "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
-    "ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
+    "uh=tls();ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
     /* A field the browser refuses to submit may sit in the folded service
      * section: open it. */
     "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
@@ -1195,8 +1198,9 @@ static esp_err_t post_save(httpd_req_t *req)
     } else if (cfg.kbd_layout[0] != '\0' && keymap_by_name(cfg.kbd_layout) == NULL) {
         refused = "This firmware does not have that keyboard layout.";
     }
-    /* Only an https:// endpoint has a certificate to accept. */
-    cfg.stt_insecure = nins > 0 && strncmp(cfg.stt_url, "https://", 8) == 0;
+    /* On only as the page sends it, "1", and only for an https:// endpoint:
+     * nothing else has a certificate to accept. */
+    cfg.stt_insecure = nins > 0 && strcmp(insv, "1") == 0 && strncmp(cfg.stt_url, "https://", 8) == 0;
     if (refused != NULL) {
         memset(&cfg, 0, sizeof(cfg)); /* it holds both secrets */
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, refused);

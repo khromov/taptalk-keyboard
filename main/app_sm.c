@@ -26,6 +26,11 @@ static const char *TAG = "sm";
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
 #define ERROR_AUTO_CLEAR_TICKS (4000 / TICK_MS)
+/* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
+ * last, doubling each time up to the cap: a router that restarts is back in
+ * seconds, and a network that has gone costs a scan a minute. */
+#define RECONNECT_FIRST_TICKS (2000 / TICK_MS)
+#define RECONNECT_MAX_TICKS (60000 / TICK_MS)
 
 static QueueHandle_t s_queue;
 static app_state_t s_state = ST_BOOT; /* written only by the sm task */
@@ -336,6 +341,8 @@ static void run_actions(uint32_t actions)
         show_error(!config_is_provisioned(&s_cfg) ? "Not set up - open Settings"
                  : stt_error()[0] != '\0'      ? stt_error()
                                                : "Error - wait, or open Settings");
+        /* Once: until the next upload fails, an error is not the upload's. */
+        stt_clear_error();
     }
 }
 
@@ -347,6 +354,7 @@ static void sm_task(void *arg)
     app_sm_post(EV_NONE);
 
     int error_ticks = 0;
+    int reconnect_ticks = 0, reconnect_wait = RECONNECT_FIRST_TICKS;
 
     for (;;) {
         app_event_t ev;
@@ -369,12 +377,25 @@ static void sm_task(void *arg)
             }
             forget_if_link_changed();
 
+            /* Nothing rejoins a network lost while idle: the driver does not
+             * reconnect by itself, and connecting's retries are over. */
+            const bool wifi_lost = !s_wifi_up && config_is_provisioned(&s_cfg) &&
+                                   (s_state == ST_IDLE_READY || s_state == ST_NOT_READY);
+            if (!wifi_lost) {
+                reconnect_ticks = 0;
+            }
+
             /* An error state clears itself so the device does not strand the
              * user on a dead screen — unless it is unprovisioned, in which
              * case sm_step() keeps it there on purpose. */
             if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
                 error_ticks = 0;
                 ev = EV_TIMEOUT;
+            } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
+                reconnect_ticks = 0;
+                reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
+                                                                          : RECONNECT_MAX_TICKS;
+                ev = EV_RETRY;
             } else {
                 continue;
             }
@@ -401,6 +422,7 @@ static void sm_task(void *arg)
         /* Latch the preconditions before consulting the guards. */
         if (ev == EV_WIFI_UP) {
             s_wifi_up = true;
+            reconnect_wait = RECONNECT_FIRST_TICKS; /* the next loss starts from soon again */
             /* The settings page on the LAN. Idempotent; and setup's own server
              * replaces it while the hotspot is up. */
             provisioning_lan_start();

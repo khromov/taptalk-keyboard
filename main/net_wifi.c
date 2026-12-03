@@ -100,6 +100,7 @@ void net_wifi_sta_forget(void)
 {
     s_sta_started  = false;
     s_want_connect = false;
+    s_retries      = 0; /* what comes next is a new network's first try */
 }
 
 void net_wifi_sta_stop(void)
@@ -107,6 +108,10 @@ void net_wifi_sta_stop(void)
     s_want_connect = false; /* the disconnect below is ours, not a dropped link */
     esp_wifi_stop();
     s_sta_started = false;
+    /* Stopped to join another network, whose retry ladder starts from the
+     * beginning: attempts to rejoin the old one while it was gone must not
+     * count against it. */
+    s_retries = 0;
     ui_set_wifi(false);
 }
 

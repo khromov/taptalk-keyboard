@@ -247,6 +247,42 @@ TEST_MAIN("sm", {
     o = sm_step(ST_NOT_READY, EV_WIFI_UP, &g);
     CHECK_EQ_INT(o.next, ST_NOT_READY);
 
+    /* --- a network lost while idle is tried again --- */
+    /* The radio does not rejoin by itself after a drop: each EV_RETRY that
+     * app_sm.c posts while Wi-Fi is down is one more attempt, from idle (an
+     * error cleared itself, or typing ended, with the network gone) as from
+     * not-ready (the drop itself). */
+    g = all_ready();
+    g.wifi_up = false;
+    {
+        const app_state_t idle[] = {ST_IDLE_READY, ST_NOT_READY};
+        for (size_t i = 0; i < sizeof(idle) / sizeof(idle[0]); i++) {
+            o = sm_step(idle[i], EV_RETRY, &g);
+            CHECK_EQ_INT(o.next, idle[i]);
+            CHECK_EQ_INT(o.actions, ACT_WIFI_RETRY);
+        }
+    }
+    /* A failed attempt reports as one more drop, and changes nothing. */
+    o = sm_step(ST_NOT_READY, EV_WIFI_DOWN, &g);
+    CHECK_EQ_INT(o.next, ST_NOT_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    /* Connected already, or nothing to connect to: nothing to try. */
+    g = all_ready();
+    o = sm_step(ST_NOT_READY, EV_RETRY, &g);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    o = sm_step(ST_IDLE_READY, EV_RETRY, &g);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    g.wifi_up = false;
+    g.provisioned = false;
+    o = sm_step(ST_NOT_READY, EV_RETRY, &g);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    /* Nor while a dictation is under way. */
+    g = all_ready();
+    g.wifi_up = false;
+    o = sm_step(ST_RECORDING, EV_RETRY, &g);
+    CHECK_EQ_INT(o.next, ST_RECORDING);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+
     /* --- losing things mid-flight --- */
     g = all_ready();
     o = sm_step(ST_RECORDING, EV_WIFI_DOWN, &g);

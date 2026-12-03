@@ -43,7 +43,7 @@ typedef enum {
     EV_TYPE_ABORT,
     EV_USB_MOUNT,
     EV_USB_UNMOUNT,
-    EV_RETRY,
+    EV_RETRY,      /* try the network again: from app_sm.c while idle without Wi-Fi */
     EV_TIMEOUT,
     EV_ENTER_SETUP, /* user asked for the portal, or Wi-Fi never worked */
     EV_PROVISIONED, /* credentials accepted and written to NVS */

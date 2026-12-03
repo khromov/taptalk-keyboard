@@ -406,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
         if f["layout"] and f["layout"] not in layouts():
             return self.text(400, "This firmware does not have that keyboard layout.")
         new = dict(FRESH, ssid=f["ssid"], url=url, model=model, lang=lang, layout=f["layout"] or "",
-                   insecure=int(bool(f["insecure"]) and url.startswith("https://")))
+                   insecure=int(f["insecure"] == "1" and url.startswith("https://")))
         try:
             sk = int(f["sendkey"] or 0)
             new["sendkey"] = sk if 0 <= sk < 4 else 0
