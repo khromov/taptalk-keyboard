@@ -28,13 +28,17 @@
  * returns empty text from the backend rather than being dropped locally. */
 #define AUDIO_MIN_CLIP_MS   300
 
-/* The ES8311's ADC scale (REG16), in dB, 0..42 in steps of 6. 0, because that
- * is what every recording has been made at so far: the code asked for 42, but
- * opening the speaker's codec handle reset the register to 0 straight after
- * (see audio_capture_apply_gain()), and the levels, the meter and the
- * transcripts were all tuned on what that gave. A change here changes the
- * level of every clip; compare it with scripts/audio-tap/build.sh --gain. */
-#define AUDIO_MIC_GAIN_DB 0
+/* The ES8311's ADC scale (REG16), in dB, 0..42 in steps of 6. Until 2026-12
+ * every recording was made at 0: the code asked for 42, but opening the
+ * speaker's codec handle reset the register straight after (see
+ * audio_capture_apply_gain()). At 0, speech sat around -57 dBFS and soft
+ * speech needed more than the level stage's +40 dB. 12 dB, compared by ear
+ * and measured with scripts/audio-tap (DSP_REPORT.md): the noise floor rises
+ * the same 12 dB, so the signal-to-noise ratio is unchanged, the level stage
+ * adds 12 dB less, and loud close speech still peaks well below full scale.
+ * 42 would clip it. Compare another value with scripts/audio-tap/build.sh
+ * --gain. */
+#define AUDIO_MIC_GAIN_DB 12
 
 /* Allocates the PSRAM clip, brings up I2S at 16 kHz, opens the codec, and
  * spawns the capture task. Must run after pmic_init(). */

@@ -30,10 +30,11 @@ _Static_assert(AUDIO_SAMPLE_RATE == BOARD_AUDIO_SAMPLE_RATE,
 #define CHUNK_SAMPLES BOARD_AUDIO_DMA_FRAMES
 #define SAMPLE_NS     (1000000000u / AUDIO_SAMPLE_RATE)
 
-/* Peak that fills the level meter. Well below full scale (32767): at
- * AUDIO_MIC_GAIN_DB speech peaks at about 500-3000, and against this (and the
- * square root below) it spans the bars instead of pinning them near zero. */
-#define METER_REF_PEAK 8000.0f
+/* Peak that fills the level meter: what 8000 was at 0 dB of gain, raised by
+ * AUDIO_MIC_GAIN_DB with it, so the bars move as they always have. Speech peaks
+ * at about 500-3000 at 0 dB; against this (and the square root below) it spans
+ * the bars instead of pinning them near zero. */
+static float s_meter_ref; /* 8000 * 10^(AUDIO_MIC_GAIN_DB / 20), set in audio_capture_start() */
 
 static esp_codec_dev_handle_t s_mic;
 static uint8_t *s_clip;      /* [WAV_HEADER_SIZE][pcm...] in PSRAM */
@@ -98,7 +99,7 @@ static void capture_task(void *arg)
          * and the meter looked like a flat line. Reference a realistic loud-speech
          * level instead, and take the square root so quiet speech still lifts the
          * bars visibly rather than hugging zero. */
-        float norm = (float)s_live_peak / METER_REF_PEAK;
+        float norm = (float)s_live_peak / s_meter_ref;
         if (norm > 1.0f) {
             norm = 1.0f;
         }
@@ -159,6 +160,7 @@ static void capture_task(void *arg)
 
 esp_err_t audio_capture_start(void)
 {
+    s_meter_ref = 8000.0f * powf(10.0f, AUDIO_MIC_GAIN_DB / 20.0f);
     s_clip = heap_caps_malloc(WAV_HEADER_SIZE + AUDIO_MAX_PCM_BYTES, MALLOC_CAP_SPIRAM);
 #if CONFIG_VOCAKEY_AUDIO_LEVEL
     s_scratch = heap_caps_malloc(
