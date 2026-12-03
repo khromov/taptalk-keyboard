@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 
 static const char *TAG = "beep";
 
@@ -226,8 +227,10 @@ esp_err_t beeper_init(void)
     /* Core 1, with audio. Above every task that reacts to the same press (the
      * state machine, the recorder), so the tone goes out the moment it is
      * asked for. Writing it takes microseconds: there are free DMA buffers for
-     * a whole tone, and esp_codec_dev_write blocks only if tones queue up. */
-    xTaskCreatePinnedToCore(beep_task, "beeper", 3072, NULL, 7, NULL, 1);
+     * a whole tone, and esp_codec_dev_write blocks only if tones queue up.
+     * Its stack is in PSRAM (psram_task.h): never start a flash operation
+     * (NVS...) from this task. */
+    task_create_psram_stack(beep_task, "beeper", 3072, NULL, 7, NULL, 1);
 
     ESP_LOGI(TAG, "speaker up: %d Hz, %d tones", RATE, (int)TONE_COUNT);
     return ESP_OK;

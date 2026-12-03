@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 #include "stt_client.h"
 
 static const char *TAG = "hid";
@@ -255,9 +256,10 @@ esp_err_t hid_kbd_start(void)
      * USB-Serial-JTAG port that just disappeared. Reattach your monitor. */
     ESP_RETURN_ON_ERROR(tinyusb_console_init(TINYUSB_CDC_ACM_0), TAG, "cdc console");
 
-    /* Core 0, alongside the TinyUSB task itself. */
+    /* Core 0, alongside the TinyUSB task itself. Its stack is in PSRAM
+     * (psram_task.h): never start a flash operation (NVS...) from this task. */
     ESP_RETURN_ON_FALSE(
-        xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS,
+        task_create_psram_stack(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS,
         ESP_FAIL, TAG, "task");
 
     ESP_LOGI(TAG, "USB composite up: HID keyboard + CDC console");
@@ -274,7 +276,8 @@ static bool usb_send(uint8_t mod, uint8_t key) { (void)mod; (void)key; return fa
 esp_err_t hid_kbd_start(void)
 {
     ESP_LOGW(TAG, "USB HID disabled (CONFIG_VOCAKEY_ENABLE_HID=n); typing over Bluetooth only");
-    return xTaskCreatePinnedToCore(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
+    /* Stack in PSRAM, as in the USB build: no flash operation from this task. */
+    return task_create_psram_stack(type_task, "hid_type", 4096, NULL, 5, &s_task, 0) == pdPASS
                ? ESP_OK
                : ESP_FAIL;
 }

@@ -194,6 +194,14 @@ SRAM. What keeps it in hand:
   constructor keeps them out of `.data` (`main/ui/ui.cpp`). The Settings lists'
   items, some 15 KB each, are allocated in PSRAM too.
 - **Wi-Fi and lwIP buffers in PSRAM** (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`).
+- **Task stacks in PSRAM** for the tasks that never touch flash: Halo's frame
+  and touch tasks (`components/halo/patches/0008`), and `hid_type`, `button`,
+  `orient`, `diag` and `beeper` (`main/psram_task.h`): 25.5 KB. A flash operation
+  turns the cache off, and PSRAM with it, so a task with its stack there must
+  never start one (NVS reads included); one on another task is safe, as both
+  cores' schedulers are held while it runs. The state machine, the UI worker,
+  the NimBLE host and the settings page write NVS, and the recorder is the
+  5 ms loop: their stacks stay internal.
 - **A lean display engine.** Halo draws on one core, with two 11.8 KB DMA band
   buffers rather than three: one being drawn while the other goes out. A second
   drawing core would be a helper task on core 0, the radio's core, and the frame

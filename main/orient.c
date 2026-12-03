@@ -11,6 +11,7 @@
 /* qmi8658.h defines its own M_PI, which <math.h> already has. */
 #undef M_PI
 #include "qmi8658.h"
+#include "psram_task.h"
 #include "ui.h"
 
 static const char *TAG = "orient";
@@ -85,6 +86,11 @@ static bool flip_from_gravity(float ax, float ay, bool *flipped)
 static void orient_task(void *arg)
 {
     (void)arg;
+    /* Its own handle, before its first look at s_mode: a setting changed
+     * from here on wakes it, and one changed before is seen by that look.
+     * orient_start() writes it too, but only once the task exists, which can
+     * be after it first ran (psram_task.h). */
+    s_task = xTaskGetCurrentTaskHandle();
     orient_t applied = ORIENT_COUNT; /* nothing on screen from us yet */
     bool shown = false, candidate = false;
     int stable = 0, zeros = 0;
@@ -209,10 +215,10 @@ esp_err_t orient_start(orient_t mode)
     ESP_LOGI(TAG, "orientation: %s", mode_name(s_mode));
 
     /* Core 1, away from the radio. Small: it reads six bytes five times a
-     * second. It runs without a sensor too, to apply setting changes. The
-     * handle is written before the task first runs, so a setting changed from
-     * now on always wakes it. */
-    if (xTaskCreatePinnedToCore(orient_task, "orient", 3072, NULL, 3, (TaskHandle_t *)&s_task, 1) !=
+     * second. It runs without a sensor too, to apply setting changes. Its
+     * stack is in PSRAM (psram_task.h): never start a flash operation
+     * (NVS...) from this task. */
+    if (task_create_psram_stack(orient_task, "orient", 3072, NULL, 3, (TaskHandle_t *)&s_task, 1) !=
         pdPASS) {
         s_task = NULL;
         ui_set_flip(s_mode == ORIENT_FLIPPED);

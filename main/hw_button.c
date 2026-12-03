@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "psram_task.h"
 #include "ui.h"
 
 static const char *TAG = "button";
@@ -164,9 +165,10 @@ esp_err_t hw_button_start(void)
 
     /* Core 1 with the state machine and audio. It only polls, but a PWR tap
      * logs and plays a tone from here, and 2560 bytes left that path about
-     * 500 to spare. */
+     * 500 to spare. Its stack is in PSRAM (psram_task.h): never start a flash
+     * operation (NVS...) from this task. */
     ESP_RETURN_ON_FALSE(
-        xTaskCreatePinnedToCore(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
+        task_create_psram_stack(button_task, "button", 3584, NULL, 4, NULL, 1) == pdPASS,
         ESP_FAIL, TAG, "task");
     ESP_LOGI(TAG, "BOOT: hold to talk, tap to Send what was typed; PWR: Undo");
     return ESP_OK;

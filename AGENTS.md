@@ -74,6 +74,10 @@ build if `main/secrets.h` exists, merges the image, and on `main` only deploys `
 - Only Halo's frame task may touch what is drawn. Other tasks call the setters in `main/ui.h`, which write a model
   under a spinlock; `update()` copies it once per frame. Slow work a tap asks for (NVS, Wi-Fi, Bluetooth) goes to
   the UI worker task as a job.
+- Several task stacks live in PSRAM: Halo's frame and touch tasks (patch 0008) and `hid_type`, `button`, `orient`,
+  `diag`, `beeper` (`main/psram_task.h`). Such a task must never start a flash operation, NVS reads included (the
+  cache goes off, PSRAM with it, and spi_flash asserts): so no NVS in `update()`, `draw()` or a tap handler. `app_sm`,
+  the `ui` worker, the NimBLE host, `net_stt`, `httpd` and `audio_cap` stay internal.
 - `main/ui/ui.cpp` is one translation unit that `#include`s the screen headers (`ui_record.h`, `ui_settings.h`, …).
   It is compiled at `-O2` because the wave rasterizer misses the frame budget at `-Og`.
 - `main/linker.lf` places the zero-initialised statics of the screens and a few other files in PSRAM (its header says

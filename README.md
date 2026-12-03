@@ -389,6 +389,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window
   beeper.c         press/release tones; the board has no haptics
   diagnostics.c    heartbeat: names whichever task has wedged
+  psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)
 
