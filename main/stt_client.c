@@ -14,6 +14,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -103,9 +104,43 @@ static esp_err_t accept_any_certificate(void *conf)
     return ESP_OK;
 }
 
-/* The end of a request: everything it holds is let go. */
+/* Wi-Fi power save is off while a request runs. ESP-IDF's default,
+ * WIFI_PS_MIN_MODEM, lets the radio sleep 50 ms after the last frame until
+ * the next beacon, and the access point holds what arrives meanwhile. The
+ * answer comes a second or so after the body, so it waited for a beacon:
+ * 70 to 110 ms on average, measured against a server that always takes the
+ * same time. With Bluetooth on, the driver accepts WIFI_PS_NONE and keeps to
+ * Wi-Fi's coexistence time slices ("Wi-Fi station would only keep waked when
+ * available", it logs). The mode it had is put back when the request ends,
+ * so the radio sleeps between dictations as before: -1 when there is none
+ * to put back. */
+static int8_t s_ps_restore = -1;
+
+static void radio_stay_awake(void)
+{
+    wifi_ps_type_t ps;
+    if (esp_wifi_get_ps(&ps) != ESP_OK || ps == WIFI_PS_NONE) {
+        return;
+    }
+    const esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi power save stays on: %s", esp_err_to_name(err));
+        return;
+    }
+    s_ps_restore = (int8_t)ps;
+}
+
+/* The end of a request: everything it holds is let go, and the radio may
+ * sleep again. */
 static void finish(void)
 {
+    if (s_ps_restore >= 0) {
+        const esp_err_t err = esp_wifi_set_ps((wifi_ps_type_t)s_ps_restore);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Wi-Fi power save not restored: %s", esp_err_to_name(err));
+        }
+        s_ps_restore = -1;
+    }
     s_busy = false;
     vTaskDelete(NULL);
 }
@@ -158,6 +193,7 @@ static void stt_task(void *arg)
 {
     (void)arg;
     const int64_t t_start = esp_timer_get_time(); /* for the timing line */
+    radio_stay_awake();
     s_transcript[0] = '\0';
     s_error[0]      = '\0';
 
