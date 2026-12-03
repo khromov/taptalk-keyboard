@@ -30,6 +30,17 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # internal RAM is the pool this board runs out of first.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
+# TCP send buffer: how much of a clip's upload lwIP holds unacknowledged.
+# IDF's default, 5760 (4 x MSS), held the upload to about 155 KB/s: the
+# request may write again only once half the buffer is free, so about 4 KB
+# went out per round trip, and over this board's Wi-Fi a round trip to the
+# endpoint takes 25 ms and often 60 (a laptop on the same network: 4 ms).
+# 32 KB, as in Espressif's ESP32-S3 + PSRAM throughput profiles, sends about
+# 280 KB/s: a 30 s clip's transcript comes 2.8 s sooner. lwIP allocates the
+# queued segments from PSRAM (the option above); the internal heap's low
+# point does not move.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
 # Halo (the display engine, components/halo) is written against a 1 ms tick:
