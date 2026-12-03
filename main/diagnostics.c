@@ -21,7 +21,7 @@ void diag_beat_audio(void) { s_audio++; }
 void diag_beat_sm(void) { s_sm++; }
 
 /* The UI beats once a frame (60 a second, 15 in Always On) and the audio task
- * every 20 ms, so over a 5 s window they should tick ~300 (~75) and ~250
+ * every 5 ms, so over a 5 s window they should tick ~300 (~75) and ~1000
  * times. Zero means wedged, and wedged is the failure that hides behind a
  * healthy-looking log. */
 static void report_task(void *arg)

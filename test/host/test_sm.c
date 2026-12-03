@@ -173,6 +173,52 @@ TEST_MAIN("sm", {
     CHECK_EQ_INT(o.next, ST_IDLE_READY);
     CHECK(o.actions & ACT_CLIP_DISCARD);
 
+    /* --- a BOOT tap that started a recording drops it quietly; Send follows --- */
+    g = all_ready();
+    g.has_pending = true;
+    o = sm_step(ST_RECORDING, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK(o.actions & ACT_REC_STOP);
+    CHECK(o.actions & ACT_CLIP_DISCARD);
+    CHECK(!(o.actions & ACT_UPLOAD_START));
+    CHECK(!(o.actions & ACT_HINT_QUIET)); /* a tap is not a failed dictation */
+    o = sm_step(ST_IDLE_READY, EV_SEND, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK(o.actions & ACT_SEND_KEY);
+    /* The press was refused (not ready), so there is no recording to cancel. */
+    o = sm_step(ST_IDLE_READY, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    /* Too late: the clip already hit the cap and is uploading. Leave it be. */
+    o = sm_step(ST_UPLOADING, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.next, ST_UPLOADING);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+
+    /* --- a BOOT press that may be a tap for Send records if it can, and is silent if it cannot --- */
+    g = all_ready();
+    g.has_pending = true;
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS_QUIET, &g);
+    CHECK_EQ_INT(o.next, ST_RECORDING);
+    CHECK(o.actions & ACT_REC_START);
+    /* Wi-Fi went while the last dictation was typing: no recording, and no hint, since the tap's Send still works. */
+    g.wifi_up = false;
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS_QUIET, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    o = sm_step(ST_IDLE_READY, EV_REC_CANCEL, &g);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    o = sm_step(ST_IDLE_READY, EV_SEND, &g);
+    CHECK_EQ_INT(o.next, ST_SENDING);
+    CHECK(o.actions & ACT_SEND_KEY);
+    /* Held past a tap, BOOT posts the plain press: now the hint is wanted. */
+    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS, &g);
+    CHECK(o.actions & ACT_HINT_NOT_READY);
+    /* Anywhere but idle it does nothing. */
+    g = all_ready();
+    o = sm_step(ST_UPLOADING, EV_BTN_PRESS_QUIET, &g);
+    CHECK_EQ_INT(o.next, ST_UPLOADING);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+
     /* --- max duration uploads immediately and swallows the late release --- */
     g = all_ready();
     o = sm_step(ST_RECORDING, EV_REC_MAX, &g);

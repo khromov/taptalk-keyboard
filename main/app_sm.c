@@ -270,6 +270,7 @@ static void run_actions(uint32_t actions)
         audio_record_end();
     }
     if (actions & ACT_UPLOAD_START) {
+        audio_clip_level(); /* only what is uploaded is worth levelling */
         size_t total = 0;
         const uint8_t *wav = audio_clip_wav(&total);
         ui_set_status("Transcribing...");

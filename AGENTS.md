@@ -94,7 +94,8 @@ root. A patch that stops applying fails the build and names itself.
 
 1. `audio_capture.c` records 16 kHz mono into one static PSRAM clip.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
-   It asks for `response_format=text`, so the response body is the transcript, with no JSON to parse.
+   It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
+   `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
 3. `hid_kbd_type()` runs `core/textnorm.c`, then `core/keymap*.c` (codepoint to HID step sequence; dead keys take
    two steps), then `core/typeplan.c` (press/release framing).
 4. It types over USB or BLE (`hid_kbd_link()`).

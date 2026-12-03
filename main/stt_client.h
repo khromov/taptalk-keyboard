@@ -5,8 +5,9 @@
  * Content-Length come from core/multipart.c, so the ~1 MB of audio streams
  * straight out of PSRAM and is never copied.
  *
- * response_format=text means the reply is the transcript itself. No JSON
- * parser on the device. */
+ * response_format=json, the one format every OpenAI transcription model
+ * accepts; core/sttresp.c takes the "text" member out of the answer, and a
+ * server that answers with the plain transcript anyway is taken as is. */
 #pragma once
 
 #include <stddef.h>

@@ -28,12 +28,42 @@
  * returns empty text from the backend rather than being dropped locally. */
 #define AUDIO_MIN_CLIP_MS   300
 
+/* The ES8311's ADC scale (REG16), in dB, 0..42 in steps of 6. Until 2026-12
+ * every recording was made at 0: the code asked for 42, but opening the
+ * speaker's codec handle reset the register straight after (see
+ * audio_capture_apply_gain()). At 0, speech sat around -57 dBFS and soft
+ * speech needed more than the level stage's +40 dB. 12 dB, compared by ear
+ * and measured with scripts/audio-tap (DSP_REPORT.md): the noise floor rises
+ * the same 12 dB, so the signal-to-noise ratio is unchanged, the level stage
+ * adds 12 dB less, and loud close speech still peaks well below full scale.
+ * 42 would clip it. Compare another value with scripts/audio-tap/build.sh
+ * --gain. */
+#define AUDIO_MIC_GAIN_DB 12
+
 /* Allocates the PSRAM clip, brings up I2S at 16 kHz, opens the codec, and
  * spawns the capture task. Must run after pmic_init(). */
 esp_err_t audio_capture_start(void);
 
+/* Sets the microphone gain to AUDIO_MIC_GAIN_DB and logs the register it
+ * landed in. audio_capture_start() does it, and app_main() does it again
+ * after beeper_init(): the speaker's esp_codec_dev handle is an input too
+ * (board.c), so opening it applies that handle's own microphone gain, 0 dB, to
+ * the same chip. Whatever the microphone set before is gone after that. */
+esp_err_t audio_capture_apply_gain(void);
+
 void audio_record_begin(void); /* reset cursor, start appending */
 void audio_record_end(void);   /* stop appending, backfill the WAV header */
+
+/* Keep nothing the microphone takes from at_us on, though the recording goes
+ * on until audio_record_end(). For the BOOT button, whose contacts click as
+ * they part, before the debounce has seen the release. Safe from any task. */
+void audio_record_cut(int64_t at_us);
+
+/* Levels the finished clip for the transcriber (CONFIG_VOCAKEY_AUDIO_LEVEL,
+ * core/cleanup.h), in place. Only for a clip that is about to be uploaded:
+ * it costs about 5 ms per second of audio, which a clip that is dropped (a
+ * tap, Wi-Fi lost mid-dictation) should not pay. After audio_record_end(). */
+void audio_clip_level(void);
 
 /* True once a completed clip is long enough and loud enough to be worth
  * uploading. Feeds the sm_guards_t.clip_usable guard. */

@@ -1,6 +1,7 @@
 #include "hw_button.h"
 
 #include "app_sm.h"
+#include "audio_capture.h"
 #include "beeper.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
@@ -16,20 +17,29 @@ static const char *TAG = "button";
 #define BOOT_GPIO GPIO_NUM_0
 
 /* Polled rather than interrupt-driven: a contact that bounces needs a debounce
- * timer either way, and 10 ms of latency on a hold-to-talk button is nothing.
- * A level must hold for DEBOUNCE_SAMPLES polls before it counts. */
-#define POLL_MS          10
-#define DEBOUNCE_SAMPLES 3
+ * timer either way. A new level must hold for a few polls in a row before it
+ * counts. Few for a press, whose tone the user is waiting for (5-10 ms after
+ * the contact closes); more for a release, where a contact that bounces open
+ * for a moment must not end the dictation. */
+#define POLL_MS         5
+#define PRESS_SAMPLES   2
+#define RELEASE_SAMPLES 4
 
 /* PWR presses come from the display engine, which reads the AXP2101 every
  * 100 ms, so asking more often than this gains nothing. */
-#define PWR_EVERY        3 /* polls of BOOT per look at PWR: 30 ms */
+#define PWR_EVERY        6 /* polls of BOOT per look at PWR: 30 ms */
 
 /* With a dictation typed and waiting, BOOT does two things: a tap sends it,
  * a hold dictates another phrase after it. A press is a tap if it is over
- * within this long; held longer, the recording starts at that moment, and its
- * tone is what tells the user to start speaking. */
+ * within this long. Either way the recording starts at the press, with its
+ * tone, so a hold never waits; a tap drops it again and sends. */
 #define TAP_MS           350
+
+/* The contacts click as they part, before the debounce sees the release.
+ * Measured in 6 clips: a 4-6 ms click at about -30 dBFS, 14-42 ms before the
+ * release counted, which levelling then raised into an audible pop. Nothing
+ * from this long before the release is kept. */
+#define RELEASE_CLICK_US 60000
 
 /* Send and Undo have something to act on: the same test as the screen's own
  * two buttons, so a hardware button never clicks for what the screen shows as
@@ -67,17 +77,19 @@ static void pwr_poll(void)
 
 /* Same order as the touch handlers: the tone is bound to the button, not to
  * what the state machine makes of it, so a refused press still clicks (and
- * then gets the error tone). */
-static void talk_start(void)
+ * then gets the error tone). A press that may yet be a tap for Send posts the
+ * quiet form: Send needs no Wi-Fi, so a tap must not say it is missing. */
+static void talk_start(bool may_send)
 {
     ESP_LOGD(TAG, "BOOT talk");
     beeper_play(BEEP_PRESS);
-    app_sm_post(EV_BTN_PRESS);
+    app_sm_post(may_send ? EV_BTN_PRESS_QUIET : EV_BTN_PRESS);
 }
 
 static void talk_stop(void)
 {
     ESP_LOGD(TAG, "BOOT released");
+    audio_record_cut(esp_timer_get_time() - RELEASE_CLICK_US);
     beeper_play(BEEP_RELEASE);
     app_sm_post(EV_BTN_RELEASE);
 }
@@ -89,7 +101,8 @@ static void button_task(void *arg)
     int agree = 0;
     int pwr_tick = 0;
     bool talking = false;  /* this press is holding a recording open */
-    bool deciding = false; /* this press is a tap or a hold, not known yet */
+    bool may_send = false; /* a tap on this press would be Send */
+    bool held     = false; /* ...and it has been held past one */
     int64_t down_us = 0;
 
     for (;;) {
@@ -98,18 +111,20 @@ static void button_task(void *arg)
             pwr_tick = 0;
             pwr_poll();
         }
-        /* Held past a tap: it is a hold, and the recording starts now. */
-        if (deciding && esp_timer_get_time() - down_us >= TAP_MS * 1000) {
-            deciding = false;
-            talking = true;
-            talk_start();
+        /* Held past a tap: a dictation after all. If the quiet press could
+         * not start one, the plain press now says why. */
+        if (talking && may_send && !held && esp_timer_get_time() - down_us >= TAP_MS * 1000) {
+            held = true;
+            if (app_sm_state() != ST_RECORDING) {
+                app_sm_post(EV_BTN_PRESS);
+            }
         }
         const bool level_pressed = gpio_get_level(BOOT_GPIO) == 0;
         if (level_pressed == pressed) {
             agree = 0;
             continue;
         }
-        if (++agree < DEBOUNCE_SAMPLES) {
+        if (++agree < (level_pressed ? PRESS_SAMPLES : RELEASE_SAMPLES)) {
             continue;
         }
         agree = 0;
@@ -117,21 +132,21 @@ static void button_task(void *arg)
 
         if (pressed) {
             ui_note_hw_button();
-            if (can_act()) {
-                deciding = true;
-                down_us = esp_timer_get_time();
-            } else {
-                talking = true;
-                talk_start();
-            }
-        } else if (deciding) {
-            deciding = false;
-            ESP_LOGI(TAG, "BOOT Send");
-            beeper_play(BEEP_PRESS);
-            app_sm_post(EV_SEND);
+            may_send = can_act();
+            held     = false;
+            down_us  = esp_timer_get_time();
+            talking  = true;
+            talk_start(may_send);
         } else if (talking) {
             talking = false;
-            talk_stop();
+            if (may_send && esp_timer_get_time() - down_us < TAP_MS * 1000) {
+                /* The press's own tone was the click; Send makes no other. */
+                ESP_LOGI(TAG, "BOOT Send");
+                app_sm_post(EV_REC_CANCEL);
+                app_sm_post(EV_SEND);
+            } else {
+                talk_stop();
+            }
         }
     }
 }
