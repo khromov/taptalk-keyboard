@@ -43,6 +43,19 @@ CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
+# Built for size (-Os), not at ESP-IDF's debug default (-Og). That covers the
+# code ESP-IDF builds into IRAM, which on the S3 comes out of the same internal
+# SRAM as the heap: 8.5 KB less IRAM code, 8.9 KB more internal heap, and an
+# image 121 KB smaller. On the board, frames, the TLS connect and the task
+# stacks measured no worse. Files that set their own level keep it: the screens
+# (main/ui/ui.cpp) and the level stage (core/cleanup.c) at -O2, the display
+# engine at -Os with -O3 in its hot files (components/halo), mbedTLS at -O2
+# (below). The cost is in debugging: backtraces show fewer locals, and FreeRTOS
+# no longer wraps task functions (ESP-IDF offers that only at -Og or with a
+# core dump), so one that returned would crash at address 0 instead of
+# aborting with its name. None returns.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
 # Halo (the display engine, components/halo) is written against a 1 ms tick:
 # its frame pacing and DMA timeouts are a few ticks long, and at 100 Hz they
 # would round to nothing. Power management must stay off for the same reason

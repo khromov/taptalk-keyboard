@@ -79,7 +79,8 @@ build if `main/secrets.h` exists, merges the image, and on `main` only deploys `
   cache goes off, PSRAM with it, and spi_flash asserts): so no NVS in `update()`, `draw()` or a tap handler. `app_sm`,
   the `ui` worker, the NimBLE host, `net_stt`, `httpd` and `audio_cap` stay internal.
 - `main/ui/ui.cpp` is one translation unit that `#include`s the screen headers (`ui_record.h`, `ui_settings.h`, …).
-  It is compiled at `-O2` because the wave rasterizer misses the frame budget at `-Og`.
+  It is compiled at `-O2`, whatever the project's level (`-Os`), because the wave rasterizer misses the frame budget
+  at `-Og`.
 - `main/linker.lf` places the zero-initialised statics of the screens and a few other files in PSRAM (its header says
   what may not go there). Internal RAM is the scarce resource on this board (the BLE controller alone takes a lot), so
   report internal-heap impact when adding anything resident.

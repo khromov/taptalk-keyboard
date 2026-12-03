@@ -51,7 +51,9 @@ idf_component_register(
         esp_hid
 )
 
-# The screens draw every frame, and the big button's wave is rasterised per pixel by code in this file: built at the
-# project's debug level (-Og) one frame of it took the whole 16 ms. -O2 for this one file, as the display engine
-# (components/halo) is built optimised whatever the project's level.
+# The screens draw every frame, and the big button's wave is rasterised per pixel by code in this file: built at
+# ESP-IDF's debug level (-Og, once the project's) one frame of it took the whole 16 ms. -O2 for this one file whatever
+# the project's level (-Os, sdkconfig.defaults), as the display engine (components/halo) sets its own. Unlike
+# core/cleanup.c it keeps the two flags ESP-IDF adds with -Os (-freorder-blocks, -mno-target-align): the screens' frame
+# times and Halo's `bench` measured no slower with them.
 set_source_files_properties("ui/ui.cpp" PROPERTIES COMPILE_OPTIONS "-O2")
