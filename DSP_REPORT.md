@@ -18,7 +18,7 @@ board with the listening-test build (`scripts/audio-tap/`):
 | 12 dB codec gain (the middle ground) | Verified: the room's noise floor before clean-up rose 11.6 dB, and the level stage added 12.0 dB less (+27.5 median). Uploads sound the same, but soft speech no longer hits the level stage's +40 dB cap |
 | JSON request (2.4) | Works against the self-hosted endpoint; untried against OpenAI |
 
-Still to come: the on-device cost of the extra processing (time, memory, stacks, CPU), measured against `main`.
+All of it was merged as PR #6. Its cost on the board, measured against the `main` before it, is in section 9.
 
 **Where the facts come from.** Each claim is marked with how it is known:
 
@@ -288,3 +288,77 @@ page against the same sentences dictated on the current build.
 spoken very close, a clap mid-sentence, a 0.5 s "yes", and a hold with nothing said. Compare the variants on the page,
 listening especially for lost first and last words. Then check that `stt_ms` did not rise and that `internal_free`
 moved by less than 1 KB.
+
+---
+
+## 9. On-device cost [measured]
+
+3 December 2026, after PR #6 was merged. Measured against the `main` before it (`9a15e90`), on the same board in
+the same room, with bring-up builds of both, flashed in the order merged code, old `main`, merged code. Running
+the merged code twice, with the old one in between, shows whether anything drifted between runs. Each run:
+
+- **Boot:** time to Ready, and Halo's `sys` for heap and stacks.
+- **Idle:** `sys` again after 30 s, for CPU per task.
+- **Dictation:** one by the owner, the same sentence each time ("The quick brown fox jumps over the lazy dog, and
+  then it naps in the sun."), held on BOOT, to the self-hosted transcription server, timed from the device's log.
+
+### Memory
+
+| | Old `main` | Merged | Change |
+|---|---|---|---|
+| Firmware image | 2,055,892 B | 2,064,700 B | +8.8 KB (51% of the partition still free) |
+| Internal RAM, static (.data + .bss) | 52,363 B | 52,411 B | +48 B |
+| Internal heap free after boot | 83 KB | 82 KB (both runs) | −1 KB |
+| Internal heap, largest block / lowest ever | 31 KB / 51 KB | 31 KB / 51 KB | none |
+| Internal heap, lowest ever after a dictation | 39 KB | 39 KB (both runs) | none |
+| PSRAM free after boot | 4244 KB | 4197 KB | −47 KB (the level stage's work buffer) |
+| PSRAM free after a dictation | 4232 KB | 4173 KB | −59 KB (the transcription buffers grew from 7.5 to 18.8 KB) |
+
+The 5 ms DMA buffers use the same internal RAM as the 15 ms ones did (18 × 5 ms instead of 6 × 15 ms).
+
+### Stack headroom (bytes free at the high-water mark)
+
+| Task | Old `main` | Merged (runs 1 / 3) |
+|---|---|---|
+| `app_sm` (runs the level stage) | 3328 | 3328 / 3328, also after the dictations |
+| `audio_cap` | 3000 | 2936 / 2936 |
+| `beeper` (priority 4 → 7) | 2308 | 2296 / 2296 |
+| `button`, after a dictation | 2364 | 2448 / 2448 |
+| `hid_type`, after a dictation | 2172 | 2160 / 2160 |
+| `halo_frames` | 3996 | 3996 / 3980 |
+
+The level stage's frame (384 bytes of limiter arrays included) sits under `app_sm`'s existing deepest path. That's
+why the task's high-water mark did not move. `net_stt` cannot be measured this way: it is deleted after each upload.
+
+### CPU, 30 s idle at Ready
+
+| | Old `main` | Merged (runs 1 / 3) |
+|---|---|---|
+| `audio_cap` | 0.5–0.6% | 1.1–1.3% / 1.2% |
+| Microphone reads per 5 s | 250 (20 ms) | 1000 (5 ms) |
+| Core 1 load | 8% | 8% / 8% |
+| Core 0 load | 2–5% | 2–5% / 4% |
+| Time to Ready (Wi-Fi) | 10.2 s | 9.7 s / 10.1 s |
+
+The 5 ms reads cost the capture task about 0.7% of a core, which doesn't show in the core load.
+
+### A dictation
+
+| | Old `main` (run 2) | Merged, run 1 | Merged, run 3 |
+|---|---|---|---|
+| Clip | 5.8 s | 5.6 s | 5.3 s |
+| Starts after the press | at the press, less a 50 ms trim (the tone's tail stays in) | 108 ms | 108 ms |
+| Levelling | none | 65 ms, no limiting | 137 ms, limiter on 9,415 samples (at most 1.4 dB) |
+| Release to upload start | 1 ms | 69 ms | 141 ms |
+| Upload start to transcript (server) | 1.63 s | 1.81 s | 1.40 s |
+| **Release to transcript** | **1.63 s** | **1.88 s** | **1.55 s** |
+
+- **The added wait.** The level stage adds 65–140 ms to a 5 s dictation. That's 12–26 ms per second of audio, 2–5×
+  the 5.4 ms per second it takes with the core to itself (section 6's benchmark), because during an upload it shares
+  core 1 with the screen's animation, at the same priority. The transcription server's own time varied by 0.4 s
+  between runs, more than the stage adds.
+- **Possible follow-up.** If the wait matters, running the stage briefly above the screen's priority would bring it
+  close to the benchmark, at the cost of a frame or two of animation at release.
+- **Accuracy can't be judged from three dictations.** Runs 2 and 3 dropped "it"; run 1 kept "it" but heard "A quick"
+  and "taps". A fair comparison would take a fixed set of sentences on each build, scored by word error rate.
+
