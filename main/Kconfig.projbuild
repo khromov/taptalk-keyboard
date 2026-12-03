@@ -60,10 +60,11 @@ menu "VocaKey"
         help
             After the button is let go: a 100 Hz high-pass, then one gain for
             the whole clip that brings the speech to -24 dBFS (at most
-            +40 dB), a peak limiter and 5 ms fades. The microphone records
-            speech around -57 dBFS, low enough to cost transcribers accuracy.
+            +40 dB), a peak limiter, a 50 ms fade in and a 5 ms fade out.
+            Speech arrives around -45 dBFS (at 12 dB of codec gain), varying
+            20 dB with distance, low enough to cost transcribers accuracy.
             No noise suppression or compression: both make transcribers
-            worse. Takes a few tens of milliseconds per 10 s of speech.
+            worse. Takes about 5 ms per second of speech.
             See components/core/include/core/cleanup.h.
 
     config VOCAKEY_HID_DELAY_MS

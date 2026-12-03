@@ -236,22 +236,41 @@ void audio_record_begin(void)
     ESP_LOGI(TAG, "record: begin");
 }
 
-void audio_record_end(void)
+/* The clip's length once a cut is applied. A cut reaches back past what the
+ * capture task has already kept (the BOOT button's click comes before its
+ * release is seen), so what was taken from the cut on comes off the end. The
+ * tail of a clip is one unbroken run of samples: no tone plays while someone
+ * talks. Read on the state machine's task while the capture task may still
+ * be appending: at worst one 5 ms chunk out, which a 300 ms minimum does not
+ * notice. */
+static size_t kept_bytes(void)
 {
-    s_recording = false;
-    /* A cut reaches back past what the capture task has already kept (the
-     * BOOT button's click comes before its release is seen), so what was
-     * taken from the cut on comes off the end now. The tail of a clip is
-     * one unbroken run of samples: no tone plays while someone talks. */
     portENTER_CRITICAL(&s_gate_lock);
     const int64_t close_us = s_close_us;
     portEXIT_CRITICAL(&s_gate_lock);
-    if (s_cursor > 0 && close_us <= s_last_us) {
-        const size_t drop =
-            ((size_t)((s_last_us - close_us) * AUDIO_SAMPLE_RATE / 1000000) + 1) * sizeof(int16_t);
-        s_cursor  = drop < s_cursor ? s_cursor - drop : 0;
-        s_clip_ms = (uint32_t)(s_cursor / (AUDIO_SAMPLE_RATE * sizeof(int16_t) / 1000));
+    const size_t cursor = s_cursor;
+    if (cursor == 0 || close_us > s_last_us) {
+        return cursor;
     }
+    const size_t drop =
+        ((size_t)((s_last_us - close_us) * AUDIO_SAMPLE_RATE / 1000000) + 1) * sizeof(int16_t);
+    return drop < cursor ? cursor - drop : 0;
+}
+
+static uint32_t ms_of(size_t bytes)
+{
+    return (uint32_t)(bytes / (AUDIO_SAMPLE_RATE * sizeof(int16_t) / 1000));
+}
+
+void audio_record_end(void)
+{
+    s_recording = false;
+    s_cursor    = kept_bytes();
+    s_clip_ms   = ms_of(s_cursor);
+    /* Applied: a later kept_bytes() must not take it off a second time. */
+    portENTER_CRITICAL(&s_gate_lock);
+    s_close_us = TONEGATE_NEVER;
+    portEXIT_CRITICAL(&s_gate_lock);
     /* Backfill the header now that the payload length is known. The PCM was
      * written straight into s_clip + 44, so no copy is needed. */
     wav_write_header(s_clip, WAV_HEADER_SIZE, (uint32_t)s_cursor, AUDIO_SAMPLE_RATE, AUDIO_BITS,
@@ -283,7 +302,9 @@ void audio_record_end(void)
 
 bool audio_clip_usable(void)
 {
-    return s_clip_ms >= AUDIO_MIN_CLIP_MS;
+    /* Asked by the state machine for the release itself, before
+     * audio_record_end() has trimmed the clip: judge it as it will be. */
+    return ms_of(kept_bytes()) >= AUDIO_MIN_CLIP_MS;
 }
 
 const char *audio_clip_reject_reason(void) { return s_reject; }

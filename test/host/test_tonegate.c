@@ -135,4 +135,8 @@ TEST_MAIN("tonegate", {
     CHECK(miclock_next(&z, 0xFFFFFFFFu, 0u, 0, true) == 0xFFFFFFFFu);
     CHECK(miclock_next(&z, 0u, 1u, 0, true) == 0u);
     CHECK(miclock_next(&z, 1u, 1u, 0, false) == 0u); /* 1 has not finished */
+    /* Counting past the newest across the wrap: last 0xFFFFFFFF, newest 0xFFFFFFFF, so the count says 0 --
+     * which has not finished. Only a wrap-aware comparison catches it. */
+    miclock_t wr = {.last = 0xFFFFFFFFu, .started = true};
+    CHECK(miclock_next(&wr, 0xFFFFFFFFu, 0u, 0, false) == 0xFFFFFFFFu);
 })

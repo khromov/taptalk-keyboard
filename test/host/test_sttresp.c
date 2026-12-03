@@ -51,10 +51,27 @@ TEST_MAIN("sttresp", {
     CHECK_EQ_INT(text("{\"text\":\"bad \\q escape\"}"), -1);
     CHECK_EQ_INT(text("{\"text\":\"raw\nnewline\"}"), -1);
     CHECK_EQ_INT(text("{\"text\" \"missing colon\"}"), -1);
+    /* Well-formed, but nested deeper than the parser will follow: refused for the depth. */
     char deep[200] = "{\"a\":";
     for (int i = 0; i < 40; i++) strcat(deep, "[");
-    strcat(deep, "]}");
-    CHECK_EQ_INT(text(deep), -1); /* too deep to bother with */
+    for (int i = 0; i < 40; i++) strcat(deep, "]");
+    strcat(deep, ",\"text\":\"x\"}");
+    CHECK_EQ_INT(text(deep), -1);
+    /* Twenty deep is fine. */
+    char ok[200] = "{\"a\":";
+    for (int i = 0; i < 20; i++) strcat(ok, "[");
+    for (int i = 0; i < 20; i++) strcat(ok, "]");
+    strcat(ok, ",\"text\":\"x\"}");
+    CHECK_EQ_INT(text(ok), 1);
+
+    /* A key that only starts with "text" is not "text", even when it does not fit the key buffer. */
+    CHECK_EQ_INT(text("{\"text\xf0\x9f\x98\x80\":\"WRONG\",\"text\":\"right\"}"), 5);
+    CHECK_EQ_STR(out, "right");
+    CHECK_EQ_INT(text("{\"text\\ud83d\\ude00\":\"WRONG\",\"text\":\"right\"}"), 5);
+    CHECK_EQ_STR(out, "right");
+
+    /* A broken UTF-8 sequence cannot swallow the closing quote: a 3-byte lead with no continuation. */
+    CHECK_EQ_INT(text("{\"text\":\"ab\xe2\"}"), 3);
 
     /* --- cut short at a character boundary --- */
     char small[4];

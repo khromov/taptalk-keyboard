@@ -1,8 +1,9 @@
 /* Levelling a dictation before it is uploaded.
  *
- * The microphone records speech about 30 dB below where recorded speech
- * usually sits (median -57 dBFS while talking), at a level that depends on
- * how far away the mouth was. A transcriber copes with quiet audio up to a
+ * The microphone records speech well below where recorded speech usually
+ * sits (around -45 dBFS while talking at 12 dB of codec gain; -57 at the 0 dB
+ * it used to record with), at a level that depends on how far away the mouth
+ * was. A transcriber copes with quiet audio up to a
  * point and then gets worse (DSP_REPORT.md, section 3). So, once per clip,
  * after the button is let go:
  *
@@ -14,8 +15,8 @@
  *   3. one gain for the whole clip that brings that level to a target, so
  *      the signal-to-noise ratio does not change, and nothing at all if no
  *      speech stands out from the floor;
- *   4. a look-ahead peak limiter so the gain never clips, and 5 ms fades at
- *      both ends.
+ *   4. a look-ahead peak limiter so the gain never clips, a 50 ms fade in
+ *      (against the room's echo of the press tone) and a 5 ms fade out.
  *
  * Deliberately not here: noise suppression, compression and AGC. All three
  * make Whisper-class transcribers worse at the signal-to-noise ratios this

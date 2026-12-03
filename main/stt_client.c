@@ -25,9 +25,12 @@ static const char *TAG = "stt";
 
 /* One PSRAM block: at ~4 KB apiece they no longer fit this task's stack, and
  * internal RAM is too tight for buffers that sit idle between requests
- * (sdkconfig.defaults has the history). The body gets twice the transcript's
- * room: JSON adds its own members and escapes. */
-#define RAW_CAP (2 * STT_TRANSCRIPT_CAP)
+ * (sdkconfig.defaults has the history). The body gets four times the
+ * transcript's room. JSON may escape every non-ASCII character as \uXXXX
+ * (Python's json.dumps and Flask do by default): six bytes for a Cyrillic or
+ * Greek letter's two, for a CJK character's three. So a full transcript can
+ * take three times its size, plus the answer's other members. */
+#define RAW_CAP (4 * STT_TRANSCRIPT_CAP)
 static char *s_raw;        /* the response body as received, then its "text" */
 static char *s_transcript; /* that text after textnorm_clean() */
 static char s_error[64];
@@ -170,7 +173,7 @@ static void stt_task(void *arg)
     if (n == RAW_CAP - 1) {
         char probe;
         if (esp_http_client_read(c, &probe, 1) > 0) {
-            ESP_LOGW(TAG, "response exceeds %d bytes; tail dropped", RAW_CAP - 1);
+            ESP_LOGW(TAG, "response exceeds %d bytes: its end is lost", RAW_CAP - 1);
         }
     }
 

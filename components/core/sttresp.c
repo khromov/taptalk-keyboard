@@ -63,16 +63,18 @@ static size_t utf8(uint32_t cp, char *b)
 
 /* The JSON string at c->p (its opening quote), decoded into out (or only
  * skipped, with out NULL). Characters that do not fit in cap - 1 bytes are
- * dropped whole, but the string is still read to its end. Returns the decoded
- * length, or -1 if it is not a valid string. The write position never passes
- * the read position, which is what makes out == body safe. */
-static int string(cursor_t *c, char *out, size_t cap)
+ * dropped whole, but the string is still read to its end. Returns the length
+ * written, or -1 if it is not a valid string; *whole (if not NULL) gets the
+ * length it would have had with room enough, so a caller can tell a key cut
+ * down to "text" from "text" itself. The write position never passes the read
+ * position, which is what makes out == body safe. */
+static int string(cursor_t *c, char *out, size_t cap, size_t *whole)
 {
     if (c->p >= c->end || *c->p != '"') {
         return -1;
     }
     c->p++;
-    size_t n  = 0;
+    size_t n  = 0, all = 0;
     bool full = false;
     while (c->p < c->end) {
         const unsigned char ch = (unsigned char)*c->p++;
@@ -81,6 +83,9 @@ static int string(cursor_t *c, char *out, size_t cap)
         if (ch == '"') {
             if (out != NULL) {
                 out[n] = '\0';
+            }
+            if (whole != NULL) {
+                *whole = all;
             }
             return (int)n;
         }
@@ -134,6 +139,7 @@ static int string(cursor_t *c, char *out, size_t cap)
                 b[len++] = *c->p++;
             }
         }
+        all += len;
         if (out != NULL && !full) {
             if (n + len < cap) {
                 memcpy(out + n, b, len);
@@ -162,7 +168,7 @@ static bool skip_value(cursor_t *c, int depth)
     }
     const char open = *c->p;
     if (open == '"') {
-        return string(c, NULL, 0) >= 0;
+        return string(c, NULL, 0, NULL) >= 0;
     }
     if (open == '{' || open == '[') {
         if (depth >= MAX_DEPTH) {
@@ -178,7 +184,7 @@ static bool skip_value(cursor_t *c, int depth)
         for (;;) {
             if (open == '{') {
                 spaces(c);
-                if (string(c, NULL, 0) < 0) {
+                if (string(c, NULL, 0, NULL) < 0) {
                     return false;
                 }
                 spaces(c);
@@ -238,15 +244,16 @@ int sttresp_text(const char *body, size_t len, char *out, size_t cap)
     }
     for (;;) {
         char key[8];
+        size_t whole = 0;
         spaces(&c);
-        const int klen = string(&c, key, sizeof(key));
+        const int klen = string(&c, key, sizeof(key), &whole);
         spaces(&c);
         if (klen < 0 || c.p >= c.end || *c.p++ != ':') {
             break;
         }
         spaces(&c);
-        if (klen == 4 && memcmp(key, "text", 4) == 0 && c.p < c.end && *c.p == '"') {
-            const int n = string(&c, out, cap);
+        if (klen == 4 && whole == 4 && memcmp(key, "text", 4) == 0 && c.p < c.end && *c.p == '"') {
+            const int n = string(&c, out, cap, NULL);
             if (n >= 0) {
                 return n;
             }

@@ -120,7 +120,41 @@ TEST_MAIN("cleanup", {
     /* Within the look-ahead of the end, and the fade: +26 dB and the fade make ~580, the fade alone ~30. */
     CHECK(abs(pcm[n - 30]) > 200);
 
-    /* --- 5 ms fades at both ends --- */
+    /* --- the limiter looks ahead and lets go slowly --- */
+    /* Speech-like at -50 dBFS (so +26 dB, about x20), with a spike at k. k-16 and k+160 are sine peaks. */
+    {
+        const size_t k = 8004 + 16;
+        n = speechlike(2.0f, 3.0f, -50.0f);
+        int16_t before[3];
+        before[0] = pcm[k - 16], before[1] = pcm[k + 160], before[2] = pcm[k + 4000];
+        for (size_t i = k; i < k + 4; i++) pcm[i] = 20000;
+        CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+        const float g = powf(10.0f, r.gain_db / 20.0f);
+        /* 1 ms before the spike the gain is already down: without a look-ahead it would still be g. */
+        CHECK(fabsf((float)pcm[k - 16]) < 0.5f * g * fabsf((float)before[0]));
+        /* 10 ms after, it is still coming back: an instant release would be at g again. */
+        CHECK(fabsf((float)pcm[k + 160]) < 0.5f * g * fabsf((float)before[1]));
+        /* 250 ms after, it is back. */
+        CHECK(fabsf((float)pcm[k + 4000]) > 0.9f * g * fabsf((float)before[2]));
+        CHECK(r.max_reduction_db > 20.0f); /* 20000 x 20 brought down to -1 dBFS */
+    }
+
+    /* --- a floor with a little more in places is not speech: the top must stand 10 dB clear --- */
+    /* Hiss at 30 LSB, and the bursts lifting their frames by ~9 dB: active by the noise + 8 threshold, but not
+     * speech. */
+    n = speechlike(2.0f, 30.0f, 20.0f * log10f(30.0f * sqrtf(powf(10.0f, 0.9f) - 1.0f) / 32768.0f));
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(!r.speech);
+    CHECK_EQ_INT((int)r.gain_db, 0);
+
+    /* --- the fade in is long: the first 10 ms are 20 dB down, the end only 5 ms --- */
+    n = speechlike(2.0f, 3.0f, -50.0f);
+    for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 300 : -300);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(rms_dbfs(0, 160) < rms_dbfs(1600, 3200) - 20.0f);
+    CHECK(rms_dbfs(n - 240, n - 80) > rms_dbfs(1600, 3200) - 1.0f); /* the 5 ms fade out leaves this alone */
+
+    /* --- the fades start and end at zero --- */
     n = speechlike(2.0f, 3.0f, -50.0f);
     for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 300 : -300);
     CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));

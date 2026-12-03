@@ -17,7 +17,14 @@ const cleanup_params_t CLEANUP_DEFAULTS = {
 #define GUARD_FRAMES 5
 #define LOOKAHEAD_MS 2
 #define RELEASE_MS   60
-#define FADE_MS      5
+/* In over 50 ms, out over 5. The room keeps sending the press tone back for
+ * a while after the recorder starts, about 50 dB down but -45 dBFS once
+ * levelled, and how long depends on the room: a reviewer measured 1320 Hz
+ * still 10 dB up in the first 20 ms of silent clips. A 50 ms raised cosine
+ * takes 23 dB off the first 10 ms and 12 dB at 20 ms, long before anyone's
+ * first word. The end only needs to not click. */
+#define FADE_IN_MS   50
+#define FADE_OUT_MS  5
 #define RING         64 /* a power of two above the look-ahead in samples: 32 at 16 kHz; on the caller's stack */
 
 typedef struct {
@@ -239,13 +246,15 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
     }
     r->limited = limited;
 
-    /* 5 ms raised-cosine fades at both ends: a clip cut out of a recording
-     * starts and stops mid-waveform, and a step is a click. */
-    const size_t fade = (size_t)rate * FADE_MS / 1000 < n / 2 ? (size_t)rate * FADE_MS / 1000 : n / 2;
-    for (size_t i = 0; i < fade; i++) {
-        const float w    = 0.5f * (1.0f - cosf(PI_F * (float)i / (float)fade));
-        pcm[i]           = to_pcm((float)pcm[i] * w);
-        pcm[n - 1 - i]   = to_pcm((float)pcm[n - 1 - i] * w);
+    /* Raised-cosine fades: a clip cut out of a recording starts and stops
+     * mid-waveform, and a step is a click. Each at most half the clip. */
+    const size_t in  = (size_t)rate * FADE_IN_MS / 1000 < n / 2 ? (size_t)rate * FADE_IN_MS / 1000 : n / 2;
+    const size_t out = (size_t)rate * FADE_OUT_MS / 1000 < n / 2 ? (size_t)rate * FADE_OUT_MS / 1000 : n / 2;
+    for (size_t i = 0; i < in; i++) {
+        pcm[i] = to_pcm((float)pcm[i] * 0.5f * (1.0f - cosf(PI_F * (float)i / (float)in)));
+    }
+    for (size_t i = 0; i < out; i++) {
+        pcm[n - 1 - i] = to_pcm((float)pcm[n - 1 - i] * 0.5f * (1.0f - cosf(PI_F * (float)i / (float)out)));
     }
     r->max_reduction_db = -20.0f * log10f(lowest);
     return true;

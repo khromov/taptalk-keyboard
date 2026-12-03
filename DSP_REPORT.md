@@ -11,7 +11,7 @@ board with the listening-test build (`scripts/audio-tap/`):
 
 | What | Result on the board |
 |---|---|
-| Press tone (2.2) | Gone from the clips. Measured: heard 9–13 ms to 43–47 ms after it is asked for; muting runs to 54 ms |
+| Press tone (2.2) | Gone from the clips. Measured: heard 9–13 ms to 43–47 ms after it is asked for, but the room echoes it back about 50 dB down for 100–200 ms. Muting now runs to about 110 ms (the board logs 108), and the levelled clip fades in over 50 ms |
 | Mic gain (2.1) | Verified on the chip: REG16 = 0x07 after the microphone opens, 0x00 after the speaker does. Pinned and read back at boot |
 | Release click (2.3) | A 4–6 ms click at about −30 dBFS, 14–42 ms before the release registers. The first cut (40 ms) did not work, because the samples were already kept; now trimmed back to 60 ms before the release |
 | Level stage (section 6, without the trim) | +39.5 dB median at 0 dB codec gain; speech uploads at about −22 dBFS. "Sounds much better" |
