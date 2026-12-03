@@ -187,9 +187,12 @@ SRAM. What keeps it in hand:
 
 - **Statics in PSRAM.** `CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` lets
   zero-initialised statics live in PSRAM, which moves the `.bss` of lwIP and
-  the Wi-Fi libraries there by itself; `main/linker.lf` sends the screens' own
-  state (about 20 KB of drawing items) after them. The Settings lists' items,
-  some 15 KB each, are allocated in PSRAM too.
+  the Wi-Fi libraries there by itself; `main/linker.lf` sends those of the
+  screens, the beeper's tones, the settings page, the settings store and the
+  state machine after them (about 28 KB; the file says why each is safe there).
+  Only `.bss` moves, so the screens declare their drawing items as `Item`, whose
+  constructor keeps them out of `.data` (`main/ui/ui.cpp`). The Settings lists'
+  items, some 15 KB each, are allocated in PSRAM too.
 - **Wi-Fi and lwIP buffers in PSRAM** (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`).
 - **A lean display engine.** Halo draws on one core, with two 11.8 KB DMA band
   buffers rather than three: one being drawn while the other goes out. A second
@@ -199,7 +202,14 @@ SRAM. What keeps it in hand:
 - **Code out of IRAM:** the BLE controller (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`)
   and Wi-Fi's fast paths (`CONFIG_ESP_WIFI_IRAM_OPT=n`,
   `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`). A keyboard sends a few reports a second,
-  and the only bulk transfer is one clip upload per dictation.
+  and the only bulk transfer is one clip upload per dictation. Also Halo's
+  drawing primitives the screens never or seldom draw (ring, rectangle, arc,
+  mask, image: `components/halo/patches/0007`), the SPI master driver's
+  interrupt path (Halo uses the driver only at start-up, then drives SPI2
+  itself), and the octal flash chip's driver (the flash is quad).
+- **Nothing idle that nobody uses:** the FreeRTOS timer task is off (everything
+  uses `esp_timer`), and the USB console's CDC endpoint and receive buffers are
+  64 bytes, one full-speed packet.
 - **NimBLE and mbedTLS allocate from PSRAM**, and TLS frees its handshake
   buffers between requests.
 

@@ -76,8 +76,9 @@ build if `main/secrets.h` exists, merges the image, and on `main` only deploys `
   the UI worker task as a job.
 - `main/ui/ui.cpp` is one translation unit that `#include`s the screen headers (`ui_record.h`, `ui_settings.h`, …).
   It is compiled at `-O2` because the wave rasterizer misses the frame budget at `-Og`.
-- `main/linker.lf` places the screens' statics in PSRAM. Internal RAM is the scarce resource on this board (the
-  BLE controller alone takes a lot), so report internal-heap impact when adding anything resident.
+- `main/linker.lf` places the zero-initialised statics of the screens and a few other files in PSRAM (its header says
+  what may not go there). Internal RAM is the scarce resource on this board (the BLE controller alone takes a lot), so
+  report internal-heap impact when adding anything resident.
 
 ### Halo is never edited in place
 

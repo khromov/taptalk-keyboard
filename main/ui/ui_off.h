@@ -31,7 +31,7 @@ static volatile uint32_t off_hold;  // halo_ms() | 1 when PWR's long press was h
 static HaloSpring off_show;         // 0 — not there, 1 — up
 static float off_frac;              // the ring as drawn, 0..1
 static bool off_up;                 // the layer is what this frame shows
-static HaloItem off_title, off_ring, off_icon, off_note;
+static Item off_title, off_ring, off_icon, off_note;
 static float off_mid;               // the power symbol's middle (halo_text_mid)
 
 // What the button task heard from Halo since it last asked (any task)

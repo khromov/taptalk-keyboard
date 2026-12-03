@@ -207,6 +207,15 @@ static HaloView shifted(const HaloView &v) {
   return s;
 }
 
+// A screen's single drawing items are declared as Item, not HaloItem. HaloItem's members have default initialisers
+// (scale 1, alpha 1, ...), so a plain static one is constant-initialised: it lands in .data, which stays in internal
+// RAM (linker.lf moves only .bss to PSRAM). A constructor that is not constexpr makes the initialisation dynamic: the
+// object lands in .bss, in PSRAM, and the same defaults are written into it before app_main, as they already are for
+// the items inside this file's Buttons, Sliders and Options
+struct Item : HaloItem {
+  Item() {}
+};
+
 #include "ui_widgets.h"
 
 #include "ui_shape.h"

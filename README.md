@@ -377,7 +377,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
                    ui_widgets.h, ui_debug.h (bring-up builds only)
   ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
                    generated from it by tools/ui_assets.sh
-  linker.lf        puts the screens' statics in PSRAM
+  linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings in NVS, plaintext (see docs/security.md)
