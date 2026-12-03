@@ -18,7 +18,7 @@ const cleanup_params_t CLEANUP_DEFAULTS = {
 #define LOOKAHEAD_MS 2
 #define RELEASE_MS   60
 #define FADE_MS      5
-#define RING         128 /* > the look-ahead in samples at any rate up to 48 kHz, a power of two */
+#define RING         64 /* a power of two above the look-ahead in samples: 32 at 16 kHz; on the caller's stack */
 
 typedef struct {
     float b0, b1, b2, a1, a2; /* normalised: a0 == 1 */
@@ -71,10 +71,16 @@ static float percentile(const float *sorted, size_t n, float p)
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (k - (float)lo);
 }
 
-static int16_t to_pcm(float v)
+/* Rounded to the nearest, without roundf(): a library call on every sample. */
+static inline int16_t to_pcm(float v)
 {
-    v = roundf(v);
-    return v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (int16_t)v;
+    if (v >= 32767.0f) {
+        return 32767;
+    }
+    if (v <= -32768.0f) {
+        return -32768;
+    }
+    return (int16_t)(v < 0.0f ? v - 0.5f : v + 0.5f);
 }
 
 size_t cleanup_frames(size_t n, uint32_t rate)
@@ -83,25 +89,42 @@ size_t cleanup_frames(size_t n, uint32_t rate)
     return frame ? n / frame : 0;
 }
 
-/* Steps 1 and 2: the speech level of the high-passed clip, from its frames.
- * The filtered samples are not kept: pass 2 filters again, so they are
- * rounded to 16 bits only once, after the gain. */
-static void measure(const int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p,
-                    float *scratch, cleanup_report_t *r)
+/* Steps 1 and 2: high-pass the clip in place, and measure its speech level
+ * from the frames. Rounding the filtered samples back to 16 bits costs
+ * nothing audible: at the gain the board records with, the room's noise is
+ * several LSB, and the rounding is a third of one.
+ *
+ * The loops over samples call nothing. A call in them (cosf, fminf, a float
+ * division, which the S3 does in software) makes the compiler save and
+ * restore every float register it holds around it, and it put that on every
+ * sample: the first version spent 4/5 of its time doing so. */
+static void measure(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *p, float *scratch,
+                    cleanup_report_t *r, float *largest)
 {
     const size_t frame  = (size_t)rate * CLEANUP_FRAME_MS / 1000;
     const size_t frames = cleanup_frames(n, rate);
     float *energy = scratch, *sorted = scratch + frames;
+    const float per_frame = 1.0f / (float)(frame ? frame : 1);
 
     biquad_t q = highpass(p->highpass_hz, rate);
+    size_t i   = 0;
+    float most = 0.0f;
     for (size_t f = 0; f < frames; f++) {
         float sum = 0.0f;
-        for (size_t i = f * frame; i < (f + 1) * frame; i++) {
+        for (const size_t end = i + frame; i < end; i++) {
             const float y = step(&q, (float)pcm[i]);
+            pcm[i]        = to_pcm(y);
             sum += y * y;
+            most = fabsf(y) > most ? fabsf(y) : most;
         }
-        energy[f] = sum / (float)frame;
+        energy[f] = sum * per_frame;
     }
+    for (; i < n; i++) { /* the part of a frame at the end */
+        const float y = step(&q, (float)pcm[i]);
+        pcm[i]        = to_pcm(y);
+        most          = fabsf(y) > most ? fabsf(y) : most;
+    }
+    *largest = most + 1.0f; /* after rounding */
 
     /* Leave the edges out once the clip is long enough to spare them. */
     const size_t guard = frames >= 4 * GUARD_FRAMES + 10 ? GUARD_FRAMES : 0;
@@ -149,59 +172,80 @@ bool cleanup_run(int16_t *pcm, size_t n, uint32_t rate, const cleanup_params_t *
         return false;
     }
     *r = (cleanup_report_t){0};
-    measure(pcm, n, rate, p, scratch, r);
+    float largest;
+    measure(pcm, n, rate, p, scratch, r, &largest);
 
     if (r->speech) {
         r->gain_db = fminf(fmaxf(p->target_dbfs - r->speech_dbfs, 0.0f), p->max_gain_db);
     }
 
-    /* Pass 2: filter again, apply the gain, and limit with a look-ahead: a
-     * sample's gain already falls for a peak up to LOOKAHEAD_MS later, so the
-     * peak itself never goes over. The largest value in the look-ahead window
-     * is kept in a monotonic queue: indices whose values decrease. Reads run
-     * `lookahead` samples ahead of the writes, so it works in place. */
-    biquad_t q          = highpass(p->highpass_hz, rate);
+    /* Pass 2: the gain, and a limiter with a look-ahead: a sample's gain
+     * already falls for a peak up to LOOKAHEAD_MS later, so the peak itself
+     * never goes over. The gain is the same for every sample, so the peaks
+     * can be found before it, in the 16-bit samples: the largest magnitude in
+     * the look-ahead window is kept in a monotonic queue, indices whose
+     * magnitudes decrease. Reads run `lookahead` samples ahead of the
+     * writes, so it works in place. */
     const float gain    = powf(10.0f, r->gain_db / 20.0f);
     const float ceiling = FULL_SCALE * powf(10.0f, p->ceiling_dbfs / 20.0f);
     const float release = expf(-1.0f / ((float)rate * RELEASE_MS / 1000.0f));
-    const size_t fade   = (size_t)rate * FADE_MS / 1000 < n / 2 ? (size_t)rate * FADE_MS / 1000 : n / 2;
+    /* Over the ceiling once multiplied by the gain. ceiling / (peak * gain)
+     * is then (limit / peak) and done as an integer division, in Q16: the S3
+     * divides integers in hardware and floats in a library call. */
+    const float limit_f = ceiling / gain;
+    const int32_t limit = limit_f >= 32768.0f ? 32768 : (int32_t)limit_f;
+    const uint32_t limit_q16 = (uint32_t)limit << 16;
 
-    float value[RING];
-    size_t queue[RING];
-    size_t head = 0, tail = 0, next = 0;
+    uint16_t magnitude[RING]; /* |sample|, 0..32768 */
+    uint32_t queue[RING];
+    uint32_t head = 0, tail = 0;
+    size_t next   = 0;
     float current = 1.0f, lowest = 1.0f;
+    uint32_t limited = 0;
 
-    for (size_t i = 0; i < n; i++) {
+    /* Nearly always, nothing would reach the ceiling: then the gain is a
+     * plain multiply (or nothing at all), and the limiter's ~100
+     * instructions a sample are only spent on a clip that needs them. */
+    const bool needs_limiter = largest * gain > ceiling;
+    if (!needs_limiter && gain != 1.0f) {
+        for (size_t i = 0; i < n; i++) {
+            pcm[i] = to_pcm((float)pcm[i] * gain);
+        }
+    }
+    for (size_t i = 0; needs_limiter && i < n; i++) {
         for (; next < n && next <= i + lookahead; next++) {
-            const float v = gain * step(&q, (float)pcm[next]);
-            value[next % RING] = v;
-            while (tail > head && fabsf(value[queue[(tail - 1) % RING] % RING]) <= fabsf(v)) {
+            const uint16_t m = (uint16_t)(pcm[next] < 0 ? -(int32_t)pcm[next] : pcm[next]);
+            magnitude[next % RING] = m;
+            while (tail != head && magnitude[queue[(tail - 1) % RING] % RING] <= m) {
                 tail--;
             }
-            queue[tail++ % RING] = next;
+            queue[tail++ % RING] = (uint32_t)next;
         }
         while (queue[head % RING] < i) {
             head++;
         }
 
-        const float peak = fabsf(value[queue[head % RING] % RING]);
-        const float want = peak > ceiling ? ceiling / peak : 1.0f;
-        current          = want < current ? want : 1.0f - (1.0f - current) * release;
+        const int32_t peak = magnitude[queue[head % RING] % RING];
+        const float want   = peak > limit ? (float)(limit_q16 / (uint32_t)peak) * (1.0f / 65536.0f) : 1.0f;
+        current            = want < current ? want : 1.0f - (1.0f - current) * release;
         if (current > want) {
             current = want;
         }
         if (current < 0.999f) {
-            r->limited++;
-            lowest = fminf(lowest, current);
+            limited++;
+            lowest = current < lowest ? current : lowest;
         }
+        pcm[i] = to_pcm((float)pcm[i] * gain * current);
+    }
+    r->limited = limited;
 
-        float out = value[i % RING] * current;
-        if (i < fade) {
-            out *= 0.5f * (1.0f - cosf(PI_F * (float)i / (float)fade));
-        } else if (i >= n - fade) {
-            out *= 0.5f * (1.0f - cosf(PI_F * (float)(n - 1 - i) / (float)fade));
-        }
-        pcm[i] = to_pcm(out);
+    /* 5 ms raised-cosine fades at both ends: a clip cut out of a recording
+     * starts and stops mid-waveform, and a step is a click. */
+    const size_t fade = (size_t)rate * FADE_MS / 1000 < n / 2 ? (size_t)rate * FADE_MS / 1000 : n / 2;
+    for (size_t i = 0; i < fade; i++) {
+        const float w    = 0.5f * (1.0f - cosf(PI_F * (float)i / (float)fade));
+        pcm[i]           = to_pcm((float)pcm[i] * w);
+        pcm[n - 1 - i]   = to_pcm((float)pcm[n - 1 - i] * w);
     }
     r->max_reduction_db = -20.0f * log10f(lowest);
     return true;

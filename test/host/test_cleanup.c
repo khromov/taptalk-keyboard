@@ -110,6 +110,16 @@ TEST_MAIN("cleanup", {
     CHECK_EQ_INT((int)r.gain_db, 0);
     CHECK(peak(n) <= ceiling);
 
+    /* --- the limiter path covers the last samples too: a loud clip, quiet at its very end --- */
+    n = speechlike(2.0f, 3.0f, -50.0f);
+    for (size_t i = RATE / 2; i < RATE / 2 + 16; i++) pcm[i] = 20000; /* raised 26 dB, this needs the limiter */
+    for (size_t i = n - 400; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 100 : -100);
+    CHECK(cleanup_run(pcm, n, RATE, &CLEANUP_DEFAULTS, scratch, &r));
+    CHECK(r.limited > 0);
+    CHECK(abs(pcm[n - 200]) > 500);
+    /* Within the look-ahead of the end, and the fade: +26 dB and the fade make ~580, the fade alone ~30. */
+    CHECK(abs(pcm[n - 30]) > 200);
+
     /* --- 5 ms fades at both ends --- */
     n = speechlike(2.0f, 3.0f, -50.0f);
     for (size_t i = 0; i < n; i++) pcm[i] = (int16_t)(i % 2 ? 300 : -300);

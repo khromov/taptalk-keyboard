@@ -8,3 +8,7 @@ idf_component_register(
          "multipart.c" "sm.c" "formdec.c" "dnsreply.c" "jsonesc.c" "typeplan.c" "undo.c" "tonegate.c" "cleanup.c" "sttresp.c"
     INCLUDE_DIRS "include"
 )
+
+# The level stage touches every sample of a clip twice after the button is let go, so its time is the user's wait. At
+# the project's debug level (-Og) its filter is not inlined and it took 29 ms per second of audio on the board.
+set_source_files_properties("cleanup.c" PROPERTIES COMPILE_OPTIONS "-O2")
