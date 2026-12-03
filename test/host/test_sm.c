@@ -4,8 +4,7 @@
 static sm_guards_t all_ready(void)
 {
     sm_guards_t g = {
-        .provisioned = true, .wifi_up = true, .time_ok = true, .time_required = true,
-        .usb_mounted = true,
+        .provisioned = true, .wifi_up = true, .usb_mounted = true,
         .clip_usable = true, .has_pending = true, .wifi_retries = 0,
     };
     return g;
@@ -69,8 +68,6 @@ TEST_MAIN("sm", {
     CHECK_EQ_INT(o.next, ST_PROVISIONING);
     o = sm_step(ST_ERROR, EV_ENTER_SETUP, &g);
     CHECK_EQ_INT(o.next, ST_PROVISIONING);
-    o = sm_step(ST_TIME_SYNC, EV_ENTER_SETUP, &g);
-    CHECK_EQ_INT(o.next, ST_PROVISIONING);
     /* Above all, from a wrong password: without this the user waits out the
      * retry ladder every single boot. */
     o = sm_step(ST_WIFI_CONNECTING, EV_ENTER_SETUP, &g);
@@ -99,21 +96,13 @@ TEST_MAIN("sm", {
 
     g = all_ready();
 
-    o = sm_step(ST_WIFI_CONNECTING, EV_WIFI_UP, &g);
-    CHECK_EQ_INT(o.next, ST_TIME_SYNC);
-    CHECK(o.actions & ACT_SNTP_START);
-
-    /* A trusted local HTTP endpoint is useful without internet access. It
-     * must not wait forever for a clock it does not need. */
-    g.time_required = false;
-    g.time_ok = false;
+    /* Joined: ready at once, whatever the endpoint. Nothing waits on the
+     * clock, which TLS here does not read (certificate dates are ignored). */
     o = sm_step(ST_WIFI_CONNECTING, EV_WIFI_UP, &g);
     CHECK_EQ_INT(o.next, ST_IDLE_READY);
     CHECK_EQ_INT(o.actions, ACT_NONE);
     o = sm_step(ST_IDLE_READY, EV_BTN_PRESS, &g);
     CHECK_EQ_INT(o.next, ST_RECORDING);
-    g.time_required = true;
-    g.time_ok = true;
 
     /* Wi-Fi retries back off, then give up. A failed association arrives as
      * EV_WIFI_DOWN, not EV_TIMEOUT, so both must drive the ladder — otherwise
@@ -129,12 +118,6 @@ TEST_MAIN("sm", {
         CHECK_EQ_INT(o.next, ST_ERROR);
     }
     g.wifi_retries = 0;
-
-    /* An unsynced clock is fatal: TLS cannot validate a cert at epoch 1970,
-     * so there is no point pretending we are ready. */
-    g = all_ready();
-    o = sm_step(ST_TIME_SYNC, EV_TIME_OK, &g);   CHECK_EQ_INT(o.next, ST_IDLE_READY);
-    o = sm_step(ST_TIME_SYNC, EV_TIME_FAIL, &g); CHECK_EQ_INT(o.next, ST_ERROR);
 
     /* --- the happy path --- */
     g = all_ready();
@@ -241,11 +224,6 @@ TEST_MAIN("sm", {
     CHECK(o.actions & ACT_HINT_NOT_READY);
     CHECK(!(o.actions & ACT_REC_START));
 
-    g = all_ready();
-    g.time_ok = false;
-    o = sm_step(ST_IDLE_READY, EV_BTN_PRESS, &g);
-    CHECK(o.actions & ACT_HINT_NOT_READY);
-
     o = sm_step(ST_IDLE_READY, EV_USB_UNMOUNT, ready());
     CHECK_EQ_INT(o.next, ST_NOT_READY);
     o = sm_step(ST_IDLE_READY, EV_WIFI_DOWN, ready());
@@ -259,6 +237,15 @@ TEST_MAIN("sm", {
     g = all_ready();
     o = sm_step(ST_NOT_READY, EV_USB_MOUNT, &g);
     CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    /* Wi-Fi back after a drop is ready again, for every endpoint. When an
+     * HTTPS endpoint needed the clock synced first, this stayed NOT_READY
+     * until a power cycle. */
+    o = sm_step(ST_NOT_READY, EV_WIFI_UP, &g);
+    CHECK_EQ_INT(o.next, ST_IDLE_READY);
+    CHECK_EQ_INT(o.actions, ACT_NONE);
+    g.usb_mounted = false;
+    o = sm_step(ST_NOT_READY, EV_WIFI_UP, &g);
+    CHECK_EQ_INT(o.next, ST_NOT_READY);
 
     /* --- losing things mid-flight --- */
     g = all_ready();
@@ -298,7 +285,7 @@ TEST_MAIN("sm", {
     /* Typing/transcription settings apply in place, in every quiet state. */
     {
         const app_state_t quiet[] = {ST_IDLE_READY, ST_NOT_READY, ST_ERROR,
-                                     ST_WIFI_CONNECTING, ST_TIME_SYNC};
+                                     ST_WIFI_CONNECTING};
         for (size_t i = 0; i < sizeof(quiet) / sizeof(quiet[0]); i++) {
             CHECK(sm_is_quiet(quiet[i]));
             o = sm_step(quiet[i], EV_SETTINGS_CHANGED, ready());

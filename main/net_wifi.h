@@ -1,8 +1,8 @@
-/* Wi-Fi plus SNTP.
+/* Wi-Fi: the station, and the radio setup that provisioning shares with it.
  *
- * SNTP is not optional. mbedTLS validates a certificate's notBefore against
- * the system clock, which reads 1970 until we sync, so every HTTPS request
- * fails with a confusing cert error until the time is right. */
+ * There is no clock sync. TLS here ignores certificate dates
+ * (CONFIG_MBEDTLS_HAVE_TIME_DATE is off, ESP-IDF's default), so HTTPS works
+ * with the clock still reading 1970, and nothing else needs the time of day. */
 #pragma once
 
 #include <stdbool.h>
@@ -40,9 +40,5 @@ void net_wifi_sta_stop(void);
 /* The network we are on and our address on it, for the Wi-Fi screen. False
  * while not associated with an address. */
 bool net_wifi_sta_info(char *ssid, size_t ssid_cap, char *ip, size_t ip_cap);
-
-/* Blocks on its own short-lived task until the clock looks sane, then posts
- * EV_TIME_OK, or EV_TIME_FAIL on timeout. */
-void net_sntp_start(void);
 
 uint32_t net_wifi_retries(void);

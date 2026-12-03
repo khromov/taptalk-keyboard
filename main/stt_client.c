@@ -15,6 +15,17 @@
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mbedtls/x509_crt.h"
+
+/* "Accept any certificate" leaves the request with no way to verify the
+ * server, and esp-tls refuses such a connection unless this is set. It
+ * changes nothing for a request that brings the bundle (every other one):
+ * esp-tls checks for the bundle first and falls back to this only without
+ * one. An sdkconfig made before sdkconfig.defaults had it lacks it, and the
+ * switch would then fail every request: delete that sdkconfig. */
+#ifndef CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY
+#error "CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY is off: this sdkconfig predates sdkconfig.defaults' TLS options; delete it and build again"
+#endif
 
 static const char *TAG = "stt";
 
@@ -40,6 +51,7 @@ static const char *s_key;
 static const char *s_url;
 static const char *s_model;
 static const char *s_language;
+static bool s_insecure;
 static const uint8_t *s_wav;
 static size_t s_wav_len;
 
@@ -98,8 +110,12 @@ static void stt_task(void *arg)
         .method            = HTTP_METHOD_POST,
         .timeout_ms        = STT_TIMEOUT_MS,
         /* The full Mozilla root bundle. api.openai.com chains to GTS Root R4,
-         * which I could not confirm is in the reduced filter. */
-        .crt_bundle_attach = esp_crt_bundle_attach,
+         * which I could not confirm is in the reduced filter. Left out when
+         * the settings say to accept any certificate (a self-signed server):
+         * esp-tls then checks nothing (CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY).
+         * The dates on a certificate are never checked either way
+         * (CONFIG_MBEDTLS_HAVE_TIME_DATE is off), so no clock is needed. */
+        .crt_bundle_attach = s_insecure ? NULL : esp_crt_bundle_attach,
         .buffer_size       = 1024,
         .buffer_size_tx    = 1024,
     };
@@ -126,9 +142,19 @@ static void stt_task(void *arg)
 
     esp_err_t err = esp_http_client_open(c, (int)mp.content_length);
     if (err != ESP_OK) {
-        /* Almost always Wi-Fi, DNS, or a clock so wrong that the certificate
-         * looks not-yet-valid. */
-        fail("Could not reach the server");
+        /* Almost always Wi-Fi or DNS, but a certificate the bundle does not
+         * vouch for fails here too, and that one has a fix in the settings
+         * (a self-signed server). esp-tls keeps mbedTLS's verdict on it. */
+        int tls_code = 0, cert_flags = 0;
+        esp_http_client_get_and_clear_last_tls_error(c, &tls_code, &cert_flags);
+        if (cert_flags != 0) {
+            char why[160];
+            mbedtls_x509_crt_verify_info(why, sizeof(why), "", (uint32_t)cert_flags);
+            ESP_LOGE(TAG, "certificate refused (0x%x): %s", cert_flags, why);
+            fail("Server certificate not trusted");
+        } else {
+            fail("Could not reach the server");
+        }
         goto done;
     }
 
@@ -231,6 +257,7 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
     s_url     = config_stt_url(config);
     s_model   = config_stt_model(config);
     s_language = config->stt_language;
+    s_insecure = config->stt_insecure;
     s_wav     = wav;
     s_wav_len = wav_len;
 

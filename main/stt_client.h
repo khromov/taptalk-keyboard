@@ -25,8 +25,8 @@
 #define STT_TRANSCRIPT_CAP (AUDIO_MAX_SECONDS * 32)
 
 /* Uploads `wav` on a background task and posts EV_STT_OK, EV_STT_EMPTY (the
- * clip was silence) or EV_STT_FAIL. HTTPS requires a synced clock; HTTP is
- * intended only for a trusted local network. */
+ * clip was silence) or EV_STT_FAIL. HTTP, and HTTPS that accepts any
+ * certificate, are intended only for a trusted local network. */
 esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len);
 
 /* Asks the in-flight request to give up. */

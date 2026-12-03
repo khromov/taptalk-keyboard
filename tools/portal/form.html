@@ -173,6 +173,13 @@ background:#373C39;vertical-align:middle;text-align:center;line-height:0}
 </button></div>
 <p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only
  on a network you trust.</p>
+//C For a server with a self-signed certificate. Only an https:// endpoint has one: for any
+//C other the script hides the switch and disables it, so that a save turns it off. Without
+//C the script it is always there.
+<label class=o id=ib>Accept any certificate<input type=checkbox id=ins name=insecure value=1>
+</label>
+<p class=h id=ih>For your own server with a self-signed certificate. The device then cannot
+ tell that server from an impostor, so use it only on a network you trust.</p>
 <div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off
  autocorrect=off spellcheck=false value='gpt-transcribe'>
 <label for=model>Model</label>
@@ -295,16 +302,23 @@ tog($('tp'),$('pass'));tog($('tk'),$('key'));
 //C appear and disappear as the SSID field changes.
 function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}
 ssid.oninput=ph;
-//C The summary line, and the ch mark on each field that differs from its default.
-function sv(){var u=$('url'),m=$('model');
-$('sv').textContent=(u.value.replace(/^\w+:\/\//,'').split('/')[0]||'?')+' \u00b7 '+m.value;
+//C The summary line, and the ch mark on each field that differs from its default. The
+//C certificate switch is only for https://, the server's own test; when it is on, the summary
+//C says so, since it sits folded away with the rest.
+var ins=$('ins');
+function sv(){var u=$('url'),m=$('model'),s=u.value.slice(0,8)=='https://';
+$('ib').hidden=$('ih').hidden=ins.disabled=!s;
+$('sv').textContent=(u.value.replace(/^\w+:\/\//,'').split('/')[0]||'?')+' \u00b7 '+m.value+
+(s&&ins.checked?' \u00b7 any certificate':'');
 [u,m].forEach(function(i){i.parentNode.className=i.value==i.defaultValue?'f':'f ch'})}
-$('url').oninput=$('model').oninput=sv;
+$('url').oninput=$('model').oninput=ins.onchange=sv;
 //C defaultValue is the markup's value attribute, which nothing here writes: the default. A
 //C reset is an edit like any other and takes Save to keep. The button then hides, so if it
 //C had the focus, the focus goes to its field rather than off the page.
+//C The default service is checked like any other, so the endpoint's reset turns the
+//C certificate switch off too.
 function rs(b,i){b.title='Reset to '+i.defaultValue;b.onclick=function(){
-if(D.activeElement==b)i.focus();i.value=i.defaultValue;sv()}}
+if(D.activeElement==b)i.focus();i.value=i.defaultValue;if(i.id=='url')ins.checked=false;sv()}}
 rs($('ru'),$('url'));rs($('rm'),$('model'));
 //C Prefill from the stored configuration, so changing one field does not mean retyping -- or
 //C silently resetting -- the others. A fresh device returns empty strings and the
@@ -313,7 +327,7 @@ rs($('ru'),$('url'));rs($('rm'),$('model'));
 function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;
 'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});
 if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}
-ph();sv();bt(c.bt)}
+ins.checked=!!c.insecure;ph();sv();bt(c.bt)}
 //C A field the browser refuses to submit may sit in the folded service section: open it.
 $('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},
 true);

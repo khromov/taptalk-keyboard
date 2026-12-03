@@ -2,25 +2,16 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <sys/time.h>
-#include <time.h>
 
 #include "app_sm.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "esp_netif_sntp.h"
 #include "esp_wifi.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "nvs_flash.h"
 #include "ui.h"
 
 static const char *TAG = "net";
-
-/* Anything past this means SNTP has actually run; the epoch default is 1970. */
-#define SANE_EPOCH 1735689600 /* 2025-01-01 */
-#define SNTP_TIMEOUT_MS 20000
 
 /* Wi-Fi max TX power, in 0.25 dBm units. The default is 80 (20 dBm); at that
  * level a TX burst -- the AP handshake when a phone joins for setup, or the
@@ -177,45 +168,4 @@ esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
     s_sta_started = true;
     ESP_LOGI(TAG, "associating with \"%s\"", cfg->wifi_ssid);
     return ESP_OK; /* STA_START fires, whose handler calls esp_wifi_connect() */
-}
-
-static void sntp_task(void *arg)
-{
-    (void)arg;
-
-    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
-    if (esp_netif_sntp_init(&cfg) != ESP_OK) {
-        app_sm_post(EV_TIME_FAIL);
-        vTaskDelete(NULL);
-        return;
-    }
-
-    const bool synced = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(SNTP_TIMEOUT_MS)) == ESP_OK;
-
-    time_t now = 0;
-    time(&now);
-
-    /* sync_wait can report success on a bogus value; the epoch check is what
-     * actually protects the TLS handshake. */
-    if (synced && now > SANE_EPOCH) {
-        struct tm tm;
-        char iso[24];
-        gmtime_r(&now, &tm);
-        strftime(iso, sizeof(iso), "%Y-%m-%d %H:%M", &tm);
-        ESP_LOGI(TAG, "time synced: %s UTC", iso);
-        app_sm_post(EV_TIME_OK);
-    } else {
-        ESP_LOGE(TAG, "SNTP failed (epoch=%lld); TLS would reject every certificate",
-                 (long long)now);
-        app_sm_post(EV_TIME_FAIL);
-    }
-
-    esp_netif_sntp_deinit();
-    vTaskDelete(NULL);
-}
-
-void net_sntp_start(void)
-{
-    /* Core 0, next to the radio and lwIP. */
-    xTaskCreatePinnedToCore(sntp_task, "sntp", 4096, NULL, 5, NULL, 0);
 }

@@ -85,6 +85,10 @@ typedef struct {
      * with, not a preference of ours: the host interprets our scancodes
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
+    /* "Accept any certificate": an https:// endpoint is used without checking
+     * its certificate at all, for a server with a self-signed one. Off by
+     * default, and off in a record that predates it. */
+    bool stt_insecure;
     send_key_t send_key;
     orient_t orientation; /* never a legacy value after config_load() */
 } app_config_t;
@@ -112,7 +116,6 @@ bool config_is_provisioned(const app_config_t *cfg);
  * to the OpenAI defaults so firmware upgrades preserve existing behaviour. */
 const char *config_stt_url(const app_config_t *cfg);
 const char *config_stt_model(const app_config_t *cfg);
-bool config_stt_uses_tls(const app_config_t *cfg);
 
 /* Empty maps to "us" — records written before layouts were configurable keep
  * typing exactly as they did. */

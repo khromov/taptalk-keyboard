@@ -152,8 +152,7 @@ static void record_tick(float dt) {
   // What the device is doing
   const char *title = "Starting";
   switch (st) {
-    case ST_WIFI_CONNECTING:
-    case ST_TIME_SYNC: title = "Connecting"; break;
+    case ST_WIFI_CONNECTING: title = "Connecting"; break;
     case ST_IDLE_READY: title = ready ? "Ready" : "Not ready"; break;
     case ST_RECORDING: title = "Listening"; break;
     case ST_UPLOADING: title = "Transcribing"; break;
@@ -182,7 +181,7 @@ static void record_tick(float dt) {
     sub[0] = 0;
   } else if (rc_can_act()) {
     strlcpy(sub, "Send or undo", sizeof(sub));
-  } else if (st == ST_WIFI_CONNECTING || st == ST_TIME_SYNC || st == ST_BOOT || st == ST_PMIC_INIT) {
+  } else if (st == ST_WIFI_CONNECTING || st == ST_BOOT || st == ST_PMIC_INIT) {
     sub[0] = 0;
   } else if (!M.wifi) {
     strlcpy(sub, "Wi-Fi not connected", sizeof(sub));

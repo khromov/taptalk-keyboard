@@ -57,14 +57,14 @@ password, endpoint, and API key cross that link.
 - At most **two clients** may associate.
 - Reopening setup prefills the form from the stored configuration (`GET
   /config`). It serves **non-secrets only** — SSID, endpoint, model, language,
-  keyboard layout, Send key, orientation, firmware version — plus two booleans
-  saying whether a password and a key exist, and the state of the Bluetooth
-  keyboard (switched on, a computer paired, connected). The stored Wi-Fi
-  password and API key are never sent to the browser. Leaving those fields
-  blank keeps the stored values: the password only while the SSID is
-  unchanged, the key until "Forget the stored key" is switched on. On the
-  hotspot the hotspot's password is the only gate; on your own network the
-  same settings need the PIN (below).
+  whether any certificate is accepted, keyboard layout, Send key, orientation,
+  firmware version — plus two booleans saying whether a password and a key
+  exist, and the state of the Bluetooth keyboard (switched on, a computer
+  paired, connected). The stored Wi-Fi password and API key are never sent to
+  the browser. Leaving those fields blank keeps the stored values: the
+  password only while the SSID is unchanged, the key until "Forget the stored
+  key" is switched on. On the hotspot the hotspot's password is the only gate;
+  on your own network the same settings need the PIN (below).
 
 ### What the portal parses
 

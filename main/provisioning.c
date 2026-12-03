@@ -245,6 +245,13 @@ static const char PAGE_FORM[] =
     "</button></div>"
     "<p class=h>An OpenAI-compatible <code>/v1/audio/transcriptions</code> URL. Use plain HTTP only"
     " on a network you trust.</p>"
+    /* For a server with a self-signed certificate. Only an https:// endpoint has
+     * one: for any other the script hides the switch and disables it, so that a
+     * save turns it off. Without the script it is always there. */
+    "<label class=o id=ib>Accept any certificate<input type=checkbox id=ins name=insecure value=1>"
+    "</label>"
+    "<p class=h id=ih>For your own server with a self-signed certificate. The device then cannot"
+    " tell that server from an impostor, so use it only on a network you trust.</p>"
     "<div class=f><input id=model name=model maxlength=63 required placeholder=' ' autocapitalize=off"
     " autocorrect=off spellcheck=false value='gpt-transcribe'>"
     "<label for=model>Model</label>"
@@ -374,17 +381,23 @@ static const char PAGE_FORM[] =
     "function ph(){$('ph').hidden=!(sc&&sc.has_pass&&ssid.value==sc.ssid)}"
     "ssid.oninput=ph;"
     /* The summary line, and the ch mark on each field that differs from its
-     * default. */
-    "function sv(){var u=$('url'),m=$('model');"
-    "$('sv').textContent=(u.value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+' \\u00b7 '+m.value;"
+     * default. The certificate switch is only for https://, the server's own
+     * test; when it is on, the summary says so, since it sits folded away with
+     * the rest. */
+    "var ins=$('ins');"
+    "function sv(){var u=$('url'),m=$('model'),s=u.value.slice(0,8)=='https://';"
+    "$('ib').hidden=$('ih').hidden=ins.disabled=!s;"
+    "$('sv').textContent=(u.value.replace(/^\\w+:\\/\\//,'').split('/')[0]||'?')+' \\u00b7 '+m.value+"
+    "(s&&ins.checked?' \\u00b7 any certificate':'');"
     "[u,m].forEach(function(i){i.parentNode.className=i.value==i.defaultValue?'f':'f ch'})}"
-    "$('url').oninput=$('model').oninput=sv;"
+    "$('url').oninput=$('model').oninput=ins.onchange=sv;"
     /* defaultValue is the markup's value attribute, which nothing here writes:
      * the default. A reset is an edit like any other and takes Save to keep. The
      * button then hides, so if it had the focus, the focus goes to its field
-     * rather than off the page. */
+     * rather than off the page. The default service is checked like any other,
+     * so the endpoint's reset turns the certificate switch off too. */
     "function rs(b,i){b.title='Reset to '+i.defaultValue;b.onclick=function(){"
-    "if(D.activeElement==b)i.focus();i.value=i.defaultValue;sv()}}"
+    "if(D.activeElement==b)i.focus();i.value=i.defaultValue;if(i.id=='url')ins.checked=false;sv()}}"
     "rs($('ru'),$('url'));rs($('rm'),$('model'));"
     /* Prefill from the stored configuration, so changing one field does not mean
      * retyping -- or silently resetting -- the others. A fresh device returns
@@ -394,7 +407,7 @@ static const char PAGE_FORM[] =
     "function fill(c){sc=c;if(c.fw)$('fw').textContent='Firmware '+c.fw;"
     "'ssid url model lang layout sendkey orient'.split(' ').forEach(function(k){if(c[k])$(k).value=c[k]});"
     "if(c.has_key){$('ck').hidden=false;$('kh').textContent='Leave it blank to keep the stored key.'}"
-    "ph();sv();bt(c.bt)}"
+    "ins.checked=!!c.insecure;ph();sv();bt(c.bt)}"
     /* A field the browser refuses to submit may sit in the folded service
      * section: open it. */
     "$('sf').addEventListener('invalid',function(e){if($('svc').contains(e.target))$('svc').open=true},"
@@ -762,11 +775,12 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "model", s_stored.stt_model);
     send_cfg_field(req, "lang", s_stored.stt_language);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
-    char flags[80];
+    char flags[96];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"has_pass\":%d,\"has_key\":%d,\"lan\":%d",
-             (int)s_stored.send_key, (int)s_stored.orientation, s_stored.wifi_pass[0] ? 1 : 0,
-             s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
+             "\"sendkey\":%d,\"orient\":%d,\"insecure\":%d,\"has_pass\":%d,\"has_key\":%d,"
+             "\"lan\":%d",
+             (int)s_stored.send_key, (int)s_stored.orientation, s_stored.stt_insecure ? 1 : 0,
+             s_stored.wifi_pass[0] ? 1 : 0, s_stored.api_key[0] ? 1 : 0, s_lan ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
 #if CONFIG_VOCAKEY_ENABLE_BLE
@@ -1116,6 +1130,11 @@ static esp_err_t post_save(httpd_req_t *req)
     const int nlayout = form_get(body, len, "layout", cfg.kbd_layout, sizeof(cfg.kbd_layout));
     char clearv[8];
     const int nclear = form_get(body, len, "clearkey", clearv, sizeof(clearv));
+    /* "Accept any certificate": there only when switched on, as a checkbox
+     * is. Absent -- switched off, or a page cached from older firmware --
+     * means certificates are checked. */
+    char insv[8];
+    const int nins = form_get(body, len, "insecure", insv, sizeof(insv));
 
     /* One digit of send_key_t. A missing or bogus value falls back to Enter,
      * which is what cfg was zeroed to -- a bad dropdown must not block saving
@@ -1163,7 +1182,7 @@ static esp_err_t post_save(httpd_req_t *req)
         refused = "The model name is too long.";
     } else if (nlang == FORMDEC_BAD) {
         refused = "The language code is too long.";
-    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD) {
+    } else if (nlayout == FORMDEC_BAD || nclear == FORMDEC_BAD || nins == FORMDEC_BAD) {
         refused = "The form arrived malformed.";
     } else if (nssid <= 0) {
         refused = "Enter the name of the Wi-Fi network.";
@@ -1176,6 +1195,8 @@ static esp_err_t post_save(httpd_req_t *req)
     } else if (cfg.kbd_layout[0] != '\0' && keymap_by_name(cfg.kbd_layout) == NULL) {
         refused = "This firmware does not have that keyboard layout.";
     }
+    /* Only an https:// endpoint has a certificate to accept. */
+    cfg.stt_insecure = nins > 0 && strncmp(cfg.stt_url, "https://", 8) == 0;
     if (refused != NULL) {
         memset(&cfg, 0, sizeof(cfg)); /* it holds both secrets */
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, refused);
