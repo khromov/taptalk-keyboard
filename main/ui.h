@@ -39,9 +39,10 @@ void ui_set_level(int percent);     /* live mic level, 0..100 */
 /* The clip being recorded: its length so far. */
 void ui_set_clip(uint32_t ms, int peak);
 
-/* BOOT or PWR was pressed. On a lit screen it counts as activity; on a dimmed
- * one it keeps the screen dimmed for the dictation it starts, until the next
- * touch. */
+/* BOOT or PWR was pressed: it counts as activity, and lights a dimmed screen.
+ * On a dimmed screen it wakes the frame task, which then runs ahead of the
+ * caller for most of a millisecond: call it after what the press must do at
+ * once (its tone, its event). */
 void ui_note_hw_button(void);
 
 void ui_set_wifi(bool connected);

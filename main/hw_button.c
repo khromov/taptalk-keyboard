@@ -65,15 +65,15 @@ static void pwr_poll(void)
     if (!(ev & UI_PWR_CLICK)) {
         return;
     }
-    ui_note_hw_button();
     if (!app_sm_can_undo()) {
         ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
-        return;
+    } else {
+        ESP_LOGI(TAG, "PWR Undo");
+        beeper_play(BEEP_PRESS);
+        app_sm_post(EV_UNDO);
     }
-    ESP_LOGI(TAG, "PWR Undo");
-    beeper_play(BEEP_PRESS);
-    app_sm_post(EV_UNDO);
+    ui_note_hw_button(); /* last: see ui.h */
 }
 
 /* Same order as the touch handlers: the tone is bound to the button, not to
@@ -132,12 +132,14 @@ static void button_task(void *arg)
         pressed = level_pressed;
 
         if (pressed) {
-            ui_note_hw_button();
             may_send = can_act();
             held     = false;
             down_us  = esp_timer_get_time();
             talking  = true;
             talk_start(may_send);
+            /* Last: on a dimmed screen this runs the frame task ahead of
+             * this one, and the tone and the recording come first (ui.h). */
+            ui_note_hw_button();
         } else if (talking) {
             talking = false;
             if (may_send && esp_timer_get_time() - down_us < TAP_MS * 1000) {

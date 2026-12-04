@@ -259,6 +259,7 @@ the build stops and names the patch. The patches:
 | `0007-cold-draw-in-flash` | Keeps the drawing primitives the screens never or seldom draw in flash, not IRAM |
 | `0008-task-stacks-in-psram` | Puts the frame and touch tasks' stacks in PSRAM |
 | `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
+| `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
 
 ### Build
 

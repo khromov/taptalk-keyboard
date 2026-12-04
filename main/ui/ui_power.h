@@ -10,9 +10,16 @@
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
 // few pixels off its place, somewhere else every minute (pw_shift_x / pw_shift_y, which every screen's layout applies
 // through shifted()).
+//
+// Dimmed or dark, the screen stands still, so the frames are computed only every fourth refresh, 15 a second, once
+// nothing has moved for half a second (halo_frame_every): update() is most of what an idle board does. What can change
+// the picture or wake the screen wakes the frames as well, for the next refresh as before (halo_frame_wake: a touch,
+// BOOT and PWR, whatever ui.h's setters change, the worker's findings, the battery); what this screen does by the clock
+// alone — the minute's shift — comes at most three refreshes late.
 // Included from ui.cpp, last.
 
 #define PW_DIM_BRIGHT 28  // the dimmed panel (of 255); never more than half of the brightness set
+#define PW_STILL_EVERY 4  // dimmed or dark: a frame every 4th refresh while nothing moves
 
 enum { PW_ACTIVE, PW_FADING, PW_DIM, PW_DARK };
 static int pw_mode = PW_ACTIVE;
@@ -87,6 +94,7 @@ static void power_tick(float dt) {
   int level = (int)lroundf(low + (pw_shown - low) * k * k);  // the eye: the fade's end is the slow part
   if (pw_mode == PW_DARK) level = 0;
   if (level != pw_sent) halo_brightness(level), pw_sent = level;
+  halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);
 }
 
 static void power_build() {
