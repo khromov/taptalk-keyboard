@@ -91,7 +91,8 @@ load-bearing:
    microphone's rail, included** (next section).
 4. **`pmic_init()`**, straight after, to put ALDO1 back.
 5. Networking and the stored settings, then the state machine.
-6. **The accelerometer**, on Halo's bus.
+6. **The orientation task**, which finds the accelerometer on Halo's bus by
+   itself while the boot goes on.
 7. **Audio:** the microphone, then the speaker. ALDO1 is up by now, and
    microphone first, then speaker, is the order the ES8311's two halves are
    known to come up in.
@@ -243,6 +244,11 @@ Held upright (the panel's native portrait frame), it reads +1 g on X, and −1 g
 on X turned 180°. Automatic rotation acts only on a clear reading along X held
 for three samples; lying flat or on its side (gravity along Y), the screen
 stays as it was.
+
+**It runs only while Rotation is Automatic.** In the other modes both its
+sensors are off (CTRL7 = 0: about 15 µA instead of 133 µA at 62.5 Hz, the
+configuration kept) and nothing reads it. Switched on, its first good sample
+takes 3 ms plus three samples (51 ms); the first read comes a 200 ms poll later.
 
 ## USB, the console, and reflashing
 
