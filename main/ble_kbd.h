@@ -64,6 +64,11 @@ bool ble_kbd_ready(void);
  * over" from "connected again". Safe from any task. */
 uint32_t ble_kbd_connections(void);
 
+/* The connection interval the host chose, in units of 1.25 ms (as the stack
+ * gives it), or 0 while no host is connected. Updated whenever the host
+ * changes it. Safe from any task. */
+uint16_t ble_kbd_conn_interval(void);
+
 ble_kbd_status_t ble_kbd_status(void);
 
 /* At least one host is paired (a bond is stored). */

@@ -5,6 +5,9 @@
  * on top of that, counted from the report before rather than slept after it,
  * so the floor and the wait for the poll overlap instead of adding up.
  *
+ * A Bluetooth report goes out at the next connection event, so the floor
+ * there comes from the connection interval (pace_ble_gap_ms()).
+ *
  * Times are FreeRTOS ticks, a count that wraps. Pure, so the arithmetic has a
  * host test (test/host/test_pace.c). */
 #pragma once
@@ -28,3 +31,17 @@ uint32_t pace_wait(const pace_t *p, uint32_t now, uint32_t gap);
 
 /* A report was handed over at tick `now`. */
 void pace_sent(pace_t *p, uint32_t now);
+
+/* The Bluetooth floor's bounds, in ms. The upper one is the fixed 12 ms gap
+ * Bluetooth typing had before it followed the interval: never slower than
+ * that. */
+#define PACE_BLE_GAP_MIN_MS 2
+#define PACE_BLE_GAP_MAX_MS 12
+
+/* The floor between two Bluetooth reports, in ms, for a connection interval
+ * of `conn_itvl` in the stack's units of 1.25 ms (0: not known). Half an
+ * interval, rounded up to a whole ms: one keystroke, a press and its release,
+ * per connection event on average, and never more. Then clamped to
+ * PACE_BLE_GAP_MIN_MS..PACE_BLE_GAP_MAX_MS; an interval not known is the
+ * upper bound. At 7.5, 11.25, 15, 30 and 45 ms: 4, 6, 8, 12 and 12 ms. */
+uint32_t pace_ble_gap_ms(uint32_t conn_itvl);

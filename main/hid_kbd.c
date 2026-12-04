@@ -54,9 +54,6 @@ static volatile uint32_t s_usb_mounts;
 /* USB: the least time between two reports, counted from the one before
  * (usb_send()). */
 #define KEY_MS CONFIG_VOCAKEY_KEY_INTERVAL_MS
-/* Bluetooth delivers reports once per connection event (7.5-15 ms), so pacing
- * them any faster only queues them up in the stack. */
-#define BLE_KEY_MS 12
 
 /* What decides the host: the Bluetooth switch, and power on the USB cable. */
 static volatile bool s_bluetooth = true;
@@ -330,22 +327,46 @@ static const char *host_name(hid_host_t h)
     return h == HID_HOST_USB ? "USB" : h == HID_HOST_BLE ? "Bluetooth" : "no host";
 }
 
-/* One keyboard report to the operation's host. USB paces itself (usb_send());
- * a BLE report rides a connection event, and gets a fixed gap after it. */
+/* When the last Bluetooth report went out (only the typing task touches it),
+ * as s_usb_pace is for USB. */
+static pace_t s_ble_pace;
+
+/* One report over Bluetooth, as soon as the connection interval allows. A
+ * report goes out at the host's next connection event, and macOS takes two
+ * in an event, never more (measured: twelve handed over at once went out 1,
+ * 2, 2, 2, 2, 2, 1 per event, at 15 ms and at 45 ms), so the floor is half the
+ * interval the host chose (pace_ble_gap_ms()): one keystroke, a press and its
+ * release, per event; 8 ms at macOS's 15 ms. Never more than the 12 ms it was
+ * before it followed the interval, which is also the floor while the interval
+ * is not known. Whatever the link does not carry in time (it skips the odd
+ * event, and a longer interval is capped at 12 ms) waits in the stack, and
+ * ble_kbd_send_report() holds the next report back while too much does.
+ * Counted in ticks from the report before, like usb_send()'s. */
+static bool ble_send(uint8_t mod, uint8_t key)
+{
+    const uint32_t gap  = pdMS_TO_TICKS(pace_ble_gap_ms(ble_kbd_conn_interval()));
+    const uint32_t wait = pace_wait(&s_ble_pace, xTaskGetTickCount(), gap);
+    if (wait > 0) {
+        vTaskDelay(wait);
+    }
+    if (!ble_kbd_send_report(mod, key)) {
+        return false;
+    }
+    pace_sent(&s_ble_pace, xTaskGetTickCount());
+    return true;
+}
+
+/* One keyboard report to the operation's host, each link paced its own way. */
 static bool send_frame(const hid_step_t *f)
 {
     bool ok;
-    int gap_ms = 0;
     switch (s_host) {
     case HID_HOST_USB: ok = usb_send(f->mod, f->key); break;
-    case HID_HOST_BLE: ok = ble_kbd_send_report(f->mod, f->key); gap_ms = BLE_KEY_MS; break;
+    case HID_HOST_BLE: ok = ble_send(f->mod, f->key); break;
     default:           ok = false; break;
     }
     if (ok) {
         s_held = f->mod != 0 || f->key != 0;
-        if (gap_ms > 0) {
-            vTaskDelay(pdMS_TO_TICKS(gap_ms));
-        }
     }
     return ok;
 }

@@ -36,8 +36,18 @@ _Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the adve
  * allowed to pair now. With one connection slot, it must not squat on it. */
 #define ENCRYPT_DEADLINE_US (30 * 1000 * 1000)
 
-/* nimble_hidd asserts if it cannot get an mbuf for a report, so never let the
- * pool run dry: wait for the link to drain below this many free blocks. */
+/* The back-pressure for a link that carries fewer reports than typing hands
+ * it. The controller holds 12 reports; one it has no room for waits in the
+ * host stack, in an mbuf of the smallest msys pool (12 blocks), where every
+ * small packet comes from: os_msys_get_pkthdr() takes the first pool big
+ * enough and never falls back to the next. Were that pool to run dry,
+ * nimble_hidd could not read the protocol mode for the next report (the
+ * report fails, typing aborts) or get the report's own mbuf (it asserts). So
+ * a report waits while fewer than MIN_FREE_MBUFS of that pool's blocks are
+ * free, and is given up on ("link congested") when the link has not drained
+ * for DRAIN_WAIT_MS. (Counted over every msys pool, as it once was, the gate
+ * never closed: the larger pool's 24 untouched blocks kept the count above 6
+ * while the small one ran out.) */
 #define MIN_FREE_MBUFS  6
 #define DRAIN_WAIT_MS   500
 
@@ -137,6 +147,7 @@ static esp_hid_device_config_t s_hid_cfg = {
 };
 
 static esp_hidd_dev_t *s_hid;
+static struct os_mempool *s_report_pool; /* where a report's mbufs come from (MIN_FREE_MBUFS) */
 static uint8_t s_own_addr_type;
 static volatile bool s_started;
 static volatile bool s_enabled = true; /* switched on: advertises and takes connections */
@@ -147,6 +158,7 @@ static bool s_synced; /* the host has synced: advertising can start (under s_adv
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool s_encrypted;
 static volatile uint32_t s_connections; /* ble_kbd_connections() */
+static volatile uint16_t s_conn_itvl;   /* ble_kbd_conn_interval() */
 
 /* Until when a new host may pair even though one is already paired. 64 bits,
  * so it is read and written under a spinlock: the window can be reopened from
@@ -331,13 +343,15 @@ static void adv_timer_fired(void *arg)
 }
 
 /* The connection's interval, peripheral latency and supervision timeout, in one
- * line: what the host chose, or agreed to. */
+ * line: what the host chose, or agreed to. The interval is kept for the typing
+ * pace (ble_kbd_conn_interval()). */
 static void log_link(const char *what, uint16_t conn)
 {
     struct ble_gap_conn_desc d;
     if (ble_gap_conn_find(conn, &d) != 0) {
         return;
     }
+    s_conn_itvl = d.conn_itvl;
     const unsigned itvl = d.conn_itvl * 125u; /* 1.25 ms units, in 0.01 ms */
     ESP_LOGI(TAG, "%s: interval %u.%02u ms, latency %u, timeout %u ms", what, itvl / 100, itvl % 100,
              d.conn_latency, d.supervision_timeout * 10u);
@@ -413,6 +427,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "host disconnected (reason 0x%x)", event->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_encrypted = false;
+        s_conn_itvl = 0;
         esp_timer_stop(s_encrypt_timer);
         esp_timer_stop(s_params_timer);
         advertise_fast(); /* the host may well be back in a moment */
@@ -520,6 +535,13 @@ esp_err_t ble_kbd_start(void)
 
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "nimble init");
 
+    /* The pool a report's mbufs come from: the one any small packet comes
+     * from, so ask for one and see. */
+    struct os_mbuf *om = os_msys_get_pkthdr(0, 0);
+    ESP_RETURN_ON_FALSE(om != NULL, ESP_ERR_NO_MEM, TAG, "mbuf");
+    s_report_pool = om->om_omp->omp_pool;
+    os_mbuf_free_chain(om);
+
     ble_svc_gap_device_name_set(DEVICE_NAME);
     ble_svc_gap_device_appearance_set(APPEARANCE_KEYBOARD);
 
@@ -567,6 +589,8 @@ bool ble_kbd_ready(void)
 
 uint32_t ble_kbd_connections(void) { return s_connections; }
 
+uint16_t ble_kbd_conn_interval(void) { return s_conn_itvl; }
+
 void ble_kbd_set_enabled(bool on)
 {
     if (on) {
@@ -611,7 +635,10 @@ ble_kbd_status_t ble_kbd_status(void)
 
 bool ble_kbd_send_report(uint8_t mod, uint8_t key)
 {
-    for (int waited = 0; os_msys_num_free() < MIN_FREE_MBUFS; waited++) {
+    if (!s_started) {
+        return false;
+    }
+    for (int waited = 0; s_report_pool->mp_num_free < MIN_FREE_MBUFS; waited++) {
         if (!ble_kbd_ready() || waited >= DRAIN_WAIT_MS) {
             ESP_LOGW(TAG, "report not sent: %s", ble_kbd_ready() ? "link congested" : "host gone");
             return false;
@@ -696,6 +723,7 @@ void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
 bool ble_kbd_ready(void) { return false; }
 uint32_t ble_kbd_connections(void) { return 0; }
+uint16_t ble_kbd_conn_interval(void) { return 0; }
 ble_kbd_status_t ble_kbd_status(void) { return BLE_KBD_OFF; }
 bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }

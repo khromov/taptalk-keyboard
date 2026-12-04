@@ -166,4 +166,36 @@ TEST_MAIN("pace", {
         CHECK(new4_1.lo_us >= 600 * 4000 - 1000 && new4_1.hi_us <= 600 * 4000 + 1000);
         CHECK(new4_1.min_gap_us >= 3000);
     }
+
+    /* --- Bluetooth: half the connection interval (units of 1.25 ms), rounded up, 2..12 ms --- */
+    CHECK_EQ_INT(pace_ble_gap_ms(0), 12);  /* not known: the old fixed gap */
+    CHECK_EQ_INT(pace_ble_gap_ms(6), 4);   /* 7.5 ms, the shortest interval there is: 3.75 */
+    CHECK_EQ_INT(pace_ble_gap_ms(9), 6);   /* 11.25 ms: 5.625 */
+    CHECK_EQ_INT(pace_ble_gap_ms(12), 8);  /* 15 ms (macOS): 7.5 */
+    CHECK_EQ_INT(pace_ble_gap_ms(16), 10); /* 20 ms: exactly 10 */
+    CHECK_EQ_INT(pace_ble_gap_ms(17), 11); /* 21.25 ms: 10.625 */
+    CHECK_EQ_INT(pace_ble_gap_ms(18), 12); /* 22.5 ms: 11.25 */
+    CHECK_EQ_INT(pace_ble_gap_ms(24), 12); /* 30 ms: 15, never slower than before */
+    CHECK_EQ_INT(pace_ble_gap_ms(36), 12); /* 45 ms */
+    CHECK_EQ_INT(pace_ble_gap_ms(3200), 12);                         /* 4 s, the longest */
+    CHECK_EQ_INT(pace_ble_gap_ms(UINT16_MAX), 12);
+    CHECK_EQ_INT(pace_ble_gap_ms(UINT32_MAX), 12);                   /* no overflow */
+    CHECK_EQ_INT(pace_ble_gap_ms(1), 2);   /* below the shortest interval: the lower bound */
+    CHECK_EQ_INT(pace_ble_gap_ms(3), 2);
+    CHECK_EQ_INT(pace_ble_gap_ms(4), 3);
+    {
+        uint32_t prev = 0;
+        for (uint32_t itvl = 1; itvl <= 3200; itvl++) { /* to 4 s, the longest */
+            const uint32_t g = pace_ble_gap_ms(itvl);
+            CHECK(g >= PACE_BLE_GAP_MIN_MS && g <= PACE_BLE_GAP_MAX_MS);
+            CHECK(g >= prev); /* a longer interval never paces faster */
+            prev = g;
+            /* At most two reports per interval (two gaps cover it, in 1/8 ms), unless the old 12 ms
+             * caps the gap; and less than a whole ms more than half of it. */
+            if (g < PACE_BLE_GAP_MAX_MS && g > PACE_BLE_GAP_MIN_MS) {
+                CHECK(2 * g * 8 >= itvl * 10);
+                CHECK((g - 1) * 2 * 8 < itvl * 10);
+            }
+        }
+    }
 });

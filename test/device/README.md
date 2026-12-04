@@ -121,6 +121,40 @@ ratio. A computer that keeps 5 ms: 12 → 10. One that polls faster than asked: 
   KVM or remote-desktop client loses keys only on the variant, `CONFIG_VOCAKEY_KEY_INTERVAL_MS=6` gives back the old
   pace exactly (`test/host/test_pace.c`); say which.
 
+### Bluetooth typing (T2): bring-up builds, in the acceptance session
+
+A bring-up build types over Bluetooth only, so no buttons are needed to flash it. It needs the owner: a scratch
+editor focused on the paired computer, and the dictations.
+
+1. Two bring-up builds, each in a fresh directory: the commit before T2 (`413953c`, from a worktree) as the base,
+   `perf-pass` HEAD as the variant (the A/B commands below). The layout under test chosen on the board and on the
+   computer. After a flash the board's log says the interval the computer chose: macOS moves every keyboard to
+   `ble: link parameters: interval 15.00 ms, latency 22, timeout 2000 ms` about a second after it connects.
+2. `kbd type`, its result on the device's clock: `tools/halo.py do "kbd type ascii" "wait 12" | tee
+   build-acc/ble-var-macos-us-1.log`, then `intl` the same way (`wait 15`). Check the typed text character for
+   character against `KBD_TEXT` in `main/perf_bench.c`, plus one space.
+3. Dictations and Undo: `$PY test/device/perf_run.py listen -o build-acc/ble-var-macos-us-2.log` (not at the same
+   time as step 2: one program at a time on the port). Dictate the `ascii` paragraph three times, then Undo three
+   times.
+4. Each layout: `us`, `abnt2` (dead keys), `de` (AltGr). Interleave builds: variant, base, variant.
+5. `$PY test/device/perf_run.py typing build-acc/ble-var-*.log`, and the same for `ble-base-*`: medians per kind and
+   layout (`over Bluetooth`).
+
+What to expect at macOS's 15 ms: a report every 8 ms instead of every 12, so 24.9 → about 17 ms per character for
+ASCII and Undo (two reports each; 537 characters 13.4 → 9.1 s), 26.7 → 18.0 for the `intl` paragraph on `us`
+(numbers from the typing path with every report zeroed, test build, 2026-12-04). macOS takes at most two reports
+per connection event and skips the odd event, so 8 ms is about what the link carries: now and then the stack holds a
+report back until the link has caught up (`ble_kbd_send_report()`), which slows nothing down. Another computer:
+half its interval, rounded up, 2 to 12 ms (`pace_ble_gap_ms()`); with an interval longer than 24 ms the link sets
+the pace.
+
+- **Pass:** the variant's ASCII median is about 17 ms per character (16.5-18.5), about 0.7 of the base's, and every
+  run types exactly the text, nothing lost, doubled or wrong (accents included); Undo removes exactly what the
+  dictation typed.
+- **Fail:** any character lost, doubled or wrong, a key that repeats by itself, a Send that sends twice or not at
+  all, `ble: report not sent` (`link congested` or `host gone`), `NIMBLE_HIDD` errors, or any `hid:` warning
+  (`typing aborted`, `operation ended with a key down`).
+
 ## `perf_run.py`
 
 Run it with esptool's Python, which has pyserial: `PY=~/.local/share/uv/tools/esptool/bin/python`.
