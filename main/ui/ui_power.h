@@ -4,6 +4,12 @@
 // only dim (Always On). A touch or either hardware button brings full brightness back at once; that touch presses
 // nothing. With Always On switched off the screen goes black instead, and with "Dim after: Never" it stays lit.
 //
+// Black, the panel sleeps (halo_display_on(false): Display Off and Sleep In): at brightness 0 it went on scanning 60
+// times a second with its boosters up. Its TE stops with it, and the frames run by the clock instead (halo_frame.cpp).
+// Whatever lights the screen wakes it first: Sleep Out, the whole picture drawn into its memory, then Display On, so the
+// first picture is the new one, whole — about a tenth of a second later than lighting a scanning panel took (its
+// boosters). Asleep, Halo shows the screens no finger, so a touch is taken from the touch chip's reports directly.
+//
 // Only the picture dims. Wi-Fi, the Bluetooth link and USB stay up and BOOT starts a recording at once, so the chip
 // never sleeps and Halo's own sleep (halo_sleep) is not used.
 //
@@ -28,6 +34,7 @@ static float pw_shown;                   // the brightness setting as shown: the
 static int64_t pw_active_us;             // the last touch, button or dictation
 static bool pw_swallow;                  // the finger that woke the screen is still down: it presses nothing
 static int pw_sent = -1;                 // the brightness last sent to the panel
+static bool pw_awake = true;             // the panel as last asked (halo_display_on): asleep while dark
 
 static uint8_t pw_start_level() {  // the first frame's brightness
 #if UI_DEBUG
@@ -44,6 +51,9 @@ static void power_tick(float dt) {
   const int64_t now = esp_timer_get_time();
   const bool hw = __atomic_exchange_n(&model_hw_button, false, __ATOMIC_RELAXED);
   const bool busy = M.state == ST_RECORDING || M.state == ST_UPLOADING || M.state == ST_TYPING;
+  // A finger on the glass as the touch chip reports it: Halo shows the screens none while the panel is asleep
+  HaloTouchSample ts;
+  const bool finger = halo_touch_samples(&ts, 1) > 0;
 #if UI_DEBUG
   if (dbg.dim && pw_mode == PW_ACTIVE) pw_mode = PW_FADING, pw_power.target = 0;  // `ui dim`
   else if (dbg.dim) pw_active_us = 0;
@@ -68,17 +78,20 @@ static void power_tick(float dt) {
       }
       break;
     case PW_DIM:
-    case PW_DARK:
-      if (f.pressed || hw || busy || M.setup || off_up) {  // back at once, where it was
-        pw_swallow = f.down;
+    case PW_DARK: {
+      const bool touch = pw_mode == PW_DARK ? finger : f.pressed;  // dark: the panel asleep, halo_finger up
+      if (touch || hw || busy || M.setup || off_up) {  // back at once, where it was
+        pw_swallow = f.down || touch;
         pw_mode = PW_ACTIVE, pw_active_us = now;
         halo_spring_set(pw_power, 1);
       }
       break;
+    }
   }
-  // The touch that woke the screen is nobody's: hidden from every screen until the finger has lifted
+  // The touch that woke the screen is nobody's: hidden from every screen until the finger has lifted. From a dark
+  // screen halo_finger first shows it a frame later, once the panel is awake: until the touch chip has let go too
   if (pw_swallow) {
-    if (!f.down && !f.released) pw_swallow = false;
+    if (!f.down && !f.released && !finger) pw_swallow = false;
     else f.down = f.pressed = f.released = f.tap = f.dragging = f.drag_start = false;
   }
   // Dimmed: eight places on a 7 px circle, one a minute
@@ -94,6 +107,9 @@ static void power_tick(float dt) {
   int level = (int)lroundf(low + (pw_shown - low) * k * k);  // the eye: the fade's end is the slow part
   if (pw_mode == PW_DARK) level = 0;
   if (level != pw_sent) halo_brightness(level), pw_sent = level;
+  // Dark: the panel asleep. Whatever ends the dark wakes it, demo mode too
+  const bool awake = pw_mode != PW_DARK;
+  if (awake != pw_awake) halo_display_on(awake), pw_awake = awake;
   halo_frame_every(pw_mode == PW_DIM || pw_mode == PW_DARK ? PW_STILL_EVERY : 1);
 }
 

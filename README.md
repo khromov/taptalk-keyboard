@@ -162,7 +162,9 @@ they do on the device, rather than on Save.
   minute so nothing burns in. A touch or either hardware button brings it back
   to full brightness; the touch that wakes it presses nothing. Only the screen
   rests: Wi-Fi, Bluetooth and USB stay up. With Always On switched off, the
-  screen goes black instead.
+  screen goes black instead, and the panel sleeps rather than go on scanning
+  a black picture; it then lights about a tenth of a second later than a
+  dimmed one does.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -260,6 +262,7 @@ the build stops and names the patch. The patches:
 | `0008-task-stacks-in-psram` | Puts the frame and touch tasks' stacks in PSRAM |
 | `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
 | `0010-idle-frame-rate` | Lets a still screen be updated on only every n-th refresh (`halo_frame_every`), woken for the next refresh by anything that changes (`halo_frame_wake`, touch reports, the battery); the TE interrupt wakes the frame task only at the refresh it waits for |
+| `0011-panel-sleep-wake` | With the panel asleep (`halo_display_on(false)`), runs the frames by the clock instead of waiting for a TE that never comes, so a wake goes straight to Sleep Out; keeps Display Off until the whole new picture is in the panel's memory, so the stale one from before the sleep is never shown |
 
 ### Build
 
