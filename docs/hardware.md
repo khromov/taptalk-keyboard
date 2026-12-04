@@ -194,7 +194,10 @@ SRAM. What keeps it in hand:
   Only `.bss` moves, so the screens declare their drawing items as `Item`, whose
   constructor keeps them out of `.data` (`main/ui/ui.cpp`). The Settings lists'
   items, some 15 KB each, are allocated in PSRAM too.
-- **Wi-Fi and lwIP buffers in PSRAM** (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`).
+- **lwIP's buffers and Wi-Fi's dynamic ones in PSRAM**
+  (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`). Wi-Fi's static DMA buffers are not:
+  `esp_wifi_init()` takes 65 KB of internal RAM, most of it 16 receive and 16
+  send buffers of 1.7 KB.
 - **Task stacks in PSRAM** for the tasks that never touch flash: Halo's frame
   and touch tasks (`components/halo/patches/0008`), and `hid_type`, `button`,
   `orient`, `diag` and `beeper` (`main/psram_task.h`): 25.5 KB. A flash operation

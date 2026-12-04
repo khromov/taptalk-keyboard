@@ -25,9 +25,13 @@ CONFIG_SPIRAM_USE_MALLOC=y
 # screens and four other files after them (about 28 KB; it says why each may).
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
-# Wi-Fi and lwIP buffers go to PSRAM when it has room. The display's DMA
-# buffers (two bands of 11.8 KB, components/halo) must be internal, and
-# internal RAM is the pool this board runs out of first.
+# lwIP's buffers and the Wi-Fi driver's dynamic ones go to PSRAM when it has
+# room. The driver's static DMA buffers do not: esp_wifi_init() takes 65 KB of
+# internal RAM, most of it 16 receive and 16 send buffers of 1.7 KB (with this
+# option ESP-IDF raises the receive ones from 10 and makes the send ones
+# static). The display's DMA buffers (two bands of 11.8 KB, components/halo)
+# must be internal too, and internal RAM is the pool this board runs out of
+# first.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # TCP send buffer: how much of a clip's upload lwIP holds unacknowledged.
