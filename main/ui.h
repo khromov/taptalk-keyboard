@@ -45,6 +45,14 @@ void ui_set_clip(uint32_t ms, int peak);
  * once (its tone, its event). */
 void ui_note_hw_button(void);
 
+/* The CPU back at 240 MHz now. While the screen is dimmed or dark it runs at
+ * 80 (ui/ui_power.h), and the frame task puts it back when the screen lights,
+ * a frame later; BOOT and PWR call this first, so that their tone, the
+ * recording and the typing never run at a third of the speed. About 0.12 ms
+ * (the core's voltage is raised first and settles); nothing when the clock is
+ * already at 240. */
+void ui_full_speed(void);
+
 void ui_set_wifi(bool connected);
 void ui_set_usb(bool connected);
 

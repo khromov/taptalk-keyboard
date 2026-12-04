@@ -233,9 +233,22 @@ Measured on the device in setup-hotspot mode with Bluetooth on: about 60 KB of
 internal heap free, largest block 31 KB. The boot log prints the internal heap
 after the display comes up, and what Bluetooth took.
 
-The CPU stays at 240 MHz (`halo_cpu_scaling(false)`). Halo would otherwise drop
-it to 80 MHz whenever the screen is still, by writing the clock registers
-directly: measured and safe on a watch with its radios off, and neither here.
+The CPU runs at 240 MHz while the screen is lit and at 80 MHz while it is
+dimmed or dark (`main/ui/ui_power.h`): Halo's own clock scaling, which writes
+the clock registers directly, lowers it after 30 frames with nothing drawn and
+raises it before any frame it draws; whatever lights the screen raises it
+first, and BOOT and PWR raise it before their tone (`ui_full_speed()`). Lit,
+Halo never touches it, so an upload or typing under a lit screen runs at full
+speed. Both clocks come from the PLL, so the switch moves nothing else: the
+APB clock stays at 80 MHz (SPI, UART, the watchdogs), I2C counts the crystal,
+I2S the PLL's 160 MHz, the FreeRTOS tick and `esp_timer` the systimer
+(crystal), flash and PSRAM keep their speed (the S3 changes it only for a
+crystal CPU clock), and `esp_rom_delay_us()` is rescaled with the switch. That
+is all ESP-IDF's own frequency scaling does when it moves between 240 and
+80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), which it does at any moment with
+the radios running, and 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and
+Bluetooth on (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80`; its Wi-Fi power-save
+example's default maximum).
 ESP-IDF power management stays off, because Halo switches the CPU clock itself
 and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.

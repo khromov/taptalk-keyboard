@@ -22,6 +22,18 @@
 // the picture or wake the screen wakes the frames as well, for the next refresh as before (halo_frame_wake: a touch,
 // BOOT and PWR, whatever ui.h's setters change, the worker's findings, the battery); what this screen does by the clock
 // alone — the minute's shift — comes at most three refreshes late.
+//
+// Dimmed or dark, the CPU also runs at 80 MHz instead of 240: Halo's own clock scaling (halo_cpu_scaling), which lowers
+// it after 30 frames with nothing drawn (2 s) and goes back to full speed before any frame it draws. Lit, it stays
+// at 240 MHz all along, as it always did. Whatever lights the screen passes through power_tick, which puts the clock
+// back before the rest of the frame is computed; BOOT and PWR do not wait for that: the button task puts it back
+// itself, before the tone (ui_full_speed). A dictation lights the screen at its press, so its recording, upload and
+// typing all run at 240 MHz. What runs while the screen stays dimmed — the radios' upkeep, a Bluetooth host coming
+// back, the settings page on the LAN — runs at 80: a clock ESP-IDF supports with Wi-Fi and Bluetooth on (an 80 MHz
+// default CPU clock; its Wi-Fi power-save example's maximum), and the switch is the one its frequency scaling makes at
+// any moment, radios running (arduino_shim.cpp). The peripherals do not notice: the APB clock stays 80 MHz, the tick
+// and esp_timer count the crystal, I2S runs from the PLL's 160 MHz, I2C from the crystal, and esp_rom_delay_us()
+// follows the switch.
 // Included from ui.cpp, last.
 
 #define PW_DIM_BRIGHT 28  // the dimmed panel (of 255); never more than half of the brightness set
@@ -35,6 +47,19 @@ static int64_t pw_active_us;             // the last touch, button or dictation
 static bool pw_swallow;                  // the finger that woke the screen is still down: it presses nothing
 static int pw_sent = -1;                 // the brightness last sent to the panel
 static bool pw_awake = true;             // the panel as last asked (halo_display_on): asleep while dark
+static bool pw_slow;                     // Halo may lower the CPU's clock (dimmed or dark); under pw_cpu_mux
+static portMUX_TYPE pw_cpu_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// The CPU's clock as the screen wants it: lit — full speed, at once; dimmed or dark — Halo's to lower once nothing is
+// drawn. From the frame task every frame (a register read when nothing changes), and from ui_full_speed() on any task
+// (lit = true), which takes Halo's scaling away until the next frame looks again: the screen then either lights (the
+// press's ui_note_hw_button) and keeps it, or is still dimmed and hands it back
+static void pw_cpu(bool lit) {
+  portENTER_CRITICAL(&pw_cpu_mux);
+  if (pw_slow == lit) halo_cpu_scaling(pw_slow = !lit);
+  if (lit && getCpuFrequencyMhz() != CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ) setCpuFrequencyMhz(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ);
+  portEXIT_CRITICAL(&pw_cpu_mux);
+}
 
 static uint8_t pw_start_level() {  // the first frame's brightness
 #if UI_DEBUG
@@ -88,6 +113,7 @@ static void power_tick(float dt) {
       break;
     }
   }
+  pw_cpu(pw_mode != PW_DIM && pw_mode != PW_DARK);  // lit again: full speed before the rest of this frame
   // The touch that woke the screen is nobody's: hidden from every screen until the finger has lifted. From a dark
   // screen halo_finger first shows it a frame later, once the panel is awake: until the touch chip has let go too
   if (pw_swallow) {

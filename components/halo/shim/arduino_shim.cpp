@@ -5,16 +5,22 @@
 #include <unistd.h>
 
 #include "driver/temperature_sensor.h"
+#include "esp_private/esp_timer_private.h"
 #include "soc/rtc.h"
 
 // ---------- CPU clock (esp32-hal-cpu.c). On the S3 the APB clock stays 80 MHz at 80/160/240, the FreeRTOS tick
 // comes from the systimer, so the switch is just this. Do NOT combine with CONFIG_PM_ENABLE: esp_pm would fight it.
+// Between 80 and 240 MHz (both from the PLL) this is all ESP-IDF's own frequency switching does on the S3 (esp_pm,
+// pm_impl.c do_switch(): the CCOMPARE update is for a CCOUNT tick, the flash and PSRAM speed change for an XTAL
+// clock), and under the same lock, esp_timer's. The lock also makes it one switch at a time, the look and the switch
+// together: Halo switches from its frame task, VocaKey from others (ui.h, ui_full_speed())
 bool setCpuFrequencyMhz(uint32_t mhz) {
   rtc_cpu_freq_config_t cur, conf;
-  rtc_clk_cpu_freq_get_config(&cur);
-  if (cur.freq_mhz == mhz) return true;
   if (!rtc_clk_cpu_freq_mhz_to_config(mhz, &conf)) return false;
-  rtc_clk_cpu_freq_set_config_fast(&conf);
+  esp_timer_private_lock();
+  rtc_clk_cpu_freq_get_config(&cur);
+  if (cur.freq_mhz != mhz) rtc_clk_cpu_freq_set_config_fast(&conf);
+  esp_timer_private_unlock();
   return true;
 }
 

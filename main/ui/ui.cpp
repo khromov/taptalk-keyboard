@@ -431,9 +431,9 @@ static void worker_task(void *) {
 #endif
   start_ok = halo_begin(update, draw, cfg);
   if (start_ok) {
-    // The clock stays at full speed. Halo would drop it to 80 MHz whenever the screen is still, by writing the clock
-    // registers directly. HaloWatch does that with its radios off; with Wi-Fi and Bluetooth running it is untried,
-    // and a third of the speed would also slow an upload or a burst of typing that happens under a still screen
+    // The clock stays at full speed while the screen is lit. Halo would drop it to 80 MHz whenever the screen is
+    // still, a dictation's upload or typing under a lit screen included; ui_power.h lets it do that only while the
+    // screen is dimmed or dark (pw_cpu)
     halo_cpu_scaling(false);
   }
   xSemaphoreGive(started);
@@ -617,6 +617,10 @@ extern "C" void ui_set_clip(uint32_t ms, int peak) {
 extern "C" void ui_note_hw_button(void) {
   model_hw_button = true;
   halo_frame_wake();
+}
+
+extern "C" void ui_full_speed(void) {
+  pw_cpu(true);  // ui_power.h
 }
 
 extern "C" void ui_set_wifi(bool connected) {

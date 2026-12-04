@@ -74,6 +74,7 @@ static void pwr_poll(void)
     if (!(ev & UI_PWR_CLICK)) {
         return;
     }
+    ui_full_speed(); /* first: see ui.h */
     if (!app_sm_can_undo()) {
         ESP_LOGI(TAG, "PWR Undo: nothing typed to undo");
         beeper_play(BEEP_ERROR);
@@ -141,6 +142,7 @@ static void button_task(void *arg)
         pressed = level_pressed;
 
         if (pressed) {
+            ui_full_speed(); /* first, before the tone: see ui.h */
             may_send = can_act();
             held     = false;
             down_us  = esp_timer_get_time();
