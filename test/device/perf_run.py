@@ -4,8 +4,8 @@ collects what the performance work is judged by into a JSON file, a compare mode
 snapshots with their own compare.
 
   PY=~/.local/share/uv/tools/esptool/bin/python          # has pyserial; nothing else is needed
-  $PY test/device/perf_run.py run -o DIR/NAME.json [--label L] [--stt N] [--stt-secs 5,30] [--gap S] [--settle S]
-                                                          [--no-stt] [--no-frames]
+  $PY test/device/perf_run.py run -o DIR/NAME.json [--label L] [--stt N] [--stt-secs 5,30] [--gap S] [--stt-db DB]
+                                                          [--settle S] [--no-stt] [--no-frames]
   $PY test/device/perf_run.py shots -o DIR [--label L]
   $PY test/device/perf_run.py compare A.json B.json ...           one column per file
   $PY test/device/perf_run.py compare base=DIR_A var=DIR_B ...    one column per group: medians over its runs
@@ -447,6 +447,9 @@ def parse_stt(lines):
         if m:
             cur.update(wav_bytes=int(m.group(1)), host=urlparse(m.group(2)).hostname, model=m.group(3),
                        body_bytes=int(m.group(4)))
+        m = re.search(r"bench: stt \d+/\d+: levelled clip crc32 ([0-9a-f]{8})", t)
+        if m:
+            cur["clip_crc"] = m.group(1)
         m = TIMING.search(t)
         if m:
             cur.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
@@ -560,7 +563,7 @@ def cmd_run(a):
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     dev = Dev(port, log_path)
     res = {"kind": "run", "label": a.label, "date": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "stt_runs": a.stt, "stt_secs": a.stt_secs, "gap_s": a.gap}
+           "stt_runs": a.stt, "stt_secs": a.stt_secs, "gap_s": a.gap, "stt_db": a.stt_db}
     try:
         print("resetting the board, reading the boot ...")
         start, b = boot(dev)
@@ -580,7 +583,7 @@ def cmd_run(a):
             for secs in [int(s) for s in a.stt_secs.split(",") if s]:
                 print(f"stt bench: {a.stt} x {secs} s ...")
                 i = len(dev.lines)
-                dev.send(f"stt bench {a.stt} {secs} {a.gap}")
+                dev.send(f"stt bench {a.stt} {secs} {a.gap}" + (f" {a.stt_db}" if a.stt_db else ""))
                 j, m = dev.wait(r"bench: stt: done, (\d+) of (\d+) ok", a.stt * (secs + 90 + a.gap) + 30, i)
                 if j is None:
                     print("  no end of the bench seen", file=sys.stderr)
@@ -859,14 +862,21 @@ def cmd_compare(a):
         if len(vals) > 1 and all(isinstance(v, (int, float)) for v in (vals[0], vals[-1])):
             delta = f"   {vals[-1] - vals[0]:+.1f}"
         print(k.ljust(w0) + "  " + "  ".join(cells) + delta)
-    # What each build transcribed: a change in what the server hears shows here
+    # What each build uploaded and transcribed: a change in what the server hears shows here
     for name, runs in groups:
-        seen = {}
+        seen, crcs = {}, {}
         for r in runs:
             for s in r.get("stt") or []:
                 if s.get("transcript"):
                     seen.setdefault((s.get("secs"), s["transcript"]), 0)
                     seen[(s.get("secs"), s["transcript"])] += 1
+                if s.get("clip_crc"):
+                    key = (s.get("secs"), r.get("stt_db") or 0, s["clip_crc"])
+                    crcs[key] = crcs.get(key, 0) + 1
+        if crcs:
+            print(f"\n{name}: levelled clips (crc32)")
+            for (secs, db, c), n in sorted(crcs.items(), key=lambda x: (x[0][0] or 0, x[0][1], -x[1])):
+                print(f"  {secs:>2} s {db:+d} dB x{n}: {c}")
         print(f"\n{name}: transcripts")
         for (secs, t), n in sorted(seen.items(), key=lambda x: (x[0][0] or 0, -x[1])):
             print(f"  {secs:>2} s x{n}: {t[:150]}{'...' if len(t) > 150 else ''}")
@@ -1032,6 +1042,8 @@ def main():
     r.add_argument("--stt", type=int, default=3, help="uploads per clip length (default 3)")
     r.add_argument("--stt-secs", default="5,30", help="clip lengths, seconds (default 5,30)")
     r.add_argument("--gap", type=int, default=3, help="seconds between uploads (default 3)")
+    r.add_argument("--stt-db", type=int, default=0, help="the canned clip this many dB louder (default 0; 28 and up "
+                   "engage the level stage's limiter)")
     r.add_argument("--settle", type=float, default=30, help="seconds at Ready before measuring (default 30)")
     r.add_argument("--no-stt", action="store_true")
     r.add_argument("--no-frames", action="store_true")

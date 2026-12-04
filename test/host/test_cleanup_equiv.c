@@ -288,6 +288,125 @@ static void generated(void)
     free(tmp);
 }
 
+/* A quiet floor with a tone burst in its middle third (speech, to the
+ * measure: about +9 dB of gain), and full-scale samples at the given places,
+ * alternately positive and negative, `width` in a row. */
+static void make_peaks(int16_t *out, size_t n, const size_t *at, int count, int width)
+{
+    for (size_t i = 0; i < n; i++) {
+        const bool burst = i >= n / 3 && i < 2 * n / 3;
+        out[i] = sat(3.0 * bipolar() + (burst ? 1000.0 * sin(2.0 * PI_D * 300.0 * (double)i / 16000.0) : 0.0));
+    }
+    for (int c = 0; c < count; c++) {
+        for (int k = 0; k < width && at[c] + (size_t)k < n; k++) {
+            out[at[c] + (size_t)k] = (c + k) % 2 ? -32768 : 32767;
+        }
+    }
+}
+
+/* The limiter's shortcuts (PERF_REPORT.md L6) at their edges: the limiter's
+ * queue runs only where a look-ahead window holds a sample over the limit,
+ * found by a scan that looks a stretch ahead at a time; elsewhere the
+ * reduction is let go without it, and once it has settled samples are only
+ * multiplied. So: peaks in the first window, at the look-ahead's edge, on
+ * the clip's last samples, around where the scan's stretches end, back to
+ * back, just before and after the reduction settles, runs of them, and very
+ * short clips. Each with every parameter set: with the high-pass off, the
+ * peaks stay exactly where they are put. */
+static void limiter_edges(void)
+{
+    const size_t la = 16000 * 2 / 1000, n = 8000; /* LOOKAHEAD_MS in samples; 0.5 s */
+    size_t at[2];
+    for (size_t p = 0; p < 2 * la + 4; p++) { /* the first windows */
+        at[0] = p;
+        make_peaks(src, n, at, 1, 1);
+        run_params(src, n, 16000, "peak near the start", true);
+    }
+    for (size_t p = n - 2 * la - 4; p < n; p++) { /* the last windows, and the last sample */
+        at[0] = p;
+        make_peaks(src, n, at, 1, 1);
+        run_params(src, n, 16000, "peak near the end", true);
+    }
+    for (size_t p = 990; p < 1110; p++) { /* where the scan's first stretch (1024 past a window) ends */
+        at[0] = p;
+        make_peaks(src, n, at, 1, 1);
+        run_params(src, n, 16000, "peak at a scan edge", true);
+    }
+    for (size_t p = 2040; p < 2140; p += 3) { /* and its second */
+        at[0] = p;
+        make_peaks(src, n, at, 1, 1);
+        run_params(src, n, 16000, "peak at a scan edge", true);
+    }
+    for (size_t d = 1; d < 2 * la + 4; d++) { /* two, their windows overlapping, touching, apart */
+        at[0] = 3000, at[1] = 3000 + d;
+        make_peaks(src, n, at, 2, 1);
+        run_params(src, n, 16000, "peaks back to back", true);
+    }
+    /* No gain and no high-pass: the limit is the ceiling, and a sample stays
+     * what it is. One at the limit, one either side. */
+    cleanup_params_t flat = CLEANUP_DEFAULTS;
+    flat.max_gain_db      = 0.0f;
+    flat.highpass_hz      = 0.0f;
+    const int32_t limit   = (int32_t)(32768.0f * powf(10.0f, flat.ceiling_dbfs / 20.0f));
+    for (int32_t v = limit - 1; v <= limit + 2; v++) {
+        make_peaks(src, n, at, 0, 1);
+        src[3000]  = (int16_t)v;
+        src[n - 1] = (int16_t)-v;
+        run_case(src, n, 16000, &flat, "a sample at the limit");
+    }
+    for (int w = 2; w <= (int)(2 * la + 2); w += 5) { /* runs over the limit */
+        at[0] = 1040;
+        make_peaks(src, n, at, 1, w);
+        run_params(src, n, 16000, "a run of peaks", true);
+        at[0] = n - (size_t)w;
+        make_peaks(src, n, at, 1, w);
+        run_params(src, n, 16000, "a run of peaks at the end", true);
+    }
+
+    /* A second peak as the reduction from the first settles. Settles: the
+     * release's fixed point (1 - 2^-24 or 1), from a full-scale sample's
+     * reduction with no gain. Worked out here in floats much as cleanup.c
+     * does it; a compiler may round a step differently, so the second peak
+     * sweeps well either side of it. */
+    const float release = expf(-1.0f / (16000.0f * 60.0f / 1000.0f));
+    float c = (float)(((uint32_t)limit << 16) / 32768u) * (1.0f / 65536.0f);
+    size_t settle = 0;
+    while (1.0f - (1.0f - c) * release != c) {
+        c = 1.0f - (1.0f - c) * release;
+        settle++;
+    }
+    CHECK(settle > 5000 && settle < 30000);
+    const size_t m = 2000 + settle + 2 * la + 400;
+    for (size_t d = settle + la - 60; d <= settle + la + 60; d++) {
+        at[0] = 1000, at[1] = 1000 + d;
+        make_peaks(src, m, at, 2, 1);
+        run_case(src, m, 16000, &flat, "a peak as the reduction settles"); /* the reduction worked out above */
+        run_case(src, m, 16000, &CLEANUP_DEFAULTS, "a peak as the reduction settles");
+    }
+
+    /* Speech that the gain raises, long after a peak's reduction has settled
+     * (at 1 - 2^-24, not 1): eight seconds of samples multiplied by both. */
+    for (int k = 0; k < 3; k++) {
+        const size_t len = (size_t)16000 * 10;
+        make_noise(src, len, 3.0, 0.0);
+        const double amp = 500.0 + 700.0 * k, hz = 190.0 + 40.0 * k;
+        for (size_t i = 16000; i < len - 16000; i++) {
+            src[i] = sat(3.0 * bipolar() + amp * sin(2.0 * PI_D * hz * (double)i / 16000.0));
+        }
+        src[4800 + (size_t)k] = k % 2 ? -32768 : 32767;
+        run_params(src, len, 16000, "speech after a settled reduction", true);
+    }
+
+    /* Very short clips, a peak anywhere in them. */
+    for (size_t k = 1; k <= 3 * la; k++) {
+        for (size_t p = 0; p < k; p += 1 + k / 8) {
+            at[0] = p;
+            make_peaks(src, k, at, 1, 1);
+            run_params(src, k, 16000, "a short clip with a peak", true);
+        }
+    }
+}
+
 /* ---------- Real clips, opt-in (make equiv-clips) ---------- */
 
 static uint32_t rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -361,6 +480,7 @@ int main(int argc, char **argv)
     if (!src || !a || !b || !sa || !sb) return 2;
 
     generated();
+    limiter_edges();
     if (argc > 1) clips(argc, argv);
 
     /* Proof the cases reach the paths that matter, not only that they agree. */

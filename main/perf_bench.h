@@ -17,12 +17,15 @@ extern "C" {
 #endif
 
 #if PERF_HARNESS
-/* `stt bench [RUNS [SECONDS [GAP]]]`: uploads the canned dictation
- * (test/device/bench_speech.wav, repeated to SECONDS) RUNS times, GAP seconds
- * apart, levelled and sent by the code a dictation's release runs
- * (app_sm_bench_upload()). Logs each transcript and the request's timing.
- * Never types, never touches Undo or the screen. Runs only while the device
- * is Ready with no upload running. Defaults: 1 run, 5 s, 3 s apart. */
+/* `stt bench [RUNS [SECONDS [GAP [DB]]]]`: uploads the canned dictation
+ * (test/device/bench_speech.wav, repeated to SECONDS, DB louder) RUNS times,
+ * GAP seconds apart, levelled and sent by the code a dictation's release runs
+ * (app_sm_bench_upload()). Logs each transcript, the request's timing and the
+ * levelled clip's CRC. Never types, never touches Undo or the screen. Runs
+ * only while the device is Ready with no upload running. Defaults: 1 run,
+ * 5 s, 3 s apart, 0 dB.
+ * `stt level [RUNS [SECONDS [DB]]]`: the same clip through the level stage
+ * alone (audio_clip_level()), uploaded nowhere: its time and CRC. */
 void perf_stt_command(const char *args);
 
 /* `kbd type [ascii|intl]`: TYPES A PARAGRAPH INTO THE PAIRED COMPUTER, through

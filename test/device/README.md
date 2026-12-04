@@ -8,7 +8,7 @@ judged against the same yardstick and can show that it changes nothing it should
 | Host | The level stage against a frozen copy of itself, byte for byte | `test/host/test_cleanup_equiv.c`, `make equiv-clips` |
 | Host | What every layout types for a fixed corpus, against golden numbers | `test/host/test_typesnap.c` |
 | Board, every build | One timing line per upload | `main/stt_client.c` |
-| Board, bring-up builds | `stt bench`: an upload of a canned dictation through the dictation's own path | `main/perf_bench.c` |
+| Board, bring-up builds | `stt bench`: an upload of a canned dictation through the dictation's own path; `stt level`: its level stage alone | `main/perf_bench.c` |
 | Board, bring-up builds | `kbd type`: a paragraph typed through the real typing path, timed. **It types.** | `main/perf_bench.c` |
 | Host + board | One command: boot, heap, stacks, CPU, uploads, frame rate, into JSON; compare runs | `test/device/perf_run.py` |
 | Host + board | Snapshots of eight screens, and a pixel compare | `test/device/perf_run.py shots` |
@@ -53,11 +53,17 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 The level stage logs its own line between the request's `POST` line and the timing line:
 `audio: levelled in N ms: speech …; limiter on M samples …`.
 
-### `stt bench [RUNS [SECONDS [GAP]]]` (bring-up builds)
+### `stt bench [RUNS [SECONDS [GAP [DB]]]]` (bring-up builds)
 
 Uploads `test/device/bench_speech.wav` (one sentence, 4.5 s, at the level the microphone gives speech; made by
 `make_bench_clip.py`, embedded only in bring-up builds), repeated to SECONDS (whole sentences, then a quiet hiss),
 RUNS times, GAP seconds apart. Defaults 1, 5, 3; at most 50 runs of 60 s.
+
+DB (0 to 40, default 0) records the clip that much louder, held at full scale, as a voice close to the microphone
+would. The level stage's limiter never engages on the clip as it is: the gain that brings its speech to the target
+leaves every peak under the ceiling. From about 28 dB it does: speech at -14 dBFS, no gain, the peaks over -1 dBFS
+limited (5% of the samples, at most 0.3 dB, about what a loud real dictation gives); at 30 the peaks clip and half
+the samples are limited; from 34, 80% and more.
 
 - The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`) and through `app_sm_bench_upload()`,
   which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: `stt_start()`, the level
@@ -70,9 +76,20 @@ RUNS times, GAP seconds apart. Defaults 1, 5, 3; at most 50 runs of 60 s.
 - The level stage runs on the bench's task: core 1 at priority 5 like `app_sm`, with its stack in PSRAM so that the
   bench leaves internal RAM as a dictation does. Its `levelled in` is comparable between builds, a little slower
   than in a dictation.
-- Each run ends with `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
-  T runs from just before `stt_start()` to the answer, the level stage included. The transcript is in the log so
-  that a run that changes what the server hears shows. `bench: stt: done, K of N ok` closes the set.
+- Each run ends with `bench: stt i/N: levelled clip crc32 X`, the CRC of the WAV as uploaded (header and levelled
+  samples), then `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
+  T runs from just before `stt_start()` to the answer, the level stage included. The CRC is the same on two builds
+  that level the same clip the same way, byte for byte (a level stage that must not change the audio is checked
+  with it on the board), and the transcript is in the log so that a run that changes what the server hears shows.
+  `bench: stt: done, K of N ok` closes the set.
+
+### `stt level [RUNS [SECONDS [DB]]]` (bring-up builds)
+
+The same clip as `stt bench` (SECONDS long, DB louder) through the level stage alone, on the bench's task, uploaded
+nowhere: per run, `audio: levelled in N ms …` and `bench: level i/N: levelled clip crc32 X`. The stage's time
+without a connection running beside it (in a dictation, and in `stt bench`, it shares PSRAM and the cores with the
+TLS handshake), as many runs as wanted at no upload. Defaults 1, 5, 0. Refused like the bench unless the device is
+Ready with no upload running.
 
 ### `kbd type [ascii|intl]` (bring-up builds) — TYPES INTO THE COMPUTER
 
@@ -169,7 +186,8 @@ $PY test/device/perf_run.py run -o build-perf-x/var-1.json --label var
    whichever comes later (with a quick DHCP, Ready comes first).
 2. 30 s at Ready (`--settle`), then the next `diag` line, then `sys` twice, 10 s apart: the second one's CPU column
    covers those 10 s (the first covers the whole boot).
-3. `stt bench 3 5 3`, then `stt bench 3 30 3` (`--stt`, `--stt-secs`, `--gap`; `--no-stt` skips them).
+3. `stt bench 3 5 3`, then `stt bench 3 30 3` (`--stt`, `--stt-secs`, `--gap`, `--stt-db` for DB; `--no-stt`
+   skips them).
 4. `sys` again: the lowest internal heap the uploads left (`lowest ever`).
 5. Demo mode on (confirmed), the screens' made-up world (`tools/video/scene.py`'s), then for each of Ready,
    listening (`ui voice 1`), transcribing, and Settings opened and closed (the gear, then `back`, every 1.5 s): two
@@ -188,7 +206,7 @@ What the JSON holds:
 | `boot.*` | `psram_memtest_ms`, `dhcp_ms` (connected → got ip), `wifi_retries` (disconnects before Ready), and the boot's heap lines: `after_display_kb`, `bt_took_kb`, `bt_left_kb`, `bt_left_blk_kb`, `boot_free_kb` |
 | `idle_diag` | the `diag` line at Ready + 30 s: internal heap and largest block, DMA heap and largest block, PSRAM, beats |
 | `idle_sys` | `sys` at Ready + 40 s: internal free / largest / lowest ever, DMA, PSRAM (KB, rounded down), CPU load per core and per task over 10 s, every task's stack high-water mark (bytes free) |
-| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, endpoint host and model |
+| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model |
 | `sys_after_stt` | `sys` after the uploads: `internal_lowest_kb` is the dictation path's low point |
 | `frames` | per screen: the fps lines (`frame_ms` average and `frame_max_ms`, `fps`, `behind_pct` of frames drawn behind the scan, `update_ms`, `missed`, `late`) and `bench_ms`, Halo's whole frame drawn on one core |
 | `sys_end` | `sys` at the end; Halo's `bench` has kept 11.8 KB of internal RAM by then |
@@ -205,7 +223,8 @@ $PY test/device/perf_run.py compare build-perf-baseline/ build-perf-x/      # a 
 
 Quote a `NAME=` argument that has a `*` (zsh refuses an unmatched glob; the tool expands it itself). One column
 per group, each figure the median over the group's runs (and within a run, over its uploads and fps
-lines), and the last column minus the first. Then every transcript each group got, with how often.
+lines), and the last column minus the first. Then every levelled clip's CRC and every transcript each group got,
+with how often.
 
 ### `listen` and `typing`: ms per typed character
 
@@ -267,8 +286,11 @@ the A/B against the commit before yours is what counts.
 ## On the host
 
 - `make test` runs `test_cleanup_equiv` twice (host flags, and `-O2 -ffp-contract=fast` as the device builds
-  `cleanup.c`): 1,169 generated clips, byte-identical output and bit-identical report against `cleanup_ref.c`, the
-  level stage as it was before the performance work. Never edit `cleanup_ref.c`.
+  `cleanup.c`): 6,840 generated clips, byte-identical output and bit-identical report against `cleanup_ref.c`, the
+  level stage as it was before the performance work. Never edit `cleanup_ref.c`. 5,671 of them are about the
+  limiter's shortcuts (PERF_REPORT.md L6): peaks in the first and last windows, at the look-ahead's edge, where
+  its scan's stretches end, back to back, at the limit and either side, as the reduction settles, long after it
+  has, and in very short clips.
 - `make equiv-clips` runs the same on every WAV in `scripts/audio-tap/clips/` (the owner's dictations; local only,
   never committed, nothing printed but counts): at +0, +6 and +12 dB, 30 tail cuts each, and all of them end to end.
 - `test_typesnap` freezes what every layout types for 18 transcripts. If a change is meant to change what is typed,
