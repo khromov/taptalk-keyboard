@@ -253,6 +253,29 @@ ESP-IDF power management stays off, because Halo switches the CPU clock itself
 and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
 
+## The vector unit (PIE)
+
+The S3's cores have a SIMD extension, PIE: eight 128-bit registers (`q0`-`q7`),
+16-byte loads and stores, and lane-wise integer arithmetic (8- and 16-bit
+multiplies, no 32-bit multiply, no float lanes). Nothing reaches it by itself:
+GCC (esp-15.2) never emits it, no ESP-IDF code in the image uses it, and
+`memcpy` and `memset` are the ROM's 32-bit loops. Halo uses it, in inline
+assembly, for two loops that only move memory (`components/halo/patches/0012`):
+clearing a band and turning it 180° for the Upside down rotation, each about
+three times as fast as the plain loop; `bench pie` checks both against the
+plain loops on the board. The rest of drawing is float maths and 32-bit
+products, and the level stage is float too: PIE has nothing to offer them.
+
+FreeRTOS treats the unit as coprocessor 3 and saves it lazily, like the FPU: a
+task switch disables it, and the next task that uses it traps once while the
+registers change owner (`_xt_coproc_exc`, `components/xtensa/xtensa_vectors.S`
+in ESP-IDF; the save area is already on every task's stack). Any task may use
+it; an interrupt handler may not. With `CONFIG_FREERTOS_FPU_IN_ISR` off, the
+trap panics there, and while the interrupted task holds the unit there is no
+trap at all: the handler would overwrite that task's registers. For the same
+reason `memcpy` must not become a PIE copy (2.5 times faster on a band), as
+interrupt handlers call it.
+
 ## The accelerometer
 
 **The QMI8658 keeps its state across an ESP32 reset.** Until it is soft-reset
