@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Reproduce the CI release image locally, into web/firmware/.
+# Reproduce the CI release image locally, into web/static/firmware/.
 #
 # CI is the source of truth (.github/workflows/deploy-pages.yml); this exists so
-# you can inspect the exact bytes before they are published.
+# you can inspect the exact bytes before they are published. It lands where
+# web/static/manifest.json points, so `npm run dev` (or `npm run build` and
+# `npm run preview`) in web/ serves it, and the site's installer flashes it.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,7 +13,7 @@ cd "$REPO_ROOT"
 VERSION="1.0.0"
 BUILD="build"
 # For the V2 board (CO5300 + CST820); see docs/hardware.md.
-OUT="web/firmware/vocakey-v${VERSION}-esp32s3-merged.bin"
+OUT="web/static/firmware/vocakey-v${VERSION}-esp32s3-merged.bin"
 
 if [ -f main/secrets.h ]; then
   echo "error: main/secrets.h is present. A binary built from this tree would embed" >&2
@@ -53,7 +55,7 @@ fi
 
 tools/idf.sh build
 
-mkdir -p web/firmware
+mkdir -p web/static/firmware
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
   --tmpfs "/opt/esp/root_managed_components:rw,uid=$(id -u),gid=$(id -g),mode=0755" \
   -v "${REPO_ROOT}:/project" -w /project espressif/idf:v6.1.1 bash -lc "
@@ -67,4 +69,5 @@ esptool --chip esp32s3 merge-bin \
 
 echo
 ls -l "${OUT}"
-echo "flash at offset 0x0; ESP Web Tools reads web/manifest.json"
+echo "flash at offset 0x0; ESP Web Tools reads web/static/manifest.json"
+echo "to install it from the browser: cd web && npm run dev, then open the page it prints"

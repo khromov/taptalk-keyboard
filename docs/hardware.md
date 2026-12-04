@@ -244,9 +244,13 @@ the new port. This is why TinyUSB is the *last* thing boot does.
 
 **Reflashing needs the buttons.** esptool can no longer reset the board into
 the ROM bootloader over USB, because the port it would talk to is a keyboard,
-and there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`. To
-force the ROM bootloader:
+and there is no RESET button — `CHIP_PU` is driven by the AXP2101's `PWROK`.
+The buttons do not reset it either while the firmware runs: BOOT is
+hold-to-talk and a tap of PWR is Undo. BOOT (GPIO0) picks the ROM bootloader
+only as the chip comes up, so switch the board off and hold BOOT while it comes
+back on:
 
+    hold PWR until the screen goes dark, then
     hold BOOT, tap PWR (or unplug/replug USB-C), release BOOT
 
 Then flash. This applies to the browser installer too. `tools/flash.sh` passes

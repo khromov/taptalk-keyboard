@@ -7,7 +7,7 @@ standard keyboard.
 *Formerly TapTalk Keyboard, forked from
 [jrfferreira/taptalk-keyboard](https://github.com/jrfferreira/taptalk-keyboard).*
 
-[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/media/vocakey-showcase.jpg)](web/media/vocakey-showcase.mp4)
+[![A 30-second video: the device beside a computer. Holding its button turns it into a red wave that follows the voice, the words are typed into the computer, and Send presses Enter; then its settings and the setup QR code. Click to play.](web/static/media/vocakey-showcase.jpg)](web/static/media/vocakey-showcase.mp4)
 
 *30 seconds, no sound. The device's screen is the real firmware, recorded frame
 by frame ([`tools/video`](tools/video/README.md#the-finished-videos-composepy)).*
@@ -293,8 +293,9 @@ tools/flash.sh
 > [!NOTE]
 > **This board has no RESET button** — `CHIP_PU` is driven by the AXP2101. And
 > once the firmware runs, it owns the USB port as a keyboard, so nothing can
-> reset it into the bootloader on its own. To flash: **hold BOOT, tap PWR,
-> release BOOT.**
+> reset it into the bootloader on its own: while it runs, BOOT and PWR are its
+> Talk, Send and Undo buttons. To flash: switch it off (hold PWR until the
+> screen goes dark), then **hold BOOT, tap PWR, release BOOT.**
 
 ### Bring-up build
 
@@ -344,6 +345,29 @@ python3 tools/preview_portal.py   # setup hotspot on :4174, home network on :417
 `main/ui/assets/halo.conf` with HaloWatch's own generator, downloading the
 fonts on first use. The output is committed, so a normal build does not need
 it.
+
+### Website
+
+The website and its browser installer are a SvelteKit app in `web/`. CI builds
+it and publishes it to GitHub Pages with the firmware image beside it. Needs
+Node 22.17 or later, or Node 24+.
+
+```sh
+cd web && npm ci && npm run dev
+```
+
+After `tools/release.sh`, the local site's installer flashes the image it built.
+
+The 3D device's screen plays real captures of the firmware:
+`tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
+into `build/video/takes-site/<scene>/` with `tools/video/capture.py`
+([tools/video](tools/video/README.md#the-websites-screens)), then cut into
+frames for the page (and `site-smooth.scene` into the 60 fps loop under
+`web/static/media/`):
+
+```sh
+build/assets-venv/bin/python tools/site_screens.py
+```
 
 ## Layout
 
@@ -396,9 +420,11 @@ tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
                    keymap table), gen_keymap_mac.py, portal/form.html and
                    portal_page.py (the settings page, and what turns it into the
                    literal in provisioning.c), preview_portal.py (that page from
-                   a mock device)
+                   a mock device), video/ (records the screens as video),
+                   site_screens.py (the website's screen frames)
 sdkconfig.bringup  the bring-up build's overrides
-web/               the installer page, published to GitHub Pages
+web/               the website and browser installer (SvelteKit), published to
+                   GitHub Pages
 ```
 
 ## Docs
@@ -416,4 +442,6 @@ web/               the installer page, published to GitHub Pages
 
 Original source is [CC0](LICENSE) — public domain. Binaries built from this repo
 statically link Apache-2.0 and MIT components, and carry glyphs from fonts under
-the SIL Open Font License and icons under CC BY 4.0; see [NOTICE](NOTICE).
+the SIL Open Font License and icons under CC BY 4.0. The website bundles Svelte,
+SvelteKit and three.js (MIT), ESP Web Tools (Apache-2.0) and fonts under the SIL
+Open Font License. See [NOTICE](NOTICE).

@@ -1,0 +1,32 @@
+import adapter from '@sveltejs/adapter-static';
+import { sveltekit } from '@sveltejs/kit/vite';
+import { defineConfig } from 'vite';
+
+// GitHub Pages serves the site from https://khromov.github.io/vocakey/, so CI builds with BASE_PATH=/vocakey.
+// Local dev and `vite preview` serve it from the root.
+const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
+
+export default defineConfig({
+	plugins: [
+		sveltekit({
+			compilerOptions: {
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+			// One prerendered page. The firmware image that static/manifest.json points at is added by CI
+			// (and tools/release.sh) after the build, so the prerenderer must not try to follow it.
+			adapter: adapter({ strict: true }),
+			paths: { base, relative: true },
+			prerender: {
+				handleHttpError: ({ path, message }) => {
+					if (path.includes('/firmware/')) return;
+					throw new Error(message);
+				}
+			}
+		})
+	],
+	build: {
+		// three.js is one chunk of ~150 kB gzipped by itself; that is expected, not a warning.
+		chunkSizeWarningLimit: 800
+	}
+});

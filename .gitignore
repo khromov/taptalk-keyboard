@@ -27,8 +27,10 @@ test/host/gen_fixtures
 
 .DS_Store
 
-# CI builds the merged image; it is never committed
-web/firmware/*.bin
+# CI and tools/release.sh build the merged image; it is never committed
+web/static/firmware/*.bin
+# and where release.sh put it before the SvelteKit site; older checkouts may still have one
+web/firmware/
 
 # Python bytecode (tools/gen_keymap_mac.py imports tools/gen_keymap.py)
 __pycache__/

@@ -29,14 +29,22 @@ cd test/host && make test-linux             # same suites on glibc in the IDF co
 python3 tools/portal_page.py                # after editing tools/portal/form.html (--check only compares; CI runs it)
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
-tools/release.sh                            # reproduce CI's merged image into web/firmware/
+tools/release.sh                            # reproduce CI's merged image into web/static/firmware/
+
+cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
+cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
+cd web && npm run check                     # svelte-check; CI runs it
+cd web && npm run build                     # -> web/build/ (CI sets BASE_PATH=/vocakey for Pages)
+build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<scene> -> the 3D device's screen frames
 ```
 
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests and the portal-literal check, then the firmware build. It refuses to
-build if `main/secrets.h` exists, merges the image, and on `main` only deploys `web/` to GitHub Pages.
+CI (`deploy-pages.yml`) runs the host tests and the portal-literal check, then the firmware build, and builds the
+site (`npm run check`, `npm run build`) alongside. It refuses to build if `main/secrets.h` exists, merges the image,
+puts it next to the site's `manifest.json` and checks it, and on `main` only deploys `web/build` plus the image to
+GitHub Pages.
 
 ## Architecture
 
@@ -88,7 +96,7 @@ root. A patch that stops applying fails the build and names itself.
    rail.
 3. `pmic_init()` restores that rail, then the state machine, orientation, audio, beeper, buttons and BLE start.
 4. TinyUSB **last**. Installing it moves the console from USB-Serial-JTAG to the composite CDC interface, so earlier
-   logs appear only on the port you flashed from. `CONFIG_TAPTALK_HID_DELAY_MS` holds it back for debugging.
+   logs appear only on the port you flashed from. `CONFIG_VOCAKEY_HID_DELAY_MS` holds it back for debugging.
 
 ### Dictation and typing path
 
@@ -128,11 +136,20 @@ replies.
   for the bring-up build.
 - An existing `sdkconfig` or build directory keeps its old values when `sdkconfig.defaults` changes. Delete them to
   pick the change up.
-- App options are the `CONFIG_TAPTALK_*` entries in `main/Kconfig.projbuild`.
-- The version is `TAPTALK_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
+- App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
+- The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
+
+### Website
+
+SvelteKit 3 in `web/`: config in `web/vite.config.ts` (no `svelte.config.js`), Svelte 5 runes, adapter-static, one
+prerendered page. Imports use the `#lib` alias with the file extension (`'#lib/story.ts'`). The chapters in
+`web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays frames cut
+by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
+`web/static/manifest.json` points at `firmware/<image>`, which CI (or `tools/release.sh`) supplies; it is never
+committed.
 
 ## Working with the physical board
 
@@ -143,7 +160,7 @@ replies.
   `tools/video/README.md`, under "Safety first".
 - Keep network details (SSID, IP, PIN) out of screenshots and the repo. Demo mode's made-up data exists for that.
 - The shipping (HID) build accepts no console input and cannot be reset into the bootloader from the host. To flash
-  it, the person holds BOOT, taps PWR, then releases BOOT; ask them. A running bring-up build flashes without
-  buttons.
+  it, the person switches it off (holds PWR until the screen goes dark; a tap would be Undo), then holds BOOT, taps PWR
+  and releases BOOT; ask them. A running bring-up build flashes without buttons.
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
