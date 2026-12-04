@@ -131,7 +131,8 @@ Run it with esptool's Python, which has pyserial: `PY=~/.local/share/uv/tools/es
 $PY test/device/perf_run.py run -o build-perf-x/var-1.json --label var
 ```
 
-1. Resets the board and reads the boot log from its first line, through Ready.
+1. Resets the board and reads the boot log from its first line, through Ready and `main: boot complete`,
+   whichever comes later (with a quick DHCP, Ready comes first).
 2. 30 s at Ready (`--settle`), then the next `diag` line, then `sys` twice, 10 s apart: the second one's CPU column
    covers those 10 s (the first covers the whole boot).
 3. `stt bench 3 5 3`, then `stt bench 3 30 3` (`--stt`, `--stt-secs`, `--gap`; `--no-stt` skips them).

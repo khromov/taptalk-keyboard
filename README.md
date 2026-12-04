@@ -255,6 +255,10 @@ the build stops and names the patch. The patches:
 | `0003-safe-mode-one-start` | Halo's no-display safe mode after two crash resets lasts one start, not until power is cut |
 | `0004-dma-prefill-and-priority` | Starts each band's SPI clock only once the DMA has data ready, and gives the display's DMA channel priority |
 | `0005-pwr-button-edges` | Reports that the PWR button went down or came up, which is how a hold that was let go is told from one that powers the board off |
+| `0006-esp-idf-6` | Builds against ESP-IDF 6: a GDMA header that moved, a renamed constant, the light-sleep wake cause read the new way |
+| `0007-cold-draw-in-flash` | Keeps the drawing primitives the screens never or seldom draw in flash, not IRAM |
+| `0008-task-stacks-in-psram` | Puts the frame and touch tasks' stacks in PSRAM |
+| `0009-no-serial-wait` | Starts without waiting 300 ms for a USB serial terminal, and makes the second drawing core's semaphores only when it draws |
 
 ### Build
 

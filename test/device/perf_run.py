@@ -379,8 +379,10 @@ def parse_boot(lines):
     """lines: (host_s, text) from the reset on. Device milliseconds per milestone, and the boot's own figures."""
     start = next((i for i, (_, t) in enumerate(lines) if "ESP-ROM" in t or t.startswith("rst:")), 0)
     lines = lines[start:]
-    end = next((i + 1 for i, (_, t) in enumerate(lines) if re.search(r"sm: .*--> IDLE_READY", t)), len(lines))
-    lines = lines[:end]
+    # Through Ready and the end of app_main, whichever is later: with a quick DHCP, Ready comes before the boot is done
+    ready = next((i + 1 for i, (_, t) in enumerate(lines) if re.search(r"sm: .*--> IDLE_READY", t)), len(lines))
+    done = next((i + 1 for i, (_, t) in enumerate(lines) if "main: boot complete" in t), 0)
+    lines = lines[:max(ready, done)]
     # Device time per line: its own timestamp, or for a line without one, the last timestamp plus the host time
     # since that line arrived, but never past the next timestamp (USB delivers lines in bursts)
     dev = [None] * len(lines)
@@ -472,12 +474,15 @@ def wait_ready(dev, start):
 
 
 def boot(dev):
-    """Reset, read the boot through Ready. The boot's lines start at the returned index."""
+    """Reset, read the boot through Ready and `boot complete`. The boot's lines start at the returned index."""
     dev.pump(0.3)
     start = len(dev.lines)
     dev.reset()
     if wait_ready(dev, start) is None:
         raise RuntimeError("no Ready within 120 s of the reset (Wi-Fi? see the log)")
+    # With a quick DHCP, Ready comes before app_main has finished, and with it the line that says what build this is
+    if dev.wait(r"main: boot complete", 30, start)[0] is None:
+        raise RuntimeError("no `boot complete` within 30 s of Ready (see the log)")
     b = parse_boot(dev.lines[start:])
     if not b.get("bringup"):
         raise Refused("the boot does not say it is a bring-up build: stopping")
