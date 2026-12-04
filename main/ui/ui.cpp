@@ -715,10 +715,13 @@ extern "C" uint8_t ui_pwr_event(void) {
   // Held past a tap, PWR is on its way to switching the board off, which the power chip does whatever mode this is
   // in: the countdown (ui_off.h) shows in demo mode too, and lights a dimmed screen
   off_event(ev);
+  const uint8_t net = off_network();
   if (ev & HALO_PWR_LONG) {
     model_hw_button = true;
     halo_frame_wake();  // a tap wakes it by the caller's ui_note_hw_button(), after its tone
   }
-  if (DEMO) return 0;  // demo mode: PWR's Undo stays on the board
-  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0);
+  // Demo mode: PWR's Undo stays on the board, and so does the network (a rejoin still goes out: harmless if nothing
+  // was left, and the way back if demo mode began during the hold)
+  if (DEMO) return net & UI_PWR_STAY;
+  return (ev & HALO_PWR_CLICK ? UI_PWR_CLICK : 0) | (ev & HALO_PWR_LONG ? UI_PWR_LONG : 0) | net;
 }

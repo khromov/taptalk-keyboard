@@ -164,6 +164,10 @@ Two more things live on this chip:
   from switching on counts as a hold like any other, so the ring is held back
   for the first 2.5 s after start: a press that only started the board is over
   by then, and one that is still going really is about to switch it off again.
+  Half a second before the end the board leaves the Wi-Fi network: otherwise
+  the access point keeps the association for minutes, and with Protected
+  Management Frames refuses the next power-on's at first (`main/net_wifi.c`).
+  Let go after that, and it rejoins.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs — and this board keeps running on battery
   after the cable is pulled. The USB icon therefore follows the AXP2101's

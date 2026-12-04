@@ -96,6 +96,12 @@ void ui_show_main(void);
  * being made. One caller only: the button task. */
 #define UI_PWR_CLICK (1u << 0)
 #define UI_PWR_LONG  (1u << 1)
+/* Held so close to the power-off that the board is about to go: time to leave
+ * the network (net_wifi_leave()), once per hold. Then, once that hold has
+ * ended with the board still on (let go at the last moment, or the chip did
+ * not switch off after all): UI_PWR_STAY, time to rejoin. */
+#define UI_PWR_LEAVE (1u << 2)
+#define UI_PWR_STAY  (1u << 3)
 uint8_t ui_pwr_event(void);
 
 #ifdef __cplusplus

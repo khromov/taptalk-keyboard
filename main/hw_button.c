@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "net_wifi.h"
 #include "psram_task.h"
 #include "ui.h"
 
@@ -58,10 +59,18 @@ static bool can_act(void)
  *
  * Only a tap is ours. A press of a second or more is a long press, the start
  * of holding PWR down to power the board off: ui_pwr_event() itself shows the
- * countdown for that, and nothing is undone when it is let go. */
+ * countdown for that, and nothing is undone when it is let go. Half a second
+ * before the chip switches the board off, the board leaves the Wi-Fi network,
+ * and rejoins it if it is still on when the hold ends (ui.h). */
 static void pwr_poll(void)
 {
     const uint8_t ev = ui_pwr_event();
+    if (ev & UI_PWR_LEAVE) {
+        net_wifi_leave();
+    }
+    if (ev & UI_PWR_STAY) {
+        net_wifi_stay();
+    }
     if (!(ev & UI_PWR_CLICK)) {
         return;
     }

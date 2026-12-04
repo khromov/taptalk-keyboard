@@ -420,6 +420,12 @@ static void sm_task(void *arg)
             if (s_state == ST_ERROR && ++error_ticks >= ERROR_AUTO_CLEAR_TICKS) {
                 error_ticks = 0;
                 ev = EV_TIMEOUT;
+            } else if (wifi_lost && net_wifi_refused()) {
+                /* The AP refused the last attempt because it still held an
+                 * old association, which it has just dropped: ask again now
+                 * rather than after the ladder's wait (once; net_wifi.c). */
+                reconnect_ticks = 0;
+                ev = EV_RETRY;
             } else if (wifi_lost && ++reconnect_ticks >= reconnect_wait) {
                 reconnect_ticks = 0;
                 reconnect_wait = reconnect_wait * 2 < RECONNECT_MAX_TICKS ? reconnect_wait * 2
