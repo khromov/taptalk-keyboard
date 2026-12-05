@@ -276,6 +276,13 @@ trap at all: the handler would overwrite that task's registers. For the same
 reason `memcpy` must not become a PIE copy (2.5 times faster on a band), as
 interrupt handlers call it.
 
+The lazy save covers a switch that an interrupt makes: preemption, and the
+kernel's blocking calls, which also switch through one. A task's own
+`taskYIELD()` (`vPortYield`) saves nothing of the unit: its registers are
+caller-saved. GCC has no names for them either, so an inline assembly statement
+cannot list them as clobbered. Each statement in the patch therefore loads what
+it uses and leaves nothing in the registers for the next.
+
 ## The accelerometer
 
 **The QMI8658 keeps its state across an ESP32 reset.** Until it is soft-reset

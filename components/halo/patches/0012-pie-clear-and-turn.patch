@@ -1,8 +1,8 @@
 diff --git a/libraries/Halo/src/halo_frame.cpp b/libraries/Halo/src/halo_frame.cpp
-index aced83a..3e32547 100644
+index aced83a..f1214db 100644
 --- a/libraries/Halo/src/halo_frame.cpp
 +++ b/libraries/Halo/src/halo_frame.cpp
-@@ -208,9 +208,67 @@ static volatile int job_y, job_rows, job_x0, job_x1, job_bx, job_w;
+@@ -208,9 +208,72 @@ static volatile int job_y, job_rows, job_x0, job_x1, job_bx, job_w;
  static uint16_t *volatile job_buf;
  static volatile uint32_t job_us;
  
@@ -11,9 +11,11 @@ index aced83a..3e32547 100644
 +// uses them by itself (no auto-vectorization, no intrinsics), so two loops that only move memory use them in inline
 +// assembly: clearing a band and turning it 180°, each about 3× the plain loop (bench pie). The drawing itself is float
 +// math and 32-bit products, which the unit has no lanes for. Its registers are coprocessor 3 to FreeRTOS, saved and
-+// restored lazily on a task switch, like the FPU's (ESP-IDF's xtensa_vectors.S, _xt_coproc_exc), so any task may use
-+// them: the frame task, and the console's task for bench. Never an interrupt handler: nothing saves them there, and
-+// while the interrupted task holds the unit nothing even traps. HALO_PIE 0 — the plain loops (another chip, to compare)
++// restored lazily when an interrupt switches tasks, like the FPU's (ESP-IDF's xtensa_vectors.S, _xt_coproc_exc), so
++// any task may use them: the frame task, and the console's task for bench. A taskYIELD() drops them (caller-saved:
++// portasm.S, vPortYield), and GCC has no name for them to list as clobbered: so every asm statement here loads what
++// it uses and leaves nothing in them for the next. Never an interrupt handler: nothing saves them there, and while
++// the interrupted task holds the unit nothing even traps. HALO_PIE 0 — the plain loops (another chip, to compare)
 +#ifndef HALO_PIE
 +#if CONFIG_IDF_TARGET_ESP32S3
 +#define HALO_PIE 1
@@ -24,11 +26,14 @@ index aced83a..3e32547 100644
 +
 +#if HALO_PIE
 +// [p, e) to black: words up to a 16-byte boundary, 16-byte stores (four a pass), the rest in words. A whole band is
-+// 16-byte aligned at both ends (the buffers are; a band is w × 16 pixels, w even) and goes in 16-byte stores only
++// 16-byte aligned at both ends (the buffers are; a band is w × 16 pixels, w even) and goes in 16-byte stores only.
++// The words go through a may_alias type, as in flip_words: strict aliasing is on (-Os, O3), and after a store through
++// a plain uint32_t GCC takes a uint16_t read of the same pixels as unchanged (the assembly is outside those rules)
 +static void pie_clear(uint16_t *p, uint16_t *e) {
++  typedef uint32_t __attribute__((may_alias)) px2;
 +  if (p >= e) return;
 +  if ((uintptr_t)p & 2) *p++ = 0;
-+  while (((uintptr_t)p & 15) && e - p >= 2) *(uint32_t *)p = 0, p += 2;
++  while (((uintptr_t)p & 15) && e - p >= 2) *(px2 *)p = 0, p += 2;
 +  int k = (e - p) >> 3, m = k >> 2;  // 16-byte stores: k & 3 one at a time, m passes of four
 +  k &= 3;
 +  if (k | m)
@@ -49,7 +54,7 @@ index aced83a..3e32547 100644
 +        : [p] "+r"(p), [k] "+r"(k), [m] "+r"(m)
 +        :
 +        : "memory");
-+  while (e - p >= 2) *(uint32_t *)p = 0, p += 2;
++  while (e - p >= 2) *(px2 *)p = 0, p += 2;
 +  if (p < e) *p = 0;
 +}
 +#endif
@@ -70,7 +75,7 @@ index aced83a..3e32547 100644
    if (hp_on) hp_cyc[xPortGetCoreID()][HP_CLEAR] += esp_cpu_get_cycle_count() - c0;
  }
  
-@@ -230,7 +288,7 @@ static void helper_task(void *) {
+@@ -230,7 +293,7 @@ static void helper_task(void *) {
  
  // ---------- Screenshot and benchmark: the whole frame by one core into memory ----------
  static uint16_t *volatile shot_buf;
@@ -79,7 +84,7 @@ index aced83a..3e32547 100644
  
  static void render_full(uint16_t *dst, bool swap) {  // dst — HALO_W × HALO_H in PSRAM
    // The band is in internal memory, as for a real frame: otherwise the bench measurement lies (PSRAM writes are slow)
-@@ -306,7 +364,7 @@ static inline int flip_band(int i) {  // the i-th band down the panel
+@@ -306,7 +369,7 @@ static inline int flip_band(int i) {  // the i-th band down the panel
  static inline int flip_y(int y, int rows) {  // the panel row where the picture's rows y… start
    return hf_flip ? HALO_H - y - rows : y;
  }
@@ -88,7 +93,7 @@ index aced83a..3e32547 100644
    typedef uint32_t __attribute__((may_alias)) px2;
    px2 *a = (px2 *)buf, *b = a + n / 2 - 1;
    for (; a < b; a++, b--) {
-@@ -315,6 +373,45 @@ static void flip_px(uint16_t *buf, int n) {  // n is even: two pixels a word, th
+@@ -315,6 +378,45 @@ static void flip_px(uint16_t *buf, int n) {  // n is even: two pixels a word, th
    }
    if (a == b) *a = *a >> 16 | *a << 16;
  }
@@ -134,7 +139,7 @@ index aced83a..3e32547 100644
  
  // Will the frame make it ahead of the scan: every band must go out on the bus before the scan reaches it. A band waits
  // for a free buffer (drawing runs ahead of the bus by at most as many bands as there are buffers), is drawn (cost from
-@@ -351,6 +448,7 @@ static void wait_until(uint32_t t, uint32_t max_us) {
+@@ -351,6 +453,7 @@ static void wait_until(uint32_t t, uint32_t max_us) {
  }
  
  static void bench_ring();
@@ -142,7 +147,7 @@ index aced83a..3e32547 100644
  
  // ---------- Power lab (halo_powerlab.cpp): test states of the engine ----------
  static volatile int lab_fill = -1, lab_bright = -1, lab_bright_sent = -1, sketch_bright = 180;
-@@ -641,6 +739,7 @@ static void frame_task(void *) {
+@@ -641,6 +744,7 @@ static void frame_task(void *) {
        shot_req = false, shot_ready = true;
      }
      if (bench_ring_req) bench_ring(), bench_ring_req = false;
@@ -150,7 +155,7 @@ index aced83a..3e32547 100644
      if (cfg.report_ms && (int32_t)(millis() - report_at) >= 0) {
        // After sleep the clock jumps ahead: don't catch up on the missed lines (that would be a line per frame)
        report_at = (int32_t)(millis() - report_at) >= cfg.report_ms ? millis() + cfg.report_ms : report_at + cfg.report_ms;
-@@ -721,12 +820,72 @@ static void bench_ring() {
+@@ -721,12 +825,72 @@ static void bench_ring() {
    hb = saved;
  }
  
