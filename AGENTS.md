@@ -30,6 +30,8 @@ python3 tools/portal_page.py                # after editing tools/portal/form.ht
 python3 tools/preview_portal.py             # settings page from a mock device: hotspot :4174, LAN :4175
 tools/ui_assets.sh                          # regenerate main/ui/src/halo_assets.* from main/ui/assets/halo.conf
 tools/release.sh                            # reproduce CI's merged image into web/firmware/
+tools/idf.sh size --format json2 --output-file build/size.json \
+    && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
 
 # The measurement harness (test/device/README.md), on a bring-up board: boot, heap, stacks, CPU, uploads
 # (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
@@ -40,8 +42,18 @@ cd test/host && make equiv-clips            # the level stage vs its frozen copy
 `make test-linux` exists because glibc under `-std=c11` hides POSIX extras that Apple's libm exposes (`M_PI` once
 passed on macOS and failed CI).
 
-CI (`deploy-pages.yml`) runs the host tests and the portal-literal check, then the firmware build. It refuses to
-build if `main/secrets.h` exists, merges the image, and on `main` only deploys `web/` to GitHub Pages.
+CI (`deploy-pages.yml`) runs the host tests, the portal-literal check and a smoke test of the measurement harness
+(`perf_run.py` compiles; its `--help` and every subcommand's parse). Then two firmware builds run in parallel, and
+both refuse to build if `main/secrets.h` exists:
+
+- The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
+  is published.
+- The shipping build reports its size and merges the image, and on `main` only deploys `web/` to GitHub Pages.
+
+The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
+.text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
+the job summary, and on a pull request from this repository into one comment that each push edits. To raise a
+ceiling on purpose, change it in the commit that needs the room and say what the room buys.
 
 ## Architecture
 
