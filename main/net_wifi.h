@@ -39,8 +39,10 @@ void net_wifi_sta_stop(void);
 
 /* PWR held to switch the board off, half a second before the power chip does:
  * leave the network cleanly, so that the access point does not refuse the
- * next power-on's association (net_wifi.c). If the board is still on when the
- * hold ends, net_wifi_stay() rejoins. Both: the button task. */
+ * next power-on's association (net_wifi.c). The state machine sees the network
+ * go (EV_WIFI_DOWN), and nothing rejoins meanwhile. If the board is still on
+ * when the hold ends, net_wifi_stay() rejoins, as the state machine's retry.
+ * Both: the button task. */
 void net_wifi_leave(void);
 void net_wifi_stay(void);
 

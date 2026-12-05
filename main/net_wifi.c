@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
 #include "nvs_flash.h"
 #include "ui.h"
 
@@ -52,9 +53,16 @@ static bool s_want_connect;
 static volatile uint16_t s_last_reason;
 static volatile bool s_quick_spent;
 
-/* Left for a power-off (net_wifi_leave()), and whether there was a network to
- * go back to if the board stays on after all. Button task only. */
-static bool s_leaving, s_rejoin;
+/* Left for a power-off (net_wifi_leave()): nothing joins until net_wifi_stay()
+ * does. Then its rejoin is under way (s_rejoining) until an address or a
+ * disconnect: it is the state machine's retry, and the state machine's own
+ * retries leave it alone (net_wifi_sta_connect()). The button task leaves and
+ * stays, the sm task connects, the event task sees how it ends: s_mux keeps
+ * each one's look at these flags, and at s_want_connect, together with its
+ * change of them. */
+static bool s_leaving;
+static volatile bool s_rejoining;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 uint32_t net_wifi_retries(void) { return s_retries; }
 
@@ -74,6 +82,7 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         }
         const wifi_event_sta_disconnected_t *d = data;
         ESP_LOGW(TAG, "disconnected, reason %d", d->reason);
+        s_rejoining   = false;
         s_last_reason = d->reason;
         s_retries++;
         ui_set_wifi(false);
@@ -90,6 +99,7 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     char ip[20];
     snprintf(ip, sizeof(ip), IPSTR, IP2STR(&e->ip_info.ip));
     ESP_LOGI(TAG, "got ip %s", ip);
+    s_rejoining   = false;
     s_retries     = 0;
     s_last_reason = 0;
     s_quick_spent = false;
@@ -130,8 +140,11 @@ void net_wifi_ensure_sta_netif(void)
  * STA netif itself is kept (s_sta_netif), so only the run-state flags reset. */
 void net_wifi_sta_forget(void)
 {
+    portENTER_CRITICAL(&s_mux);
     s_sta_started  = false;
     s_want_connect = false;
+    s_rejoining    = false; /* the radio is stopped: no attempt is under way */
+    portEXIT_CRITICAL(&s_mux);
     s_retries      = 0; /* what comes next is a new network's first try */
     s_last_reason  = 0;
     s_quick_spent  = false;
@@ -139,7 +152,10 @@ void net_wifi_sta_forget(void)
 
 void net_wifi_sta_stop(void)
 {
+    portENTER_CRITICAL(&s_mux);
     s_want_connect = false; /* the disconnect below is ours, not a dropped link */
+    s_rejoining    = false;
+    portEXIT_CRITICAL(&s_mux);
     esp_wifi_stop();
     s_sta_started = false;
     /* Stopped to join another network, whose retry ladder starts from the
@@ -153,38 +169,54 @@ void net_wifi_sta_stop(void)
 
 /* The board is about to be switched off: a deauthentication tells the AP the
  * association is over, so that it does not hold it for the next power-on to
- * be refused (the comment at s_last_reason). Nobody rejoins: the disconnect
- * is ours (s_want_connect), and the state machine is not told. */
+ * be refused (the comment at s_last_reason). The state machine is told the
+ * network is gone, as for any drop, but nothing rejoins (s_leaving): the
+ * disconnect is ours (s_want_connect), so the driver's own event posts
+ * nothing. */
 void net_wifi_leave(void)
 {
-    if (s_leaving) {
+    portENTER_CRITICAL(&s_mux);
+    const bool leave = !s_leaving && s_want_connect; /* none on setup's hotspot, or before the first connect */
+    if (leave) {
+        s_leaving      = true;
+        s_want_connect = false;
+        s_rejoining    = false;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (!leave) {
         return;
     }
-    s_leaving = true;
-    s_rejoin  = s_want_connect;
-    if (!s_rejoin) {
-        return; /* setup's hotspot, or not started: nothing to leave */
-    }
-    s_want_connect = false;
     const esp_err_t err = esp_wifi_disconnect();
     ui_set_wifi(false);
+    app_sm_post(EV_WIFI_DOWN);
     ESP_LOGI(TAG, "left the network for the power-off (%s)", esp_err_to_name(err));
 }
 
-/* The power-off did not come: back to the network that was left, as a retry.
- * What follows is the usual: an address (EV_WIFI_UP), or a disconnect that
- * the state machine retries. */
+/* The power-off did not come: back to the network that was left. This is the
+ * state machine's retry (s_rejoining), and what follows is the usual: an
+ * address (EV_WIFI_UP), or a disconnect that the state machine retries. */
 void net_wifi_stay(void)
 {
-    if (!s_leaving) {
+    portENTER_CRITICAL(&s_mux);
+    const bool join = s_leaving && s_sta_started; /* not if setup has stopped the station since */
+    s_leaving = false;
+    if (join) {
+        s_want_connect = true;
+        s_rejoining    = true;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (!join) {
         return;
     }
-    s_leaving = false;
-    /* Unless the state machine has asked for a connection since (s_want_connect) */
-    if (s_rejoin && s_sta_started && !s_want_connect) {
-        s_want_connect = true;
-        ESP_LOGI(TAG, "still on after all: rejoining");
-        esp_wifi_connect();
+    ESP_LOGI(TAG, "still on after all: rejoining");
+    const esp_err_t err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        /* As a failed attempt's disconnect would: the state machine's retries
+         * take it from here. */
+        ESP_LOGW(TAG, "rejoining failed: %s", esp_err_to_name(err));
+        s_rejoining = false;
+        s_retries++;
+        app_sm_post(EV_WIFI_DOWN);
     }
 }
 
@@ -221,9 +253,21 @@ void net_wifi_limit_tx_power(void)
 
 esp_err_t net_wifi_sta_connect(const app_config_t *cfg)
 {
-    s_want_connect = true;
+    /* Left for a power-off, nothing joins until net_wifi_stay(); a rejoin of
+     * its own under way is this retry already. A station that has to be
+     * started is started all the same, without joining (STA_START joins only
+     * if s_want_connect): net_wifi_stay() joins it. */
+    portENTER_CRITICAL(&s_mux);
+    const bool held = s_leaving || s_rejoining;
+    if (!s_leaving) {
+        s_want_connect = true;
+    }
+    portEXIT_CRITICAL(&s_mux);
 
     if (s_sta_started) {
+        if (held) {
+            return ESP_OK;
+        }
         /* A retry: the driver is already up, so just re-associate -- after an
          * association the AP refused, with the driver's blacklist emptied
          * (s_last_reason), once. The same config again changes nothing else. */
