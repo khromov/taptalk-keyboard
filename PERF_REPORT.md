@@ -6,6 +6,72 @@ typing on every layout, the screens, USB and Bluetooth. Each item says how to co
 fix off the device, and how to check it on the board. Nothing in the repository was changed apart from this file
 and some gitignored `build-perf-*` directories.
 
+## Status (5 December 2026)
+
+The recommended items are implemented in PR #10, together with five the owner added along the way. Each item has its
+own commit, and each was A/B-tested on the board against the commit before it. The section ends with an acceptance
+session with the owner (typing, buttons, touch, power).
+
+**The whole branch against `e006b0d`, measured on the board:**
+
+| | Before | After |
+|---|---|---|
+| Internal heap free at Ready (largest block) | 82 KB (31) | 159 KB (86) |
+| Internal heap, lowest point after uploads | 38 KB | 104–110 KB |
+| TLS connect, later dictations | 1.3–1.4 s | 27–60 ms (session tickets) |
+| Upload rate, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
+| 5 s dictation, release → transcript (later dictations) | ~2.7 s | ~1.4–1.6 s |
+| Bluetooth typing (`kbd type`, macOS) | 25.3 ms/char | 17.6 ms/char |
+| USB typing / Undo (real dictations, macOS) | 12.06 / 12.01 ms/char | 7.98 / 7.93 ms/char |
+| `boot complete` | ~3.1 s | ~2.7 s |
+| Ready after a reset the access point remembers | ~8.8 s | ~4.3 s |
+| Core 1 busy, dimmed / dark | 7.2 % / 4.4 % | 3.1 % / 2.4 %, at 80 MHz most of the time |
+| Shipping image | 2.08 MB | 1.96 MB |
+
+In the acceptance session, every text typed matched exactly. Recordings still started 107–108 ms after the press
+(the press tone's mute). A power-off and power-on within 4 minutes associated on the first try.
+
+**Per item:**
+
+| Item | Result | Commit |
+|---|---|---|
+| Baseline | Clean-up oracle and typing snapshot tests; bring-up-only harness (`stt bench`, `stt level`, `kbd type`, `test/device/perf_run.py`) | `bebaf52`, `997e655` |
+| C1–C4 | Done. The Bluetooth descriptor change ships without a migration path (owner's decision) | `c59d34a` |
+| R1–R7 | Done: +41.6 KB internal (R5 gave 2.9 KB, not 3.6) | `993e0bb` |
+| L1 | Done: the levelling time comes off release → upload | `8218045` |
+| L2 | Done: 1.8× upload rate; 30 s clip −2.8 s, 60 s clip −5.6 s | `b0f59a9` |
+| L4 | Done: answer −68 to −107 ms (fixed-delay server; OpenAI's spread hides it) | `5edc0ed` |
+| T1 | Done: USB 12 → 8 ms/char, confirmed in acceptance | `3b59142` |
+| S1+S2 | Done: +26 KB; 32-minute flash-write soak clean | `f1d8779` |
+| O1 | Done: +8.9 KB. At `-Os`, IDF adds `-freorder-blocks -mno-target-align`, so `cleanup.c` negates them | `915719c` |
+| L3 | Done with session tickets, which api.openai.com supports; session IDs aren't reliable there. Holds 392 B | `ce5ffbb` |
+| B1 | Done: every boot milestone about 300 ms sooner | `bc60829` |
+| P2 | Done: accelerometer off unless rotation is Automatic; its probe is off the boot path (−70 ms) | `c62ae4d` |
+| P1 | Done: slow advertising outside pairing windows. macOS already sets latency 22, and latency doesn't help Wi-Fi coexistence | `413953c` |
+| T2 | Done: Bluetooth 25 → 17 ms/char. Also fixes a back-pressure check that counted the wrong mbuf pool, which could abort typing with a key held | `6190b32` |
+| L6 | Done: bit-exact; loud clips level in half the time | `252c977` |
+| #16 idle CPU (owner) | Done: dimmed or dark, Halo computes a frame on every 4th refresh | `b53f97f` |
+| W1 | **Not done.** The buffers are internal (66.7 KB); TX 16 → 8 would free 13.9 KB, but uploads couldn't be measured on the congested network and leaned worse. Docs corrected | `8467959` |
+| #17 association (owner) | Done. A reset leaves a stale PMF association, and the driver then blacklisted the AP. Now it retries at once, and a PWR power-off leaves Wi-Fi cleanly | `1aa49d7` |
+| P3 panel Sleep In (owner) | Done, when Always On is off | `02cfd8e` |
+| 80 MHz while dimmed or dark (owner) | Done; 190-minute soak clean | `a9a01ef` |
+| #18 PIE (owner) | Band clear and 180° turn 3× faster; nothing else here can use it. Safe in tasks, never in ISRs | `f052de1` |
+| Always On touch (owner) | Done: a touch on the dimmed screen acts at once; a black screen's first touch only wakes | `cf516d2` |
+
+**Not done, and worth knowing:**
+
+- **Deferred (owner's call):** the DHCP ARP check (1–2.5 s per join), the PSRAM memtest (433 ms per boot), dropping
+  release reports, the ECC tables (mostly moot now that TLS resumes), and streaming the high-pass into capture.
+  The last one matters more now: with TLS resuming in ~30 ms, levelling a real voice (200–260 ms, limiter engaged) is
+  back on the critical path, about 120–185 ms waited in the acceptance session.
+- **W1 TX = 8**, and a 64 KB TCP send buffer (408–421 KB/s in a diagnostic run, against 281 KB/s for 32 KB): try both
+  on a quiet network, together, since more data in flight needs more TX slots.
+- **Not tested:**
+  - Windows and Linux hosts (USB pacing, Bluetooth interval pacing, the connection-parameter request);
+  - an SPI peripheral, if one is ever added (R4 would need turning back on);
+  - current, since no meter was available.
+- C2's slow-trickle client can still hold the settings server for content-length × 5 s; there is no total deadline.
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
