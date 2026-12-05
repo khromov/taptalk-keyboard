@@ -47,9 +47,19 @@ _Static_assert(sizeof(DEVICE_NAME) - 1 <= 18, "DEVICE_NAME does not fit the adve
  * free, and is given up on ("link congested") when the link has not drained
  * for DRAIN_WAIT_MS. (Counted over every msys pool, as it once was, the gate
  * never closed: the larger pool's 24 untouched blocks kept the count above 6
- * while the small one ran out.) */
-#define MIN_FREE_MBUFS  6
-#define DRAIN_WAIT_MS   500
+ * while the small one ran out.) A report waiting there holds two blocks (its
+ * ATT header and its data; the protocol mode's read borrows one and gives it
+ * back first).
+ *
+ * A release (no key, no modifier) may use that headroom: it waits only while
+ * fewer than RELEASE_MIN_FREE blocks are free, its own two and one to spare.
+ * Held back as long as a press, it could be given up on while its press still
+ * waits in the stack; that press would go out once the link recovers, with
+ * nothing behind it to let go, and the host would repeat the key. The press
+ * after it waits for MIN_FREE_MBUFS again. */
+#define MIN_FREE_MBUFS   6
+#define RELEASE_MIN_FREE 3
+#define DRAIN_WAIT_MS    500
 
 /* Advertising runs at two rates, the way Apple's Accessory Design Guidelines
  * (R32, section 57.5) ask: fast at first, then one of their longer intervals.
@@ -638,7 +648,8 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key)
     if (!s_started) {
         return false;
     }
-    for (int waited = 0; s_report_pool->mp_num_free < MIN_FREE_MBUFS; waited++) {
+    const int need = mod == 0 && key == 0 ? RELEASE_MIN_FREE : MIN_FREE_MBUFS;
+    for (int waited = 0; s_report_pool->mp_num_free < need; waited++) {
         if (!ble_kbd_ready() || waited >= DRAIN_WAIT_MS) {
             ESP_LOGW(TAG, "report not sent: %s", ble_kbd_ready() ? "link congested" : "host gone");
             return false;

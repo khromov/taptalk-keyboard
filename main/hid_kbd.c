@@ -459,6 +459,24 @@ static void send_chord(uint8_t mod, uint8_t key)
     app_sm_post(EV_TYPE_DONE);
 }
 
+/* Cut short between a press and its release, a key stays down on the host,
+ * which repeats it until the next report: a held Backspace goes on deleting.
+ * So the release is tried again while the host is there, RELEASE_TRIES times
+ * (each try waits up to half a second for the link: usb_wait_ready(),
+ * ble_kbd_send_report()), long enough for a Bluetooth link that carries
+ * nothing to be dropped (macOS: after 2 s), which lets go of the key on the
+ * host's side. If it still has not gone out, s_held stays, and the next
+ * operation sends it before anything else. */
+#define RELEASE_TRIES 8
+
+static void release_keys(void)
+{
+    const hid_step_t up = {.mod = 0, .key = 0};
+    for (int i = 0; s_held && i < RELEASE_TRIES && host_up(s_host); i++) {
+        (void)send_frame(&up);
+    }
+}
+
 /* Undo: one Backspace per character the dictation being undone put on screen. */
 static void undo_backspaces(void)
 {
@@ -508,6 +526,11 @@ static void type_task(void *arg)
             continue;
         }
 
+        if (s_held) {
+            ESP_LOGW(TAG, "a key is still down from the last operation; releasing it first");
+            release_keys();
+        }
+
         /* Send and Undo act on what was dictated into one machine. If the
          * last dictation went to a different one, Enter or a run of
          * backspaces here would land somewhere the user never dictated into.
@@ -527,13 +550,12 @@ static void type_task(void *arg)
         default:      type_out(s_text); break;
         }
 
-        /* Cut short between a press and its release, a key stays down on the
-         * host, which repeats it: a held Backspace goes on deleting until the
-         * next report, whenever that is. One try to let go. */
         if (s_held) {
-            const hid_step_t up = {.mod = 0, .key = 0};
             ESP_LOGW(TAG, "operation ended with a key down; releasing it");
-            (void)send_frame(&up);
+            release_keys();
+            if (s_held) {
+                ESP_LOGE(TAG, "the key could not be released; the next operation releases it first");
+            }
         }
     }
 }
