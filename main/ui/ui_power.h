@@ -34,12 +34,14 @@
 // at 240 MHz all along, as it always did. Whatever lights the screen passes through power_tick, which puts the clock
 // back before the rest of the frame is computed; BOOT and PWR do not wait for that: the button task puts it back
 // itself, before the tone (ui_full_speed). A dictation lights the screen at its press, so its recording, upload and
-// typing all run at 240 MHz. What runs while the screen stays dimmed — the radios' upkeep, a Bluetooth host coming
-// back, the settings page on the LAN — runs at 80: a clock ESP-IDF supports with Wi-Fi and Bluetooth on (an 80 MHz
-// default CPU clock; its Wi-Fi power-save example's maximum), and the switch is the one its frequency scaling makes at
-// any moment, radios running (arduino_shim.cpp). The peripherals do not notice: the APB clock stays 80 MHz, the tick
-// and esp_timer count the crystal, I2S runs from the PLL's 160 MHz, I2C from the crystal, and esp_rom_delay_us()
-// follows the switch.
+// typing all run at 240 MHz, and so do Send and Undo (busy, below). What runs while the screen stays dimmed — the
+// radios' upkeep, a Bluetooth host coming back, the settings page on the LAN — runs at 80: a clock ESP-IDF supports
+// with Wi-Fi and Bluetooth on (an 80 MHz default CPU clock; its Wi-Fi power-save example's maximum). The switch writes
+// the registers its frequency scaling writes, radios running (arduino_shim.cpp), but not at the moments it would (only
+// with both cores idle): it comes whenever the screen says, whatever core 0 is doing. The peripherals do not notice:
+// the APB clock stays 80 MHz, the tick and esp_timer count the crystal, I2S runs from the PLL's 160 MHz, I2C from the
+// crystal. esp_rom_delay_us() is rescaled for a wait that starts after the switch; one under way then ends early or
+// late (docs/hardware.md: a risk not seen to matter).
 // Included from ui.cpp, last.
 
 #define PW_DIM_BRIGHT 28  // the dimmed panel (of 255); never more than half of the brightness set
@@ -92,7 +94,9 @@ static void power_tick(float dt) {
   HaloFinger &f = halo_finger;
   const int64_t now = esp_timer_get_time();
   const bool hw = __atomic_exchange_n(&model_hw_button, false, __ATOMIC_RELAXED);
-  const bool busy = M.state == ST_RECORDING || M.state == ST_UPLOADING || M.state == ST_TYPING;
+  // A dictation in flight, or Send and Undo keying (an Undo queued behind another can run for longer than dim_s)
+  const bool busy =
+      M.state == ST_RECORDING || M.state == ST_UPLOADING || M.state == ST_TYPING || M.state == ST_SENDING;
   // A finger on the glass as the touch chip reports it: Halo shows the screens none while the panel is asleep
   HaloTouchSample ts;
   const bool finger = halo_touch_samples(&ts, 1) > 0;

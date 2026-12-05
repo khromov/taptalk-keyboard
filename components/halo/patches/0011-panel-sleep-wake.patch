@@ -20,10 +20,25 @@ index 2661211..00a5323 100644
  bool halo_display_is_on();
  // The panel's Idle Mode (0x39; off — 0x38): it refreshes at 15 Hz instead of 60 and shows only 8 colours — each channel
 diff --git a/libraries/Halo/src/halo_display.cpp b/libraries/Halo/src/halo_display.cpp
-index 0b6a3a0..ed39f2c 100644
+index 0b6a3a0..d31f203 100644
 --- a/libraries/Halo/src/halo_display.cpp
 +++ b/libraries/Halo/src/halo_display.cpp
-@@ -247,10 +247,11 @@ void hd_te_idle(bool on);
+@@ -236,10 +236,13 @@ void hd_wait_idle() {
+ }
+ 
+ static uint8_t cur_bright;  // the last brightness sent (re-sent after a Sleep Out or a reset)
++static bool asleep;          // Sleep In sent last, not Sleep Out (hd_set_power)
+ 
+ void hd_set_brightness(uint8_t level) {  // the bus is free (between frames)
+   cur_bright = level;
+-  own_cmd(0x51, level, 1);
++  // Asleep, only kept: Sleep Out sends it (hd_panel_setup), and the frame that wakes the panel asks for its brightness
++  // before it asks for the wake
++  if (!asleep) own_cmd(0x51, level, 1);
+ }
+ 
+ void hd_panel_setup(bool on);
+@@ -247,11 +250,11 @@ void hd_te_idle(bool on);
  
  // Off: Display Off (0x28) and Sleep In (0x10). Display Off alone only blanks the picture — the panel goes on scanning
  // at 60 Hz with its boosters and oscillator running (its TE keeps coming); Sleep In stops them (~0.1 mA, CO5300
@@ -31,15 +46,16 @@ index 0b6a3a0..ed39f2c 100644
 -// On; the boosters are up ~120 ms later. Between Sleep In and Sleep Out the panel wants 120 ms either way: a quick
 -// off-on waits here (in the frame task, between frames). The picture in the panel's memory stays. After Sleep In the
 -// panel wants 5 ms before any other command (both datasheets, 10h: its supplies and clocks settle)
+-static bool asleep;
 +// datasheet). On: Sleep Out (0x11), 5 ms, then the registers again (Sleep Out reloads the extended ones), the picture
 +// still off: what the panel's memory holds is from before the sleep, so the frame task sends Display On (hd_show)
 +// only once a whole new picture has gone in; the boosters are up ~120 ms after Sleep Out. Between Sleep In and Sleep
 +// Out the panel wants 120 ms either way: a quick off-on waits here (in the frame task, between frames). After Sleep In
 +// the panel wants 5 ms before any other command (both datasheets, 10h: its supplies and clocks settle)
- static bool asleep;
  static DRAM_ATTR volatile bool idle;  // the panel is in Idle Mode (0x39 sent last, not 0x38); te_isr reads it too
  static uint32_t slp_ms;  // when Sleep In or Sleep Out was sent
-@@ -262,7 +263,7 @@ void hd_set_power(bool on) {
+ 
+@@ -262,7 +265,7 @@ void hd_set_power(bool on) {
    if (on) {
      own_cmd(0x11, 0, 0);
      delay(6);
@@ -48,7 +64,7 @@ index 0b6a3a0..ed39f2c 100644
    } else {
      own_cmd(0x28, 0, 0);
      own_cmd(0x10, 0, 0);
-@@ -271,6 +272,10 @@ void hd_set_power(bool on) {
+@@ -271,6 +274,10 @@ void hd_set_power(bool on) {
    asleep = !on, slp_ms = millis();
  }
  

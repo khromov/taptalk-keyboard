@@ -243,12 +243,25 @@ speed. Both clocks come from the PLL, so the switch moves nothing else: the
 APB clock stays at 80 MHz (SPI, UART, the watchdogs), I2C counts the crystal,
 I2S the PLL's 160 MHz, the FreeRTOS tick and `esp_timer` the systimer
 (crystal), flash and PSRAM keep their speed (the S3 changes it only for a
-crystal CPU clock), and `esp_rom_delay_us()` is rescaled with the switch. That
-is all ESP-IDF's own frequency scaling does when it moves between 240 and
-80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), which it does at any moment with
-the radios running, and 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and
-Bluetooth on (`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80`; its Wi-Fi power-save
-example's default maximum).
+crystal CPU clock), and `esp_rom_delay_us()` is rescaled with the switch. Those
+are the registers ESP-IDF's own frequency scaling writes when it moves between
+240 and 80 MHz (`esp_pm/pm_impl.c`, `do_switch()`), with the radios running,
+and 80 MHz is a CPU clock ESP-IDF supports with Wi-Fi and Bluetooth on
+(`CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_80`; its Wi-Fi power-save example's default
+maximum). When the switch comes is not ESP-IDF's, though. Its scaling holds
+the maximum while either core runs anything (it lowers the clock once both are
+idle, and raises it in the interrupt that ends an idle), so no busy-wait ever
+spans a switch. Here the clock moves when the screen dims or lights (on core
+1), whatever core 0 is doing, and a busy-wait that spans the switch and counts
+CPU cycles (`esp_rom_delay_us()`: the switch updates its rate, not the end a
+wait already counts to) ends early, up to three times on 80 → 240 MHz, or
+three times late on 240 → 80. **Residual risk:** a driver whose short
+busy-wait is a timing requirement (a radio's, on core 0, say) could have it
+cut short when the screen lights.
+Not seen: 72 forced switches in a review and a 190-minute soak (uploads,
+Bluetooth, the settings page, NVS writes) went without a fault. Making it safe
+would take switching at a moment no such wait is under way, which nothing here
+can know.
 ESP-IDF power management stays off, because Halo switches the CPU clock itself
 and drives the display's SPI and DMA registers directly, and FreeRTOS ticks at
 1 kHz, because Halo's frame pacing and DMA timeouts are a few ticks long.
