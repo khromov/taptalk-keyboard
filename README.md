@@ -160,12 +160,13 @@ they do on the device, rather than on Save.
   seconds to 5 minutes, or never), the screen fades to near-dark and stays
   there, the same screen at a very low brightness, nudged a few pixels once a
   minute so nothing burns in. A touch or either hardware button brings it back
-  to full brightness; the touch that wakes it presses nothing. The screen
-  rests, and the processor slows to a third of its speed until it lights
-  again; Wi-Fi, Bluetooth and USB stay up. With Always On switched off, the
-  screen goes black instead, and the panel sleeps rather than go on scanning
-  a black picture; it then lights about a tenth of a second later than a
-  dimmed one does.
+  to full brightness, and the touch presses what it lands on, as on a lit
+  screen: hold the big button to dictate, or tap Settings, straight from the
+  dimmed screen. The screen rests, and the processor slows to a third of its
+  speed until it lights again; Wi-Fi, Bluetooth and USB stay up. With Always
+  On switched off, the screen goes black instead, and the touch that lights it
+  presses nothing. The panel then sleeps rather than go on scanning a black
+  picture; it lights about a tenth of a second later than a dimmed one does.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.

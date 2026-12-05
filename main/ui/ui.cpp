@@ -282,11 +282,12 @@ static void model_take() {
 }
 
 static void update(float dt) {
+  power_finger_raw();    // the finger as the touch chip has it: power_tick moves the one that woke a dimmed screen
   halo_finger_update();  // the finger — once a frame, first
   diag_beat_ui();
   model_take();
   off_tick(dt);     // PWR held down: the countdown to the power chip switching the board off
-  power_tick(dt);   // dimming and brightness; hides a touch that only woke the screen
+  power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
   const int mode = off_up ? FR_OFF : pw_mode == PW_DARK ? FR_DARK : M.setup ? FR_SETUP : FR_NAV;
   if (mode != fr_mode) fr_mode = mode, halo_damage_all();  // another layer: everything from scratch

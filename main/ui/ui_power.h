@@ -1,8 +1,11 @@
 // ui_power.h — the panel's brightness, and dimming.
 //
 // Left alone for prefs.dim_s the screen fades to near-dark and stays there, showing what it showed: the same screen,
-// only dim (Always On). A touch or either hardware button brings full brightness back at once; that touch presses
-// nothing. With Always On switched off the screen goes black instead, and with "Dim after: Never" it stays lit.
+// only dim (Always On). A touch or either hardware button brings full brightness back at once, and the touch presses
+// what it lands on, as on a lit screen: held on the big button it records, a tap on Settings opens it — the point of a
+// screen that stays visible. With Always On switched off the screen goes black instead, and the touch that lights it
+// presses nothing: on a black screen there was nothing to aim at. A finger that lands while the screen fades out
+// counts as landing on what the fade ends in. With "Dim after: Never" it stays lit.
 //
 // Black, the panel sleeps (halo_display_on(false): Display Off and Sleep In): at brightness 0 it went on scanning 60
 // times a second with its boosters up. Its TE stops with it, and the frames run by the clock instead (halo_frame.cpp).
@@ -15,7 +18,10 @@
 //
 // A screen that shows the same picture for hours wears its pixels unevenly, so while dimmed the whole picture sits a
 // few pixels off its place, somewhere else every minute (pw_shift_x / pw_shift_y, which every screen's layout applies
-// through shifted()).
+// through shifted()). The screens hit-test a finger against their layout without the shift, and the touch that lights
+// a dimmed screen puts the shift back to 0 in the frame it lands: so that finger is taken as the screens' layout would
+// have it on the picture it was aimed at, moved by that picture's shift, until it lifts (pw_fx / pw_fy). A press on
+// the edge of a button as drawn is that button's, and the picture settling back under the held finger changes nothing.
 //
 // Dimmed or dark, the screen stands still, so the frames are computed only every fourth refresh, 15 a second, once
 // nothing has moved for half a second (halo_frame_every): update() is most of what an idle board does. What can change
@@ -44,7 +50,9 @@ static int pw_mode = PW_ACTIVE;
 static HaloSpring pw_power = {1, 0, 1};  // 1 — full brightness, 0 — dimmed (or off)
 static float pw_shown;                   // the brightness setting as shown: the slider's steps glide
 static int64_t pw_active_us;             // the last touch, button or dictation
-static bool pw_swallow;                  // the finger that woke the screen is still down: it presses nothing
+static bool pw_swallow;                  // the finger that woke a black screen is still down: it presses nothing
+static float pw_fx, pw_fy;               // the finger that woke a dimmed screen: the shift of the picture it landed on
+static bool pw_fmoved;                   // halo_finger holds that finger moved by it (power_finger_raw puts it back)
 static int pw_sent = -1;                 // the brightness last sent to the panel
 static bool pw_awake = true;             // the panel as last asked (halo_display_on): asleep while dark
 static bool pw_slow;                     // Halo may lower the CPU's clock (dimmed or dark); under pw_cpu_mux
@@ -70,6 +78,15 @@ static uint8_t pw_start_level() {  // the first frame's brightness
   return BRIGHT[b <= BRIGHT_STEPS ? b : BRIGHT_STEPS];
 }
 
+// Every frame, right before halo_finger_update: the finger back where the touch chip has it, for Halo's own reckoning
+// (its drag threshold is measured from where the finger came down)
+static void power_finger_raw() {
+  if (!pw_fmoved) return;
+  HaloFinger &f = halo_finger;
+  f.x += pw_fx, f.y += pw_fy, f.x0 += pw_fx, f.y0 += pw_fy;
+  pw_fmoved = false;
+}
+
 // Every frame, right after the finger
 static void power_tick(float dt) {
   HaloFinger &f = halo_finger;
@@ -88,13 +105,15 @@ static void power_tick(float dt) {
     pw_active_us = now, pw_power.target = 1;
   }
 #endif
+  // A new finger: on a dimmed screen, on the picture as shifted (the shift goes back to 0 below)
+  if (f.pressed) pw_fx = pw_mode == PW_DIM ? pw_shift_x : 0, pw_fy = pw_mode == PW_DIM ? pw_shift_y : 0;
   switch (pw_mode) {
     case PW_ACTIVE:
     case PW_FADING:
       if (f.down || hw || busy || M.setup || off_up) {  // in use: lit (a fade already under way turns back)
-        // A finger that lands while the screen is fading out is reaching for a screen that already looks dark: it
-        // wakes it and presses nothing, as on a dimmed one
-        if (pw_mode == PW_FADING && f.down) pw_swallow = true;
+        // A finger that lands while the screen fades to black is reaching for a screen that already looks dark: it
+        // wakes it and presses nothing, as on a black one. Fading to dimmed (Always On), it presses, as on a dimmed one
+        if (pw_mode == PW_FADING && f.down && !prefs.always_on) pw_swallow = true;
         pw_active_us = now, pw_mode = PW_ACTIVE, pw_power.target = 1;
       } else if (pw_mode == PW_ACTIVE) {
         if (prefs.dim_s && now - pw_active_us > (int64_t)prefs.dim_s * 1000000) pw_mode = PW_FADING, pw_power.target = 0;
@@ -106,7 +125,7 @@ static void power_tick(float dt) {
     case PW_DARK: {
       const bool touch = pw_mode == PW_DARK ? finger : f.pressed;  // dark: the panel asleep, halo_finger up
       if (touch || hw || busy || M.setup || off_up) {  // back at once, where it was
-        pw_swallow = f.down || touch;
+        pw_swallow = pw_mode == PW_DARK && (f.down || touch);  // dimmed, the touch presses what it lands on
         pw_mode = PW_ACTIVE, pw_active_us = now;
         halo_spring_set(pw_power, 1);
       }
@@ -114,12 +133,15 @@ static void power_tick(float dt) {
     }
   }
   pw_cpu(pw_mode != PW_DIM && pw_mode != PW_DARK);  // lit again: full speed before the rest of this frame
-  // The touch that woke the screen is nobody's: hidden from every screen until the finger has lifted. From a dark
+  // The touch that woke a black screen is nobody's: hidden from every screen until the finger has lifted. From a dark
   // screen halo_finger first shows it a frame later, once the panel is awake: until the touch chip has let go too
   if (pw_swallow) {
     if (!f.down && !f.released && !finger) pw_swallow = false;
     else f.down = f.pressed = f.released = f.tap = f.dragging = f.drag_start = false;
   }
+  // The touch that woke a dimmed screen: where it landed on the picture it saw, until it lifts
+  if ((pw_fx || pw_fy) && (f.down || f.released))
+    f.x -= pw_fx, f.y -= pw_fy, f.x0 -= pw_fx, f.y0 -= pw_fy, pw_fmoved = true;
   // Dimmed: eight places on a 7 px circle, one a minute
   static const int8_t SX[8] = {0, 5, 7, 5, 0, -5, -7, -5}, SY[8] = {-7, -5, 0, 5, 7, 5, 0, -5};
   const int place = (int)(now / 60000000) & 7;
