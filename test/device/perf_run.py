@@ -16,9 +16,10 @@ snapshots with their own compare.
 
 `run`: resets the board (the USB-Serial-JTAG RTS line, as esptool does: nothing is erased or flashed) and reads the
 boot log from its first line; waits for Ready and 30 s more; reads a `diag` line and `sys` twice, 10 s apart (memory,
-stacks, CPU at idle); runs `stt bench` N times per clip length (uploads, never types); `sys` again (the lowest heap
-after the uploads); then in demo mode the frame rate of four screens and Halo's `bench`. Writes NAME.json and
-NAME.log (the console, with the network's name, addresses and the key's tail taken out).
+stacks, CPU at idle); runs `stt bench` N times per clip length (uploads, never types) with the Transcribing screen up,
+as in a dictation, and only if the CPU is then at 240 MHz; `sys` again (the lowest heap after the uploads); then in
+demo mode the frame rate of four screens and Halo's `bench`. Writes NAME.json and NAME.log (the console, with the
+network's name, addresses and the key's tail taken out).
 
 `shots`: resets the board, waits for Ready, and in demo mode with the clock paused takes a `shot` of a fixed list of
 screens into DIR (PNG, plus shots.json). A shot keeps 11.8 KB of internal RAM for the rest of that boot: never measure
@@ -580,7 +581,19 @@ def cmd_run(a):
         res["idle_sys"] = dev.sys()
         if not a.no_stt:
             res["stt"] = []
-            for secs in [int(s) for s in a.stt_secs.split(",") if s]:
+            # As in a dictation: the Transcribing screen up, its animation on core 1 beside the level stage, and so
+            # the screen lit and the CPU at 240 MHz. Dimmed by now (Ready + 40 s), the CPU would run at 80, which no
+            # dictation does: then no numbers
+            dev.send("ui state transcribing")
+            dev.pump(0.5)
+            s = dev.sys()
+            res["stt_cpu_mhz"] = s.get("cpu_mhz") if s else None
+            secs_list = [int(s) for s in a.stt_secs.split(",") if s]
+            if res["stt_cpu_mhz"] != 240:
+                print(f"stt bench: NOT RUN: the CPU is at {res['stt_cpu_mhz']} MHz with the Transcribing screen up, "
+                      "not 240", file=sys.stderr)
+                secs_list = []
+            for secs in secs_list:
                 print(f"stt bench: {a.stt} x {secs} s ...")
                 i = len(dev.lines)
                 dev.send(f"stt bench {a.stt} {secs} {a.gap}" + (f" {a.stt_db}" if a.stt_db else ""))
@@ -599,7 +612,8 @@ def cmd_run(a):
             hosts = {r.get("host") for r in res["stt"] if r.get("host")}
             res["endpoint_host"] = ",".join(sorted(hosts))
             dev.pump(6)
-            res["sys_after_stt"] = dev.sys()
+            res["sys_after_stt"] = dev.sys()  # still 240 MHz (cpu_mhz) if the screen stayed up all along
+            dev.send("ui state real")
         if not a.no_frames:
             print("frames, in demo mode ...")
             res["frames"] = frames(dev, 3)
@@ -812,6 +826,8 @@ def metrics(run):
             for name, t in sorted((s.get("tasks") or {}).items()):
                 m[f"stack free at end: {name}"] = t["stack_free"]
     stt = run.get("stt") or []
+    if run.get("stt_cpu_mhz") is not None:
+        m["stt: cpu MHz, Transcribing up"] = run["stt_cpu_mhz"]
     for secs in sorted({r.get("secs") for r in stt if r.get("secs")}):
         rs = [r for r in stt if r.get("secs") == secs]
         ok = [r for r in rs if r.get("result") == "OK"]

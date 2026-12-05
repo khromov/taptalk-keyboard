@@ -84,13 +84,10 @@ static bool s_tls_insecure;
 static bool s_tls_resumable; /* s_tls holds a session from a request that succeeded */
 
 #if PERF_HARNESS
-/* stt_bench_arm() was called for the next request (s_bench_armed), and the
- * request running now is the bench's (s_bench): its outcome goes to
- * s_bench_result, and nothing reaches the state machine. */
-static volatile bool s_bench_armed, s_bench;
+/* The request running now is the bench's (stt_bench_start()): its outcome
+ * goes to s_bench_result, and nothing reaches the state machine. */
+static volatile bool s_bench;
 static volatile app_event_t s_bench_result = EV_NONE;
-
-void stt_bench_arm(void) { s_bench_armed = true; }
 bool stt_busy(void) { return s_busy; }
 app_event_t stt_bench_result(void) { return s_bench_result; }
 
@@ -461,11 +458,11 @@ done:
     finish();
 }
 
-esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
+/* stt_start(), or stt_bench_start() (bench). */
+static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, size_t wav_len, bool bench)
 {
-#if PERF_HARNESS
-    const bool bench = s_bench_armed; /* this request only, whatever becomes of it */
-    s_bench_armed    = false;
+#if !PERF_HARNESS
+    (void)bench;
 #endif
     if (config == NULL) {
         snprintf(s_error, sizeof(s_error), "No transcription settings");
@@ -528,3 +525,15 @@ esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_l
     }
     return ESP_OK;
 }
+
+esp_err_t stt_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
+{
+    return start_request(config, wav, wav_len, false);
+}
+
+#if PERF_HARNESS
+esp_err_t stt_bench_start(const app_config_t *config, const uint8_t *wav, size_t wav_len)
+{
+    return start_request(config, wav, wav_len, true);
+}
+#endif

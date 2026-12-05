@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "hid_kbd.h"
 #include "stt_client.h"
+#include "ui.h"
 
 static const char *TAG = "bench";
 
@@ -113,6 +114,19 @@ static void fill_clip(int16_t *pcm, size_t n)
     }
 }
 
+/* As a press does (hw_button.c): the CPU at full speed, then the screen lit,
+ * which keeps it there. A dimmed or dark screen runs the CPU at 80 MHz
+ * (ui_power.h), which a dictation, lit from its press, never does. A
+ * dictation keeps the screen lit while it runs (its state); the bench leaves
+ * the state alone, so it says so again, AWAKE_MS apart, while it waits. */
+#define AWAKE_MS 1000
+
+static void awake(void)
+{
+    ui_full_speed();
+    ui_note_hw_button();
+}
+
 /* ---------- stt bench ---------- */
 
 static void stt_runs(void)
@@ -135,15 +149,18 @@ static void stt_runs(void)
             ESP_LOGW(TAG, "stt %d/%d: refused: a recording is running", r, s_runs);
             break;
         }
+        awake();
         const int64_t t0 = esp_timer_get_time();
-        stt_bench_arm();
         if (app_sm_bench_upload() != ESP_OK) {
             ESP_LOGW(TAG, "stt %d/%d %d s: FAIL to start: %s", r, s_runs, s_secs, stt_error());
             stt_clear_error();
             break;
         }
-        while (stt_busy() && esp_timer_get_time() - t0 < (int64_t)STT_WAIT_MS * 1000) {
+        for (int i = 1; stt_busy() && esp_timer_get_time() - t0 < (int64_t)STT_WAIT_MS * 1000; i++) {
             vTaskDelay(pdMS_TO_TICKS(10));
+            if (i % (AWAKE_MS / 10) == 0) {
+                awake();
+            }
         }
         const int ms = (int)((esp_timer_get_time() - t0) / 1000);
         /* What was uploaded, levelled: two builds that level the same clip
@@ -192,6 +209,7 @@ static void level_runs(void)
             ESP_LOGW(TAG, "level %d/%d: refused: a recording is running", r, s_runs);
             break;
         }
+        awake();
         audio_clip_level(); /* logs `levelled in` */
         size_t len;
         const uint8_t *wav = audio_clip_wav(&len);
@@ -235,6 +253,7 @@ static void kbd_run(void)
     const char *text = KBD_TEXT[s_kbd_text];
     ESP_LOGW(TAG, "kbd: TYPING the %s paragraph (%u bytes) into the computer over %s", KBD_NAMES[s_kbd_text],
              (unsigned)strlen(text), host == HID_HOST_USB ? "USB" : "Bluetooth");
+    awake();
     const int64_t t0 = esp_timer_get_time();
     if (hid_kbd_type(text) != ESP_OK) {
         ESP_LOGW(TAG, "kbd: could not start typing");
@@ -242,8 +261,12 @@ static void kbd_run(void)
     }
     /* hid_kbd_type() zeroes the count; the typing task sets it as it ends. */
     int units = 0;
-    while ((units = hid_kbd_last_typed(NULL)) == 0 && esp_timer_get_time() - t0 < (int64_t)TYPE_WAIT_MS * 1000) {
+    for (int i = 1;
+         (units = hid_kbd_last_typed(NULL)) == 0 && esp_timer_get_time() - t0 < (int64_t)TYPE_WAIT_MS * 1000; i++) {
         vTaskDelay(pdMS_TO_TICKS(2));
+        if (i % (AWAKE_MS / 2) == 0) {
+            awake();
+        }
     }
     const int ms = (int)((esp_timer_get_time() - t0) / 1000);
     if (units == 0) {

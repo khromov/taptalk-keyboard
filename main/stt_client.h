@@ -58,10 +58,11 @@ const char *stt_error(void);
 void stt_clear_error(void);
 
 #if PERF_HARNESS
-/* For `stt bench` (perf_bench.c), bring-up builds only. The next stt_start()
- * is the bench's: its outcome goes to stt_bench_result() and never to the
- * state machine, so nothing is typed and nothing reaches the screen. */
-void stt_bench_arm(void);
+/* For `stt bench` (perf_bench.c), bring-up builds only: stt_start() for the
+ * bench, whose outcome goes to stt_bench_result() and never to the state
+ * machine, so nothing is typed and nothing reaches the screen. One call, so
+ * that a dictation's own stt_start() can never be taken for the bench's. */
+esp_err_t stt_bench_start(const app_config_t *config, const uint8_t *wav, size_t wav_len);
 
 /* A request is running: stt_start() would refuse another. */
 bool stt_busy(void);

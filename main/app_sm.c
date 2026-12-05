@@ -206,7 +206,11 @@ static inline __attribute__((always_inline)) esp_err_t upload_clip(bool dictatio
     if (dictation) {
         ui_set_status("Transcribing...");
     }
+#if PERF_HARNESS
+    const esp_err_t err = dictation ? stt_start(&s_cfg, wav, total) : stt_bench_start(&s_cfg, wav, total);
+#else
     const esp_err_t err = stt_start(&s_cfg, wav, total);
+#endif
     if (err == ESP_OK) {
         /* On this task, core 1, while the request does DNS, TCP and TLS on
          * core 0: it reads the clip only after stt_body_ready(). Only what is

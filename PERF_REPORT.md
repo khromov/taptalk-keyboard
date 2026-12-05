@@ -16,16 +16,16 @@ session with the owner (typing, buttons, touch, power).
 
 | | Before | After |
 |---|---|---|
-| Internal heap free at Ready (largest block) | 82 KB (31) | 159 KB (86) |
+| Internal heap free (largest block): at Ready / after the first upload | 82 KB (31) / 82 KB (31) | 159 KB (86) / 158 KB (72) |
 | Internal heap, lowest point after uploads | 38 KB | 104–110 KB |
 | TLS connect, later dictations | 1.3–1.4 s | 27–60 ms (session tickets) |
 | Upload rate, Bluetooth connected / off | ~156 / ~380–410 KB/s | ~280–330 / ~500–560 KB/s |
 | 5 s dictation, release → transcript (later dictations) | ~2.7 s | ~1.4–1.6 s |
-| Bluetooth typing (`kbd type`, macOS) | 25.3 ms/char | 17.6 ms/char |
+| Bluetooth typing (`kbd type`, macOS) | 25.3 ms/char | 17.6 ms/char on a dimmed screen (80 MHz); 16.8 lit, as a dictation types (a test build, reports zeroed) |
 | USB typing / Undo (real dictations, macOS) | 12.06 / 12.01 ms/char | 7.98 / 7.93 ms/char |
 | `boot complete` | ~3.1 s | ~2.7 s |
 | Ready after a reset the access point remembers | ~8.8 s | ~4.3 s |
-| Core 1 busy, dimmed / dark | 7.2 % / 4.4 % | 3.1 % / 2.4 %, at 80 MHz most of the time |
+| Core 1 busy, dimmed / dark | 7.2 % / 4.4 % of 240 MHz | 5.5 % / 4.6 % of 80 MHz (the work of 1.8 % / 1.5 % at 240) |
 | Shipping image | 2.08 MB | 1.96 MB |
 
 In the acceptance session, every text typed matched exactly. Recordings still started 107–108 ms after the press
@@ -57,6 +57,7 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 | 80 MHz while dimmed or dark (owner) | Done; 190-minute soak clean | `a9a01ef` |
 | #18 PIE (owner) | Band clear and 180° turn 3× faster; nothing else here can use it. Safe in tasks, never in ISRs | `f052de1` |
 | Always On touch (owner) | Done: a touch on the dimmed screen acts at once; a black screen's first touch only wakes | `cf516d2` |
+| Two reviews of the branch | Fixed: a Bluetooth release given up on behind a stalled link left a key repeating on the host; a PWR hold's Wi-Fi leave hid the drop from the state machine and a failed rejoin was never retried; a brightness command went to the sleeping panel; Send and Undo let the screen dim and sleep at 80 MHz; the harness benched uploads at 80 MHz on a dimmed screen (since `a9a01ef`: TLS 3.4 s instead of 1.4). The clock switch's timing is now stated as a residual risk | `775a519`, `a1485a0`, `f05c10b`; the harness with this row |
 
 **Not done, and worth knowing:**
 
@@ -71,6 +72,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
   - an SPI peripheral, if one is ever added (R4 would need turning back on);
   - current, since no meter was available.
 - C2's slow-trickle client can still hold the settings server for content-length × 5 s; there is no total deadline.
+- The 80 ↔ 240 MHz switch comes whenever the screen dims or lights, not only when both cores are idle as ESP-IDF's
+  own scaling does: a busy-wait under way then ends early or late (`docs/hardware.md`). No fault seen.
 
 ## How this was made
 

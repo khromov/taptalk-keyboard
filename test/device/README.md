@@ -68,19 +68,27 @@ the samples are limited; from 34, 80% and more.
 - The clip goes into the recorder's own PSRAM buffer (`audio_clip_load()`) and through `app_sm_bench_upload()`,
   which runs the very function a dictation's release runs (`upload_clip()` in `app_sm.c`: `stt_start()`, the level
   stage while the request connects, then `stt_body_ready()`). A change to that path shows in the bench.
-- The answer goes to the bench, not to the state machine (`stt_bench_arm()` in `stt_client.c`): nothing is typed,
-  nothing touches Undo or the screen, and the error, if any, is not shown later.
+- The answer goes to the bench, not to the state machine (`stt_bench_start()` in `stt_client.c`, which the bench's
+  `upload_clip()` calls where a dictation's calls `stt_start()`): nothing is typed, nothing touches Undo or the
+  screen, and the error, if any, is not shown later.
 - It runs only while the device is Ready and no upload is running, checked before each run. A real press during a
   bench is not blocked: that dictation then fails with "Still finishing the last upload". Don't save settings from
   the LAN page during a bench either (the bench uploads with the settings the state machine holds).
+- Before each run the bench does what a press does: the CPU to 240 MHz, then the screen lit (`ui_full_speed()`,
+  `ui_note_hw_button()`), and it lights it again every second while it waits. A dimmed or dark screen runs the CPU at
+  80 MHz (`ui_power.h`), which no dictation does: benched on a dimmed screen (before the bench did this), a full TLS
+  handshake took 3.4 s instead of 1.4, and a 30 s clip levelled in 490 ms instead of 180.
 - The level stage runs on the bench's task: core 1 at priority 5 like `app_sm`, with its stack in PSRAM so that the
-  bench leaves internal RAM as a dictation does. Its `levelled in` is comparable between builds, a little slower
-  than in a dictation.
+  bench leaves internal RAM as a dictation does. In a dictation the Transcribing screen is up meanwhile, and its
+  animation runs on core 1 at the same priority (Halo's frame task): with Ready on the screen the stage is faster than
+  in a dictation (a 30 s clip: 180–190 ms against about 280 ms). `perf_run.py` puts the Transcribing screen up
+  for its benches (`ui state transcribing`); compare `levelled in` between builds measured the same way.
 - Each run ends with `bench: stt i/N: levelled clip crc32 X`, the CRC of the WAV as uploaded (header and levelled
   samples), then `bench: stt i/N S s: OK in T ms: "<transcript>"` (or EMPTY, FAIL with the reason, NO ANSWER);
-  T runs from just before `stt_start()` to the answer, the level stage included. The CRC is the same on two builds
-  that level the same clip the same way, byte for byte (a level stage that must not change the audio is checked
-  with it on the board), and the transcript is in the log so that a run that changes what the server hears shows.
+  T runs from just before the upload starts (`stt_bench_start()`) to the answer, the level stage included. The CRC
+  is the same on two builds that level the same clip the same way, byte for byte (a level stage that must not change
+  the audio is checked with it on the board), and the transcript is in the log so that a run that changes what the
+  server hears shows.
   `bench: stt: done, K of N ok` closes the set.
 
 ### `stt level [RUNS [SECONDS [DB]]]` (bring-up builds)
@@ -89,7 +97,8 @@ The same clip as `stt bench` (SECONDS long, DB louder) through the level stage a
 nowhere: per run, `audio: levelled in N ms …` and `bench: level i/N: levelled clip crc32 X`. The stage's time
 without a connection running beside it (in a dictation, and in `stt bench`, it shares PSRAM and the cores with the
 TLS handshake), as many runs as wanted at no upload. Defaults 1, 5, 0. Refused like the bench unless the device is
-Ready with no upload running.
+Ready with no upload running. At full speed, like the bench; with whatever screen is up (`ui state transcribing` for
+a dictation's).
 
 ### `kbd type [ascii|intl]` (bring-up builds) — TYPES INTO THE COMPUTER
 
@@ -97,9 +106,11 @@ Types a fixed paragraph (about 300 characters; `ascii` by default, `intl` with a
 characters) through `hid_kbd_type()`, the path a transcript takes, over whatever link a dictation would use (a
 bring-up build types over Bluetooth only), and logs `kbd: typed N characters in T ms, X ms per character`. Refused
 unless the device is Ready with no dictation waiting for Send or Undo (Undo would then backspace over the
-paragraph) and a computer is connected. For T1/T2, in the acceptance session, with a scratch editor focused; check
-the typed text character for character. The USB numbers need a shipping build, which has no console input: there,
-use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
+paragraph) and a computer is connected. The screen lit and the CPU at 240 MHz throughout, as for a dictation (the
+upload bench, above): typed under a dimmed screen, at 80 MHz, the `ascii` paragraph took 17.8–18.4 ms per character
+over Bluetooth instead of 16.8 (a test build with every report zeroed). For T1/T2, in the acceptance session, with a
+scratch editor focused; check the typed text character for character. The USB numbers need a shipping build, which
+has no console input: there, use M4 in `PERF_REPORT.md` (a real dictation's log), as below.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 
@@ -186,9 +197,11 @@ $PY test/device/perf_run.py run -o build-perf-x/var-1.json --label var
    whichever comes later (with a quick DHCP, Ready comes first).
 2. 30 s at Ready (`--settle`), then the next `diag` line, then `sys` twice, 10 s apart: the second one's CPU column
    covers those 10 s (the first covers the whole boot).
-3. `stt bench 3 5 3`, then `stt bench 3 30 3` (`--stt`, `--stt-secs`, `--gap`, `--stt-db` for DB; `--no-stt`
-   skips them).
-4. `sys` again: the lowest internal heap the uploads left (`lowest ever`).
+3. The Transcribing screen up (`ui state transcribing`), as in a dictation, and `sys`: unless the CPU is at 240 MHz,
+   no benches (`stt_cpu_mhz` in the JSON). Then `stt bench 3 5 3` and `stt bench 3 30 3` (`--stt`, `--stt-secs`,
+   `--gap`, `--stt-db` for DB; `--no-stt` skips them).
+4. `sys` again: the lowest internal heap the uploads left (`lowest ever`), and the CPU still at 240 MHz. Then the
+   real screen back (`ui state real`).
 5. Demo mode on (confirmed), the screens' made-up world (`tools/video/scene.py`'s), then for each of Ready,
    listening (`ui voice 1`), transcribing, and Settings opened and closed (the gear, then `back`, every 1.5 s): two
    of Halo's 5 s frame-rate lines after the one in which the screen changed, and Halo's `bench` of the screen at
@@ -206,6 +219,7 @@ What the JSON holds:
 | `boot.*` | `psram_memtest_ms`, `dhcp_ms` (connected → got ip), `wifi_retries` (disconnects before Ready), and the boot's heap lines: `after_display_kb`, `bt_took_kb`, `bt_left_kb`, `bt_left_blk_kb`, `boot_free_kb` |
 | `idle_diag` | the `diag` line at Ready + 30 s: internal heap and largest block, DMA heap and largest block, PSRAM, beats |
 | `idle_sys` | `sys` at Ready + 40 s: internal free / largest / lowest ever, DMA, PSRAM (KB, rounded down), CPU load per core and per task over 10 s, every task's stack high-water mark (bytes free) |
+| `stt_cpu_mhz` | the CPU's clock with the Transcribing screen up, before the benches: 240, or no benches |
 | `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model |
 | `sys_after_stt` | `sys` after the uploads: `internal_lowest_kb` is the dictation path's low point |
 | `frames` | per screen: the fps lines (`frame_ms` average and `frame_max_ms`, `fps`, `behind_pct` of frames drawn behind the scan, `update_ms`, `missed`, `late`) and `bench_ms`, Halo's whole frame drawn on one core |
