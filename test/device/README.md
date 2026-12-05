@@ -187,6 +187,10 @@ the pace.
 
 Run it with esptool's Python, which has pyserial: `PY=~/.local/share/uv/tools/esptool/bin/python`.
 
+CI has no board: it compiles the script and runs its `--help` and every subcommand's (with pyserial installed), so
+argument parsing must not open the port. The firmware side (`perf_bench.c`, the bench commands) is compiled by CI's
+bring-up build.
+
 ### `run`: one boot, everything measured
 
 ```sh

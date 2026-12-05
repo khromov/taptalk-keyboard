@@ -110,7 +110,7 @@ def report(figures, ceilings, sha, diram_total):
         status = "OK" if delta <= 0 else "**over budget**"
         if delta > 0:
             over.append(label)
-        rows.append(f"| {label} | {fmt(key, now)} | {fmt(key, top)} | {delta:+,} | {status} |")
+        rows.append(f"| {label} | {fmt(key, now)} | {fmt(key, top)} | {f'{delta:+,}' if delta else '0'} | {status} |")
     head = ("all within budget" if not over else
             f"{len(over)} over budget ({', '.join(over)})")
     lines = [
